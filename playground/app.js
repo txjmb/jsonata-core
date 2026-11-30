@@ -31,12 +31,11 @@ function startWorker() {
     entry.resolve(reply);
     // A trap or stack overflow can leave the module's memory inconsistent:
     // start from a fresh instance for the next request.
-    if (reply.error && reply.error.fatal) restartWorker();
+    if (reply.error && reply.error.fatal) restartWorker({ code: null, message: 'Cancelled' });
   };
   worker.onerror = (event) => {
     event.preventDefault();
-    failAll({ code: null, message: `The evaluation worker failed: ${event.message || 'unknown error'}` });
-    restartWorker();
+    restartWorker({ code: null, message: `The evaluation worker failed: ${event.message || 'unknown error'}` });
   };
   call('hello', null, 20000).then((reply) => {
     els.version.textContent = reply.ok ? `v${reply.version} · wasm` : 'failed to load';
@@ -44,15 +43,17 @@ function startWorker() {
   });
 }
 
-function failAll(error) {
-  for (const [id, entry] of pending) {
+/* Stop the worker and start a fresh one. Every request still in flight is
+ * answered with `error` and its timer cleared, so a stale timer can never
+ * later kill the replacement worker. Terminating is the only way to stop a
+ * running WebAssembly call. */
+function restartWorker(error) {
+  const inFlight = [...pending];
+  pending.clear();
+  for (const [id, entry] of inFlight) {
     clearTimeout(entry.timer);
     entry.resolve({ id, ok: false, error });
   }
-  pending.clear();
-}
-
-function restartWorker() {
   if (worker) worker.terminate();
   worker = null;
   startWorker();
@@ -64,13 +65,7 @@ function call(type, payload, timeoutMs) {
     const timer = setTimeout(() => {
       pending.delete(id);
       resolve({ id, ok: false, timedOut: true, error: { code: 'TIMEOUT', message: `Stopped after ${timeoutMs / 1000} s. The expression may loop forever, or the input is very large.` } });
-      // Terminating is the only way to stop a running WebAssembly call.
-      const others = [...pending.values()];
-      pending.clear();
-      worker.terminate();
-      worker = null;
-      startWorker();
-      for (const entry of others) entry.resolve({ ok: false, error: { code: 'TIMEOUT', message: 'Cancelled' } });
+      restartWorker({ code: 'TIMEOUT', message: 'Cancelled because another request timed out.' });
     }, timeoutMs);
     pending.set(id, { resolve, timer });
     worker.postMessage({ id, type, payload });
@@ -96,8 +91,17 @@ function fmtMs(ms) {
   return `${ms.toFixed(0)} ms`;
 }
 
+let benchRunning = false;
+let evaluateAfterBench = false;
+
 async function evaluateNow() {
   clearTimeout(debounceTimer);
+  // The worker is single-threaded: an evaluation queued behind a benchmark
+  // would sit out its timeout and kill the benchmark. Run it afterwards.
+  if (benchRunning) {
+    evaluateAfterBench = true;
+    return;
+  }
   const seq = ++evalSeq;
   const expression = els.expression.value;
   const input = els.input.value;
@@ -185,7 +189,13 @@ async function runBenchmark() {
   els.runBench.disabled = true;
   els.runBench.textContent = 'Running…';
   els.bench.innerHTML = `<p class="muted">Measuring${compare ? ' jsonata-core, then jsonata-js' : ''}…</p>`;
+  benchRunning = true;
   const reply = await call('benchmark', { expression, input, compare, targetMs: BENCH_TARGET_MS }, BENCH_TIMEOUT_MS);
+  benchRunning = false;
+  if (evaluateAfterBench) {
+    evaluateAfterBench = false;
+    evaluateNow();
+  }
   els.runBench.disabled = false;
   els.runBench.textContent = 'Run benchmark';
   if (!reply.ok) {
