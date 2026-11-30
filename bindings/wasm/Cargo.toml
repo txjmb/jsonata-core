@@ -1,0 +1,28 @@
+[package]
+name = "jsonata-wasm"
+version = "2.3.0"
+edition = "2021"
+description = "WebAssembly bindings for jsonata-core (powers the browser playground)"
+license = "MIT"
+repository = "https://github.com/txjmb/jsonata-core"
+publish = false
+
+# Standalone crate, not part of a workspace with the root package.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# `simd` is left off: simd-json has no wasm SIMD path, so it only adds size.
+jsonata-core = { path = "../..", default-features = false }
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+# Keep the target_features section wasm-bindgen reads; wasm-opt strips later.
+strip = false

@@ -113,6 +113,16 @@ pub fn parse_iso8601_partial(s: &str) -> Result<f64, DateTimeError> {
 }
 
 /// The clock as milliseconds since the Unix epoch.
+///
+/// Browser WebAssembly has no `SystemTime` (it panics there), so the clock
+/// comes from JavaScript's `Date.now()` -- the same clock jsonata-js reads.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn clock_millis() -> i64 {
+    js_sys::Date::now() as i64
+}
+
+/// The clock as milliseconds since the Unix epoch.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn clock_millis() -> i64 {
     // `SystemTime` before the epoch is an error; its distance back is the
     // (negative) answer.

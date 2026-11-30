@@ -16,6 +16,8 @@ exclude = [
     "vendor/*",
     "tests/jsonata-js/*",
     "tests/python/*",
+    "bindings/wasm/*",
+    "playground/*",
     "python/*",
     "benchmarks/*",
     "docs/*",
@@ -58,6 +60,14 @@ simd-json = { version = "0.19", optional = true }
 clap = { version = "4.6", features = ["derive"], optional = true }
 mimalloc = { version = "0.1.52", optional = true }
 libmimalloc-sys = { version = "0.1.49", optional = true }
+
+# Browser WebAssembly (wasm32-unknown-unknown) has no OS clock or entropy
+# source: the clock is read from JavaScript's `Date.now()` (see
+# `datetime::clock_millis`) and `rand` draws from `crypto.getRandomValues`
+# through getrandom's `wasm_js` backend. Other targets do not pull these in.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+js-sys = "0.3"
+getrandom = { version = "0.4", features = ["wasm_js"] }
 
 [features]
 default = ["simd"]

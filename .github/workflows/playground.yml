@@ -1,0 +1,144 @@
+name: Playground
+
+# Builds the browser playground (jsonata-core compiled to WebAssembly),
+# checks its examples against jsonata-js, and on main publishes it to the
+# gh-pages branch under playground/, next to the mike-managed docs:
+# https://txjmb.github.io/jsonata-core/playground/
+#
+# Pull requests that touch the core also run the build, so a change that
+# stops the crate compiling for wasm32-unknown-unknown is caught there.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'bindings/wasm/**'
+      - 'playground/**'
+      - '.github/workflows/playground.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'bindings/wasm/**'
+      - 'playground/**'
+      - '.github/workflows/playground.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: playground-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Must match the wasm-bindgen version pinned in bindings/wasm/Cargo.toml.
+  WASM_BINDGEN_VERSION: 0.2.130
+  BINARYEN_VERSION: 132.0.0
+
+jobs:
+  build:
+    name: Build and check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bindings/wasm
+
+      - name: Cache wasm-bindgen-cli
+        id: wbg-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ env.WASM_BINDGEN_VERSION }}-${{ runner.os }}
+
+      - name: Install wasm-bindgen-cli
+        if: steps.wbg-cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked --bin wasm-bindgen
+
+      - name: Install wasm-opt
+        run: npm install --global "binaryen@$BINARYEN_VERSION"
+
+      - name: Test the bindings
+        run: cargo test --manifest-path bindings/wasm/Cargo.toml
+
+      - name: Build
+        run: playground/build.sh
+
+      - name: Check examples against jsonata-js
+        run: node playground/check-examples.js
+
+      - name: Report module size
+        run: |
+          raw=$(stat -c %s playground/pkg/jsonata_wasm_bg.wasm)
+          gz=$(gzip -9 -c playground/pkg/jsonata_wasm_bg.wasm | wc -c)
+          echo "### Playground module: $((raw / 1024)) KiB, $((gz / 1024)) KiB gzipped" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload site
+        uses: actions/upload-artifact@v7
+        with:
+          name: playground-site
+          path: |
+            playground/index.html
+            playground/style.css
+            playground/app.js
+            playground/worker.js
+            playground/examples.js
+            playground/pkg/
+          if-no-files-found: error
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout gh-pages
+        uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+          fetch-depth: 1
+
+      - name: Download site
+        uses: actions/download-artifact@v8
+        with:
+          name: playground-site
+          path: site
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          rm -rf playground
+          mkdir -p playground
+          cp -R site/. playground/
+          rm -rf site
+          git add playground
+          if git diff --cached --quiet; then
+            echo "Playground unchanged"
+            exit 0
+          fi
+          git commit -m "Publish playground from ${GITHUB_SHA::7}"
+          # docs.yml (mike) also pushes to gh-pages; on a race, replay this
+          # commit on top of theirs. The two never touch the same files.
+          for attempt in 1 2 3 4; do
+            if git push origin HEAD:gh-pages; then exit 0; fi
+            sleep $((attempt * 5))
+            git pull --rebase origin gh-pages
+          done
+          exit 1
