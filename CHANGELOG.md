@@ -9,7 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Browser playground (`playground/`): try expressions live in the browser on
+  jsonata-core compiled to WebAssembly, with a side-by-side benchmark against
+  jsonata-js 2.3.0. Published to GitHub Pages under `/playground/` by the new
+  `playground.yml` workflow, which also builds the WebAssembly module on pull
+  requests that touch the core.
+- `bindings/wasm`: the small wasm-bindgen crate behind the playground (not
+  published).
+
 ### Changed
+
+- The crate now builds for `wasm32-unknown-unknown`: there, `$now()` and
+  `$millis()` read JavaScript's `Date.now()` (`SystemTime` panics in browser
+  WebAssembly), and `$random()`/`$shuffle()` draw from
+  `crypto.getRandomValues` through getrandom's `wasm_js` backend. Other
+  targets are unchanged and gain no dependencies.
 
 ### Deprecated
 

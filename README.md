@@ -38,6 +38,8 @@ flatten everything else into a sliver.*
 
 High-performance [JSONata](https://jsonata.org/) implementation in Rust, with Python binding and C ABI/library.  If you use this library, please add a github star!
 
+**Try it in your browser:** the [jsonata-core playground](https://txjmb.github.io/jsonata-core/playground/) runs this engine compiled to WebAssembly, with a live side-by-side benchmark against jsonata-js. See [`playground/`](playground/README.md) to build it locally.
+
 Much of this project was built using Claude Code with significant human oversight. There was no performant
 JSONata implementation in Python, so the goal was to port JSONata to Rust (with a PyO3 wrapper
 for Python) and see how fast it could go. The answer: faster than V8 for most expression

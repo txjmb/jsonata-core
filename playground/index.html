@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>jsonata-core playground</title>
+  <meta name="description" content="Try JSONata expressions in your browser, evaluated by jsonata-core compiled from Rust to WebAssembly.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c2410c'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='16' font-weight='700' text-anchor='middle' fill='white'%3E%7B%7D%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">{ }</span>
+      <span class="name">jsonata-core <em>playground</em></span>
+      <span class="tag" id="engine-version" title="Engine version">loading…</span>
+    </div>
+    <div class="actions">
+      <label class="select">
+        <span class="visually-hidden">Example</span>
+        <select id="examples" aria-label="Load an example"></select>
+      </label>
+      <button type="button" id="share" title="Copy a link to this expression and input">Share</button>
+      <a class="link" href="https://github.com/txjmb/jsonata-core" target="_blank" rel="noopener">GitHub</a>
+      <a class="link" href="https://docs.jsonata.org/overview.html" target="_blank" rel="noopener">Language docs</a>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="pane input-pane" aria-labelledby="input-label">
+      <div class="pane-head">
+        <h2 id="input-label">Input JSON</h2>
+        <div class="pane-tools">
+          <span class="hint" id="input-status"></span>
+          <button type="button" class="small" id="format-input" title="Pretty-print the input">Format</button>
+        </div>
+      </div>
+      <textarea id="input" spellcheck="false" autocomplete="off" autocapitalize="off" aria-labelledby="input-label"></textarea>
+    </section>
+
+    <section class="pane expr-pane" aria-labelledby="expr-label">
+      <div class="pane-head">
+        <h2 id="expr-label">Expression</h2>
+        <div class="pane-tools"><span class="hint">Evaluates as you type · Ctrl+Enter to run now</span></div>
+      </div>
+      <textarea id="expression" spellcheck="false" autocomplete="off" autocapitalize="off" aria-labelledby="expr-label"></textarea>
+    </section>
+
+    <section class="pane result-pane" aria-labelledby="result-label">
+      <div class="pane-head">
+        <h2 id="result-label">Result</h2>
+        <div class="pane-tools">
+          <span class="timing" id="timing" aria-live="polite"></span>
+          <button type="button" class="small" id="copy-result" title="Copy the result">Copy</button>
+        </div>
+      </div>
+      <div id="error" class="error" role="alert" hidden></div>
+      <pre id="result" class="result" tabindex="0"></pre>
+    </section>
+
+    <section class="pane bench-pane" aria-labelledby="bench-label">
+      <div class="pane-head">
+        <h2 id="bench-label">Benchmark</h2>
+        <div class="pane-tools">
+          <label class="check"><input type="checkbox" id="compare" checked> compare with jsonata-js</label>
+          <button type="button" class="primary" id="run-bench">Run benchmark</button>
+        </div>
+      </div>
+      <div id="bench" class="bench">
+        <p class="muted">Times the current expression against the current input, many times over.
+          Both engines compile the expression once and parse the input once, so only evaluation is measured.
+          The reference jsonata-js runs in this same browser tab, so both see the same machine.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>Evaluated in your browser by <a href="https://github.com/txjmb/jsonata-core" target="_blank" rel="noopener">jsonata-core</a>, a Rust implementation of <a href="https://jsonata.org" target="_blank" rel="noopener">JSONata</a>, compiled to WebAssembly. Nothing you type leaves this page.</span>
+  </footer>
+
+  <script src="examples.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
