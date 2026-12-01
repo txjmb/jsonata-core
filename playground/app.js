@@ -24,7 +24,12 @@ const selected = { core: 'main', js: '2.3.0' };
 async function loadManifest() {
   try {
     const res = await fetch('pkg/versions.json', { cache: 'no-cache' });
-    if (res.ok) manifest = await res.json();
+    if (res.ok) {
+      const loaded = await res.json();
+      if (Array.isArray(loaded.core) && loaded.core.length && Array.isArray(loaded.jsonata_js) && loaded.jsonata_js.length) {
+        manifest = loaded;
+      }
+    }
   } catch { /* keep the fallback */ }
   selected.core = manifest.default_core || manifest.core[0].version;
   selected.js = manifest.default_jsonata_js || manifest.jsonata_js[0];
@@ -39,7 +44,17 @@ function applyVersions(core, js) {
   els.jsVersion.value = selected.js;
 }
 
+function coreLabel() {
+  const entry = manifest.core.find((c) => c.version === selected.core);
+  return entry ? entry.label || entry.version : selected.core;
+}
+
+// Bumped on every version switch, so a benchmark started before the switch
+// does not draw its (cancelled) result over the new state.
+let generation = 0;
+
 function switchVersions() {
+  generation++;
   selected.core = els.coreVersion.value;
   selected.js = els.jsVersion.value;
   els.version.textContent = 'loading…';
@@ -226,6 +241,7 @@ async function runBenchmark() {
   els.runBench.textContent = 'Running…';
   els.bench.innerHTML = `<p class="muted">Measuring${compare ? ' jsonata-core, then jsonata-js' : ''}…</p>`;
   benchRunning = true;
+  const startedIn = generation;
   const reply = await call('benchmark', { expression, input, compare, targetMs: BENCH_TARGET_MS }, BENCH_TIMEOUT_MS);
   benchRunning = false;
   if (evaluateAfterBench) {
@@ -234,6 +250,7 @@ async function runBenchmark() {
   }
   els.runBench.disabled = false;
   els.runBench.textContent = 'Run benchmark';
+  if (startedIn !== generation) return;
   if (!reply.ok) {
     const who = reply.stage ? `${reply.stage}: ` : '';
     els.bench.innerHTML = '';
@@ -245,7 +262,7 @@ async function runBenchmark() {
   }
   const best = Math.min(reply.rust.perOpMs, reply.js ? reply.js.perOpMs : Infinity);
   let html = '<div class="rows">';
-  html += benchRow('jsonata-core', `v${reply.rust.version} · WebAssembly · ${reply.rust.iterations.toLocaleString()} runs`, 'rust', reply.rust, best);
+  html += benchRow('jsonata-core', `${coreLabel()} · WebAssembly · ${reply.rust.iterations.toLocaleString()} runs`, 'rust', reply.rust, best);
   if (reply.js) {
     html += benchRow('jsonata-js', `v${reply.js.version} · ${reply.js.iterations.toLocaleString()} runs`, 'js', reply.js, best);
   }
@@ -364,6 +381,20 @@ function handleTab(event) {
 /* ---------- boot ---------- */
 
 async function boot() {
+  // Versions first: the worker is started for the chosen build, and nothing
+  // that sends it work is wired up until it exists.
+  await loadManifest();
+  let state = null;
+  try {
+    state = await decodeState(location.hash);
+  } catch {
+    toast('That share link could not be read');
+  }
+  state = state || loadDraft();
+  if (state) applyVersions(state.c, state.j);
+  else applyVersions(selected.core, selected.js);
+  startWorker();
+
   EXAMPLES.forEach((ex, i) => els.examples.add(new Option(ex.name, String(i))));
   els.examples.add(new Option('Examples…', '', true, true), 0);
   els.examples.options[0].disabled = true;
@@ -394,21 +425,9 @@ async function boot() {
   });
   els.share.addEventListener('click', share);
   els.runBench.addEventListener('click', runBenchmark);
-
-  await loadManifest();
   els.coreVersion.addEventListener('change', switchVersions);
   els.jsVersion.addEventListener('change', switchVersions);
 
-  let state = null;
-  try {
-    state = await decodeState(location.hash);
-  } catch {
-    toast('That share link could not be read');
-  }
-  state = state || loadDraft();
-  if (state) applyVersions(state.c, state.j);
-  else applyVersions(selected.core, selected.js);
-  startWorker();
   if (state) {
     els.expression.value = state.e;
     els.input.value = state.i;

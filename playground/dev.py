@@ -62,6 +62,14 @@ fn clock_millis() -> i64 {{
 """
 
 
+def safe_extract(tar: tarfile.TarFile, dest: str | Path, members=None) -> None:
+    """extractall with the 'data' filter where this Python has it (3.11.4+)."""
+    if hasattr(tarfile, "data_filter"):
+        tar.extractall(dest, members=members, filter="data")
+    else:  # pragma: no cover - older 3.11 patch releases
+        tar.extractall(dest, members=members)
+
+
 def log(msg: str) -> None:
     print(f"[playground] {msg}", flush=True)
 
@@ -134,7 +142,7 @@ def export_tag(tag: str, dest: Path) -> None:
         f.write(archive)
         f.seek(0)
         with tarfile.open(fileobj=f) as tar:
-            tar.extractall(dest, filter="data")
+            safe_extract(tar, dest)
 
     cargo = dest / "Cargo.toml"
     text = cargo.read_text()
@@ -237,22 +245,31 @@ def fetch_jsonata_js(version: str) -> bool:
     if not shutil.which("npm"):
         return False
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(
-            ["npm", "pack", "--silent", f"jsonata@{version}"],
-            cwd=tmp,
-            check=True,
-            capture_output=True,
-        )
-        with tarfile.open(Path(tmp) / f"jsonata-{version}.tgz") as tar:
-            tar.extractall(
-                tmp,
-                members=[
-                    m
-                    for m in tar.getmembers()
-                    if m.name in ("package/jsonata.min.js", "package/LICENSE")
-                ],
-                filter="data",
+        try:
+            subprocess.run(
+                ["npm", "pack", "--silent", f"jsonata@{version}"],
+                cwd=tmp,
+                check=True,
+                capture_output=True,
             )
+            with tarfile.open(Path(tmp) / f"jsonata-{version}.tgz") as tar:
+                safe_extract(
+                    tar,
+                    tmp,
+                    members=[
+                        m
+                        for m in tar.getmembers()
+                        if m.name in ("package/jsonata.min.js", "package/LICENSE")
+                    ],
+                )
+        except (subprocess.CalledProcessError, OSError, tarfile.TarError) as e:
+            log(
+                f"note: could not fetch jsonata-js {version} with npm ({e}); the page will use jsDelivr"
+            )
+            return False
+        if not (Path(tmp) / "package" / "jsonata.min.js").exists():
+            log(f"note: jsonata-js {version} has no jsonata.min.js; the page will use jsDelivr")
+            return False
         out.mkdir(parents=True, exist_ok=True)
         shutil.copy(Path(tmp) / "package" / "jsonata.min.js", out / "jsonata.min.js")
         if (Path(tmp) / "package" / "LICENSE").exists():
@@ -279,12 +296,17 @@ def build(all_versions: bool, only: list[str] | None) -> None:
                 wanted.append(entry)
         elif v == "main" or all_versions:
             wanted.append(entry)
+    if only is not None:
+        unknown = sorted(set(only) - {e["version"] for e in cfg["core"]})
+        if unknown:
+            known = ", ".join(e["version"] for e in cfg["core"])
+            sys.exit(f"Unknown version(s): {', '.join(unknown)}. versions.json offers: {known}")
     for entry in wanted:
         build_core(entry)
 
     js_built = [v for v in cfg["jsonata_js"] if fetch_jsonata_js(v)]
     if not js_built:
-        log("note: npm not found; the page loads jsonata-js from jsDelivr instead")
+        log("note: no jsonata-js bundled; the page loads it from jsDelivr instead")
 
     # The manifest lists what is actually in pkg/ (including earlier builds).
     core = []

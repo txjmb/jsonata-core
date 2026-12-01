@@ -76,6 +76,8 @@ jobs:
         run: npm install --global "binaryen@$BINARYEN_VERSION"
 
       - name: Test the bindings
+        env:
+          CARGO_TARGET_DIR: playground/.build/target
         run: |
           cargo test --manifest-path bindings/wasm/Cargo.toml
           cargo test --manifest-path bindings/wasm/Cargo.toml --features legacy-api
