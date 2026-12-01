@@ -2,6 +2,17 @@
 
 High-performance [JSONata](https://jsonata.org/) implementation in Rust, with Python bindings.
 
+!!! tip "Try JSONata in your browser"
+
+    The **[jsonata-core playground](https://txjmb.github.io/jsonata-core/playground/)** runs this engine, compiled to
+    WebAssembly, right in your browser. Paste your JSON, write an expression and see
+    the result as you type, with syntax highlighting, a step-by-step **Explain** view
+    and a live benchmark against jsonata-js. Nothing you type leaves the page.
+
+    [Open the playground :material-arrow-right:](https://txjmb.github.io/jsonata-core/playground/){ .md-button .md-button--primary }
+
+[![The jsonata-core playground: input JSON, a JSONata expression, its result and a step-by-step explanation](assets/playground.png)](https://txjmb.github.io/jsonata-core/playground/)
+
 ## Two packages, one implementation
 
 | | **jsonata-core** | **jsonatapy** |

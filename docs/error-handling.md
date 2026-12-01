@@ -427,9 +427,9 @@ print(result)  # True
 ### 5. Use JSONata Playground
 
 Test expressions online first:
-- Visit [try.jsonata.org](https://try.jsonata.org/)
-- Test your expression with sample data
-- Debug syntax issues before using in Python
+- Open the [jsonata-core playground](https://txjmb.github.io/jsonata-core/playground/), which runs the same engine as jsonatapy (compiled to WebAssembly), so its results and error codes match what you'll see in Python
+- Test your expression with sample data, and use the **Explain** tab to see how each step evaluates
+- Debug syntax issues (they're underlined where they occur) before using the expression in Python
 
 ### 6. Add Verbose Error Handling
 

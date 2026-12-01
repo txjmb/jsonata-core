@@ -238,7 +238,8 @@ See [Compatibility Status](compatibility.md) for detailed information.
 ## Learn More
 
 - [Official JSONata Documentation](https://docs.jsonata.org/)
-- [JSONata Exerciser](https://try.jsonata.org/) - Interactive playground
+- [jsonata-core playground](https://txjmb.github.io/jsonata-core/playground/) - Try expressions in your browser on this engine, with an Explain view and a benchmark against jsonata-js
+- [JSONata Exerciser](https://try.jsonata.org/) - The reference implementation's playground
 - [Examples](examples.md) - Practical examples
 - [API Reference](api.md) - jsonatapy API documentation
 

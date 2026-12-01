@@ -91,3 +91,6 @@ jobs:
             fi
             mike set-default "$ALIAS" --push
           fi
+
+      - name: Update site sitemap
+        run: scripts/publish_pages_sitemap.sh

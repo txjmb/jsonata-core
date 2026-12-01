@@ -115,6 +115,7 @@ jobs:
             playground/examples.js
             playground/explain.js
             playground/analyzer.js
+            playground/og.png
             playground/pkg/
           if-no-files-found: error
 
@@ -138,6 +139,13 @@ jobs:
           name: playground-site
           path: site
 
+      - name: Checkout sitemap script
+        uses: actions/checkout@v7
+        with:
+          path: src
+          sparse-checkout: scripts/write_pages_sitemap.py
+          sparse-checkout-cone-mode: false
+
       - name: Commit and push
         run: |
           git config user.name "github-actions[bot]"
@@ -146,17 +154,28 @@ jobs:
           mkdir -p playground
           cp -R site/. playground/
           rm -rf site
-          git add playground
+          # Root sitemap listing the playground and the stable docs; see the
+          # script for why. docs.yml writes the same file after a mike deploy.
+          SITEMAP="$RUNNER_TEMP/write_pages_sitemap.py"
+          cp src/scripts/write_pages_sitemap.py "$SITEMAP"
+          rm -rf src
+          python3 "$SITEMAP" .
+          git add playground sitemap.xml
           if git diff --cached --quiet; then
             echo "Playground unchanged"
             exit 0
           fi
           git commit -m "Publish playground from ${GITHUB_SHA::7}"
           # docs.yml (mike) also pushes to gh-pages; on a race, replay this
-          # commit on top of theirs. The two never touch the same files.
+          # commit on top of theirs. The two never touch the same files,
+          # except sitemap.xml, which both regenerate from the whole tree:
+          # keep ours through the rebase, then rebuild it from the merged tree.
           for attempt in 1 2 3 4; do
             if git push origin HEAD:gh-pages; then exit 0; fi
             sleep $((attempt * 5))
-            git pull --rebase origin gh-pages
+            git pull --rebase -X theirs origin gh-pages
+            python3 "$SITEMAP" .
+            git add sitemap.xml
+            git diff --cached --quiet || git commit --amend --no-edit
           done
           exit 1

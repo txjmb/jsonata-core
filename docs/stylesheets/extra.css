@@ -62,3 +62,12 @@ code {
 .md-nav--secondary .md-nav__link {
     font-size: 0.85em;
 }
+
+/* Site-wide playground banner (overrides/main.html) */
+.pg-announce,
+.pg-announce:hover {
+    color: inherit;
+}
+.pg-announce strong {
+    text-decoration: underline;
+}
