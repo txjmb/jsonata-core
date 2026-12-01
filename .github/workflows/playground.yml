@@ -113,6 +113,8 @@ jobs:
             playground/app.js
             playground/worker.js
             playground/examples.js
+            playground/explain.js
+            playground/analyzer.js
             playground/pkg/
           if-no-files-found: error
 
