@@ -3,8 +3,48 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>jsonata-core playground</title>
-  <meta name="description" content="Try JSONata expressions in your browser, evaluated by jsonata-core compiled from Rust to WebAssembly.">
+  <title>JSONata Playground: test JSONata expressions online | jsonata-core</title>
+  <meta name="description" content="Free online JSONata playground and tester. Write and debug JSONata expressions against your own JSON, with syntax highlighting, a step-by-step Explain view and a live benchmark against jsonata-js. Runs jsonata-core (Rust) compiled to WebAssembly, entirely in your browser.">
+  <meta name="keywords" content="JSONata, JSONata playground, JSONata tester, JSONata online, JSONata exerciser, JSON query, JSON transformation, jsonata-core, jsonatapy, WebAssembly, Rust">
+  <link rel="canonical" href="https://txjmb.github.io/jsonata-core/playground/">
+  <meta name="theme-color" content="#c2410c">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="jsonata-core">
+  <meta property="og:title" content="JSONata Playground: test JSONata expressions online">
+  <meta property="og:description" content="Write and debug JSONata expressions against your own JSON in the browser, with an Explain view and a live benchmark against jsonata-js. Powered by jsonata-core (Rust + WebAssembly).">
+  <meta property="og:url" content="https://txjmb.github.io/jsonata-core/playground/">
+  <meta property="og:image" content="https://txjmb.github.io/jsonata-core/playground/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The jsonata-core playground: input JSON, a JSONata expression, its result and a step-by-step explanation.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="JSONata Playground: test JSONata expressions online">
+  <meta name="twitter:description" content="Write and debug JSONata expressions in the browser, powered by jsonata-core (Rust + WebAssembly).">
+  <meta name="twitter:image" content="https://txjmb.github.io/jsonata-core/playground/og.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "JSONata Playground (jsonata-core)",
+    "url": "https://txjmb.github.io/jsonata-core/playground/",
+    "description": "Online JSONata playground and expression tester. Evaluates JSONata in the browser with jsonata-core, a Rust implementation of JSONata compiled to WebAssembly, with syntax highlighting, an Explain view and a benchmark against jsonata-js.",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Any (runs in a web browser)",
+    "browserRequirements": "Requires JavaScript and WebAssembly",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "image": "https://txjmb.github.io/jsonata-core/playground/og.png",
+    "screenshot": "https://txjmb.github.io/jsonata-core/playground/og.png",
+    "license": "https://opensource.org/licenses/MIT",
+    "isPartOf": {
+      "@type": "SoftwareSourceCode",
+      "name": "jsonata-core",
+      "codeRepository": "https://github.com/txjmb/jsonata-core",
+      "programmingLanguage": "Rust",
+      "license": "https://opensource.org/licenses/MIT"
+    }
+  }
+  </script>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c2410c'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='16' font-weight='700' text-anchor='middle' fill='white'%3E%7B%7D%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -12,7 +52,7 @@
   <header class="bar">
     <div class="brand">
       <span class="logo" aria-hidden="true">{ }</span>
-      <span class="name">jsonata-core <em>playground</em></span>
+      <h1 class="name">jsonata-core <em>playground</em></h1>
       <label class="tag picker" title="jsonata-core version">
         <span class="visually-hidden">jsonata-core version</span>
         <select id="core-version" aria-label="jsonata-core version"></select>
@@ -93,6 +133,12 @@
       </div>
     </section>
   </main>
+
+  <noscript>
+    <p class="noscript">The JSONata playground needs JavaScript and WebAssembly. It evaluates
+      <a href="https://jsonata.org">JSONata</a> expressions against your JSON entirely in the browser,
+      using <a href="https://github.com/txjmb/jsonata-core">jsonata-core</a>, a Rust implementation of JSONata.</p>
+  </noscript>
 
   <footer class="foot">
     <div class="install">
