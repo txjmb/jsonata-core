@@ -60,8 +60,9 @@ docs = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/txjmb/jsonata-core"
-Documentation = "https://github.com/txjmb/jsonata-core"
+Homepage = "https://txjmb.github.io/jsonata-core/"
+Playground = "https://txjmb.github.io/jsonata-core/playground/"
+Documentation = "https://txjmb.github.io/jsonata-core/"
 Repository = "https://github.com/txjmb/jsonata-core"
 "Bug Tracker" = "https://github.com/txjmb/jsonata-core/issues"
 

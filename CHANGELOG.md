@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Playground discoverability: the playground now leads the README (link,
+  badge and screenshot), has a Playground tab and a site-wide banner in the
+  docs, and is the Playground link in the PyPI project URLs. The playground
+  page has a search-friendly title and description, a canonical URL, Open
+  Graph and Twitter card tags with a preview image, and WebApplication
+  structured data. A root `sitemap.xml` on GitHub Pages lists the playground
+  and the stable docs (`scripts/write_pages_sitemap.py`, written by the
+  playground, docs and release workflows), and every docs version names its
+  `stable/` page as canonical (mike `canonical_version`).
 - Browser playground (`playground/`): try expressions live in the browser on
   jsonata-core compiled to WebAssembly, with a side-by-side benchmark against
   jsonata-js 2.3.0. Published to GitHub Pages under `/playground/` by the new

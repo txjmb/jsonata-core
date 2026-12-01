@@ -80,7 +80,7 @@ a { color: var(--accent); }
   display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
   background: var(--accent); color: var(--accent-ink); font: 700 14px var(--mono);
 }
-.name { font-weight: 650; font-size: 16px; letter-spacing: -0.01em; }
+.name { margin: 0; font-weight: 650; font-size: 16px; letter-spacing: -0.01em; }
 .name em { font-style: normal; font-weight: 400; color: var(--muted); }
 .tag {
   font: 12px var(--mono); color: var(--muted); padding: 2px 8px;
@@ -240,6 +240,7 @@ select { max-width: 260px; }
 .match-bad { color: var(--bad); font-size: 13px; }
 
 .foot { padding: 8px 16px 12px; color: var(--muted); font-size: 12px; }
+.noscript { padding: 16px; max-width: 60ch; }
 
 .toast {
   position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);

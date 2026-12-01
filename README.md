@@ -1,4 +1,15 @@
 # jsonata-core (rust) + jsonatapy + jsonata C-ABI library + jsonata cli
+
+### ▶ [Try JSONata in your browser: the jsonata-core playground](https://txjmb.github.io/jsonata-core/playground/)
+
+[![Open the JSONata playground](https://img.shields.io/badge/JSONata%20playground-try%20it%20online-c2410c?style=for-the-badge)](https://txjmb.github.io/jsonata-core/playground/)
+
+<a href="https://txjmb.github.io/jsonata-core/playground/"><img width="880" alt="The jsonata-core JSONata playground: paste JSON, write an expression, and see the result, a step-by-step explanation and a benchmark against jsonata-js, all in the browser" src="https://raw.githubusercontent.com/txjmb/jsonata-core/main/docs/assets/playground.png"></a>
+
+An online JSONata tester that runs this engine compiled to WebAssembly: results as you type, syntax highlighting,
+a step-by-step **Explain** view, error codes that match jsonatapy and jsonata-core, a live benchmark against
+jsonata-js, version pickers, and shareable links. Nothing you type leaves the page.
+
 #### Pypi stats
 [![jsonatapy Downloads Last Month](https://assets.piptrends.com/get-last-month-downloads-badge/jsonatapy.svg 'jsonatapy Downloads Last Month by pip Trends')](https://piptrends.com/package/jsonatapy) [![jsonatapy Downloads Last Week](https://assets.piptrends.com/get-last-week-downloads-badge/jsonatapy.svg 'jsonatapy Downloads Last Week by pip Trends')](https://piptrends.com/package/jsonatapy) [![jsonatapy Average Daily Downloads](https://assets.piptrends.com/get-average-downloads-badge/jsonatapy.svg 'jsonatapy Average Daily Downloads by pip Trends')](https://piptrends.com/package/jsonatapy)
 
@@ -38,7 +49,7 @@ flatten everything else into a sliver.*
 
 High-performance [JSONata](https://jsonata.org/) implementation in Rust, with Python binding and C ABI/library.  If you use this library, please add a github star!
 
-**Try it in your browser:** the [jsonata-core playground](https://txjmb.github.io/jsonata-core/playground/) runs this engine compiled to WebAssembly, with a live side-by-side benchmark against jsonata-js. Pick from recent jsonata-core and jsonata-js versions; to run it locally, `python3 playground/dev.py` (see [`playground/`](playground/README.md)).
+**Try it in your browser:** the [jsonata-core playground](https://txjmb.github.io/jsonata-core/playground/) (see the top of this page). To run it locally, `python3 playground/dev.py` (see [`playground/`](playground/README.md)).
 
 Much of this project was built using Claude Code with significant human oversight. There was no performant
 JSONata implementation in Python, so the goal was to port JSONata to Rust (with a PyO3 wrapper

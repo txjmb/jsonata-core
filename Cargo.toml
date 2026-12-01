@@ -6,7 +6,7 @@ authors = ["txjmb <txjmb@users.noreply.github.com>"]
 description = "High-performance Rust implementation of JSONata query and transformation language"
 license = "MIT"
 repository = "https://github.com/txjmb/jsonata-core"
-homepage = "https://github.com/txjmb/jsonata-core"
+homepage = "https://txjmb.github.io/jsonata-core/"
 documentation = "https://docs.rs/jsonata-core"
 keywords = ["jsonata", "json", "query", "transform"]
 categories = ["parsing", "data-structures"]
@@ -21,6 +21,7 @@ exclude = [
     "python/*",
     "benchmarks/*",
     "docs/*",
+    "overrides/*",
     ".github/*",
     "dist-mac/*",
     "node_modules/*",
