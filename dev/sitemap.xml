@@ -1,175 +1,175 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/api/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/api/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/benchmarks/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/benchmarks/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/changelog/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/changelog/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/cli/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/cli/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/compatibility/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/compatibility/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/credits/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/credits/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/error-handling/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/error-handling/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/examples/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/examples/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/installation/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/installation/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/jsonata-language/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/jsonata-language/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/license/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/license/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/migration-from-js/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/migration-from-js/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/migration-from-jsonata-python/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/migration-from-jsonata-python/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/optimization-tips/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/optimization-tips/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/performance/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/performance/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/rust-crate/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/rust-crate/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/usage/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/usage/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/development/architecture/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/development/architecture/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/development/building/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/development/building/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/development/contributing/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/development/contributing/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/development/parser/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/development/parser/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/development/releasing/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/development/releasing/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/development/testing/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/development/testing/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/plans/2026-07-04-jsonata-2.2.1-phase1-signatures/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/plans/2026-07-04-jsonata-2.2.1-phase1-signatures/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/plans/2026-07-05-benchmark-comparison-infra/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/plans/2026-07-05-benchmark-comparison-infra/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/plans/2026-07-05-versioned-docs-mike/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/plans/2026-07-05-versioned-docs-mike/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/plans/2026-07-06-parent-and-focus-binding-operators/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/plans/2026-07-06-parent-and-focus-binding-operators/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/plans/2026-07-07-jsonata-2.2.1-phase2-guardrails-plan/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/plans/2026-07-07-jsonata-2.2.1-phase2-guardrails-plan/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/plans/2026-07-07-parser-depth-and-u16-truncation-fixes-plan/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/plans/2026-07-07-parser-depth-and-u16-truncation-fixes-plan/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/plans/2026-07-09-rust-cli-phase1/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/plans/2026-07-09-rust-cli-phase1/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/plans/2026-07-10-python-cli-mcp-phase2/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/plans/2026-07-10-python-cli-mcp-phase2/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/plans/2026-07-12-lazy-python-views/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/plans/2026-07-12-lazy-python-views/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/plans/2026-08-23-shared-builtin-dispatch-stage1/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/plans/2026-08-23-shared-builtin-dispatch-stage1/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/specs/2026-07-04-jsonata-2.2.1-design/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/specs/2026-07-04-jsonata-2.2.1-design/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/specs/2026-07-05-benchmark-comparison-infra-design/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/specs/2026-07-05-benchmark-comparison-infra-design/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/specs/2026-07-05-reference-suite-coverage-gap-design/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/specs/2026-07-05-reference-suite-coverage-gap-design/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/specs/2026-07-05-versioned-docs-mike-design/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/specs/2026-07-05-versioned-docs-mike-design/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/specs/2026-07-06-parent-and-focus-binding-operators-design/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/specs/2026-07-06-parent-and-focus-binding-operators-design/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/specs/2026-07-09-multi-language-and-agentic-study-design/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/specs/2026-07-09-multi-language-and-agentic-study-design/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/specs/2026-07-12-lazy-python-views-design/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/specs/2026-07-12-lazy-python-views-design/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/specs/2026-07-19-host-callable-functions-design/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/specs/2026-07-19-host-callable-functions-design/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
-         <loc>https://txjmb.github.io/jsonata-core/dev/superpowers/specs/2026-08-23-shared-builtin-dispatch-design/</loc>
+         <loc>https://txjmb.github.io/jsonata-core/stable/superpowers/specs/2026-08-23-shared-builtin-dispatch-design/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
 </urlset>
