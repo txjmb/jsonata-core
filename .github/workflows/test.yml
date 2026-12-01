@@ -185,8 +185,19 @@ jobs:
       - name: Check test results
         run: |
           if [ "${{ needs.rust-tests.result }}" != "success" ] || \
-             [ "${{ needs.python-tests.result }}" != "success" ] || \
-             [ "${{ needs.allocator-coexistence-macos.result }}" != "success" ]; then
+             [ "${{ needs.python-tests.result }}" != "success" ]; then
             echo "::error::Some tests failed"
+            exit 1
+          fi
+          # GitHub-hosted macOS arm64 runners are sometimes short on
+          # capacity. When none picks the job up, GitHub cancels it ("not
+          # acquired by Runner of type hosted") without running any test.
+          # Warn on that instead of failing main; a real test failure still
+          # fails here.
+          macos="${{ needs.allocator-coexistence-macos.result }}"
+          if [ "$macos" = "cancelled" ]; then
+            echo "::warning::Allocator coexistence (macOS) was cancelled, most likely because no hosted macOS runner was available. Re-run it to get macOS coverage."
+          elif [ "$macos" != "success" ]; then
+            echo "::error::Allocator coexistence (macOS) $macos"
             exit 1
           fi
