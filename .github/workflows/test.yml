@@ -180,9 +180,13 @@ jobs:
     runs-on: ubuntu-latest
     needs: [rust-tests, python-tests, allocator-coexistence-macos]
     if: always()
+    permissions:
+      actions: read   # look up whether the macOS job ever got a runner
 
     steps:
       - name: Check test results
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "${{ needs.rust-tests.result }}" != "success" ] || \
              [ "${{ needs.python-tests.result }}" != "success" ]; then
@@ -192,12 +196,30 @@ jobs:
           # GitHub-hosted macOS arm64 runners are sometimes short on
           # capacity. When none picks the job up, GitHub cancels it ("not
           # acquired by Runner of type hosted") without running any test.
-          # Warn on that instead of failing main; a real test failure still
-          # fails here.
+          # Warn on that instead of failing main. A job that got a runner and
+          # was then cancelled (timeout, hang) still fails, as does any
+          # real test failure.
           macos="${{ needs.allocator-coexistence-macos.result }}"
-          if [ "$macos" = "cancelled" ]; then
-            echo "::warning::Allocator coexistence (macOS) was cancelled, most likely because no hosted macOS runner was available. Re-run it to get macOS coverage."
-          elif [ "$macos" != "success" ]; then
-            echo "::error::Allocator coexistence (macOS) $macos"
-            exit 1
+          if [ "$macos" = "success" ]; then
+            exit 0
           fi
+          if [ "$macos" = "cancelled" ]; then
+            # runner_id 0 means no runner ever took the job. Retry the
+            # lookup; on persistent API errors fall through and fail.
+            runner_id=""
+            for attempt in 1 2 3; do
+              if runner_id=$(gh api \
+                "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?filter=latest&per_page=100" \
+                --jq '[.jobs[] | select(.name | startswith("Allocator coexistence")) | .runner_id][0] // empty'); then
+                break
+              fi
+              runner_id=""
+              sleep 10
+            done
+            if [ "$runner_id" = "0" ]; then
+              echo "::warning::Allocator coexistence (macOS) never got a hosted macOS runner, so it didn't run. Re-run it to get macOS coverage."
+              exit 0
+            fi
+          fi
+          echo "::error::Allocator coexistence (macOS) $macos"
+          exit 1
