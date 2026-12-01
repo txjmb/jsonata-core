@@ -77,3 +77,4 @@ benchmarks/javascript/package-lock.json
 # WebAssembly playground build output
 playground/pkg/
 bindings/wasm/target/
+playground/.build/

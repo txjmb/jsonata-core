@@ -12,7 +12,42 @@ const els = {
   timing: $('timing'), inputStatus: $('input-status'), version: $('engine-version'),
   examples: $('examples'), share: $('share'), formatInput: $('format-input'),
   copyResult: $('copy-result'), compare: $('compare'), runBench: $('run-bench'), bench: $('bench'),
+  coreVersion: $('core-version'), jsVersion: $('js-version'),
 };
+
+/* ---------- versions ---------- */
+
+// Filled from pkg/versions.json, which dev.py writes from what it built.
+let manifest = { core: [{ version: 'main', label: 'main' }], jsonata_js: ['2.3.0'], default_core: 'main', default_jsonata_js: '2.3.0' };
+const selected = { core: 'main', js: '2.3.0' };
+
+async function loadManifest() {
+  try {
+    const res = await fetch('pkg/versions.json', { cache: 'no-cache' });
+    if (res.ok) manifest = await res.json();
+  } catch { /* keep the fallback */ }
+  selected.core = manifest.default_core || manifest.core[0].version;
+  selected.js = manifest.default_jsonata_js || manifest.jsonata_js[0];
+  els.coreVersion.replaceChildren(...manifest.core.map((c) => new Option(c.label || c.version, c.version)));
+  els.jsVersion.replaceChildren(...manifest.jsonata_js.map((v) => new Option(`v${v}`, v)));
+}
+
+function applyVersions(core, js) {
+  if (manifest.core.some((c) => c.version === core)) selected.core = core;
+  if (manifest.jsonata_js.includes(js)) selected.js = js;
+  els.coreVersion.value = selected.core;
+  els.jsVersion.value = selected.js;
+}
+
+function switchVersions() {
+  selected.core = els.coreVersion.value;
+  selected.js = els.jsVersion.value;
+  els.version.textContent = 'loading…';
+  els.bench.innerHTML = '<p class="muted">Versions changed. Run the benchmark again to compare them.</p>';
+  restartWorker({ code: null, message: 'Cancelled: the version changed.' });
+  evaluateNow();
+  saveDraft();
+}
 
 /* ---------- worker management ---------- */
 
@@ -21,7 +56,8 @@ let nextId = 1;
 const pending = new Map();
 
 function startWorker() {
-  worker = new Worker('worker.js');
+  const params = new URLSearchParams({ core: selected.core, js: selected.js });
+  worker = new Worker(`worker.js?${params}`);
   worker.onmessage = (event) => {
     const reply = event.data;
     const entry = pending.get(reply.id);
@@ -38,7 +74,7 @@ function startWorker() {
     restartWorker({ code: null, message: `The evaluation worker failed: ${event.message || 'unknown error'}` });
   };
   call('hello', null, 20000).then((reply) => {
-    els.version.textContent = reply.ok ? `v${reply.version} · wasm` : 'failed to load';
+    els.version.textContent = reply.ok ? 'wasm' : 'failed to load';
     if (!reply.ok && reply.error) showError(reply.error);
   });
 }
@@ -209,7 +245,7 @@ async function runBenchmark() {
   }
   const best = Math.min(reply.rust.perOpMs, reply.js ? reply.js.perOpMs : Infinity);
   let html = '<div class="rows">';
-  html += benchRow('jsonata-core', `Rust → WebAssembly · ${reply.rust.iterations.toLocaleString()} runs`, 'rust', reply.rust, best);
+  html += benchRow('jsonata-core', `v${reply.rust.version} · WebAssembly · ${reply.rust.iterations.toLocaleString()} runs`, 'rust', reply.rust, best);
   if (reply.js) {
     html += benchRow('jsonata-js', `v${reply.js.version} · ${reply.js.iterations.toLocaleString()} runs`, 'js', reply.js, best);
   }
@@ -242,8 +278,12 @@ function loadExample(index) {
 
 function saveDraft() {
   try {
-    localStorage.setItem('jsonata-core-playground', JSON.stringify({ e: els.expression.value, i: els.input.value }));
+    localStorage.setItem('jsonata-core-playground', JSON.stringify(currentState()));
   } catch { /* storage unavailable: drafts are a convenience only */ }
+}
+
+function currentState() {
+  return { e: els.expression.value, i: els.input.value, c: selected.core, j: selected.js };
 }
 
 function loadDraft() {
@@ -270,7 +310,7 @@ async function pipeThrough(bytes, stream) {
 }
 
 async function encodeState() {
-  const bytes = new TextEncoder().encode(JSON.stringify({ e: els.expression.value, i: els.input.value }));
+  const bytes = new TextEncoder().encode(JSON.stringify(currentState()));
   if (typeof CompressionStream === 'function') {
     return `z=${toBase64Url(await pipeThrough(bytes, new CompressionStream('deflate-raw')))}`;
   }
@@ -355,7 +395,9 @@ async function boot() {
   els.share.addEventListener('click', share);
   els.runBench.addEventListener('click', runBenchmark);
 
-  startWorker();
+  await loadManifest();
+  els.coreVersion.addEventListener('change', switchVersions);
+  els.jsVersion.addEventListener('change', switchVersions);
 
   let state = null;
   try {
@@ -364,6 +406,9 @@ async function boot() {
     toast('That share link could not be read');
   }
   state = state || loadDraft();
+  if (state) applyVersions(state.c, state.j);
+  else applyVersions(selected.core, selected.js);
+  startWorker();
   if (state) {
     els.expression.value = state.e;
     els.input.value = state.i;

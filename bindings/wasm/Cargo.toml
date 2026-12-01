@@ -19,6 +19,11 @@ jsonata-core = { path = "../..", default-features = false }
 wasm-bindgen = "=0.2.130"
 js-sys = "0.3"
 
+[features]
+# For jsonata-core releases before 2.2.9 (no `Expression` type); see
+# playground/dev.py, which builds older releases with it.
+legacy-api = []
+
 [profile.release]
 opt-level = 3
 lto = true

@@ -39,10 +39,33 @@ impl Document {
     }
 }
 
+/// The engine entry point. Releases before 2.2.9 have no
+/// `jsonata_core::Expression`; the playground builds those with the
+/// `legacy-api` feature, which parses once and evaluates each time on a
+/// fresh tree-walking `Evaluator`, the way those releases' Rust API did.
+#[cfg(not(feature = "legacy-api"))]
+type Inner = jsonata_core::Expression;
+
+#[cfg(feature = "legacy-api")]
+struct Inner {
+    ast: jsonata_core::ast::AstNode,
+}
+
+#[cfg(feature = "legacy-api")]
+impl Inner {
+    fn compile(source: &str) -> Result<Self, jsonata_core::parser::ParserError> {
+        jsonata_core::parser::parse(source).map(|ast| Inner { ast })
+    }
+
+    fn evaluate(&self, data: &JValue) -> Result<JValue, jsonata_core::evaluator::EvaluatorError> {
+        jsonata_core::evaluator::Evaluator::new().evaluate(&self.ast, data)
+    }
+}
+
 /// A compiled JSONata expression.
 #[wasm_bindgen]
 pub struct Expression {
-    inner: jsonata_core::Expression,
+    inner: Inner,
 }
 
 #[wasm_bindgen]
@@ -51,7 +74,7 @@ impl Expression {
     /// error code (e.g. `S0202: ...`).
     #[wasm_bindgen(constructor)]
     pub fn new(source: &str) -> Result<Expression, JsError> {
-        jsonata_core::Expression::compile(source)
+        Inner::compile(source)
             .map(|inner| Expression { inner })
             .map_err(|e| JsError::new(&e.to_string()))
     }
@@ -85,7 +108,7 @@ impl Expression {
 fn to_json(value: &JValue, pretty: bool) -> Result<Option<String>, String> {
     match value {
         JValue::Undefined => Ok(None),
-        JValue::Lambda(_) | JValue::Builtin { .. } | JValue::Regex { .. } => {
+        JValue::Lambda { .. } | JValue::Builtin { .. } | JValue::Regex { .. } => {
             Ok(Some("\"\"".to_string()))
         }
         _ => {
@@ -107,7 +130,7 @@ mod tests {
         let doc = Document {
             value: JValue::from_json_str(json).unwrap(),
         };
-        let expr = jsonata_core::Expression::compile(expr).unwrap();
+        let expr = Inner::compile(expr).unwrap();
         to_json(&expr.evaluate(&doc.value).unwrap(), false).unwrap()
     }
 

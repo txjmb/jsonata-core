@@ -13,7 +13,11 @@
     <div class="brand">
       <span class="logo" aria-hidden="true">{ }</span>
       <span class="name">jsonata-core <em>playground</em></span>
-      <span class="tag" id="engine-version" title="Engine version">loading…</span>
+      <label class="tag picker" title="jsonata-core version">
+        <span class="visually-hidden">jsonata-core version</span>
+        <select id="core-version" aria-label="jsonata-core version"></select>
+        <span id="engine-version" class="status">loading…</span>
+      </label>
     </div>
     <div class="actions">
       <label class="select">
@@ -21,7 +25,10 @@
         <select id="examples" aria-label="Load an example"></select>
       </label>
       <button type="button" id="share" title="Copy a link to this expression and input">Share</button>
-      <a class="link" href="https://github.com/txjmb/jsonata-core" target="_blank" rel="noopener">GitHub</a>
+      <a class="star" href="https://github.com/txjmb/jsonata-core" target="_blank" rel="noopener" title="jsonata-core on GitHub">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"/></svg>
+        Star on GitHub
+      </a>
       <a class="link" href="https://docs.jsonata.org/overview.html" target="_blank" rel="noopener">Language docs</a>
     </div>
   </header>
@@ -63,6 +70,7 @@
         <h2 id="bench-label">Benchmark</h2>
         <div class="pane-tools">
           <label class="check"><input type="checkbox" id="compare" checked> compare with jsonata-js</label>
+          <select id="js-version" aria-label="jsonata-js version"></select>
           <button type="button" class="primary" id="run-bench">Run benchmark</button>
         </div>
       </div>
@@ -75,6 +83,13 @@
   </main>
 
   <footer class="foot">
+    <div class="install">
+      <span>Use the same engine in your code:</span>
+      <code>pip install jsonatapy</code>
+      <code>cargo add jsonata-core</code>
+      <a href="https://txjmb.github.io/jsonata-core/" target="_blank" rel="noopener">Docs</a>
+      <a href="https://github.com/txjmb/jsonata-core" target="_blank" rel="noopener">Source</a>
+    </div>
     <span>Evaluated in your browser by <a href="https://github.com/txjmb/jsonata-core" target="_blank" rel="noopener">jsonata-core</a>, a Rust implementation of <a href="https://jsonata.org" target="_blank" rel="noopener">JSONata</a>, compiled to WebAssembly. Nothing you type leaves this page.</span>
   </footer>
 

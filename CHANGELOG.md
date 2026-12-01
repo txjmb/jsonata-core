@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   requests that touch the core.
 - `bindings/wasm`: the small wasm-bindgen crate behind the playground (not
   published).
+- Playground version pickers: choose the jsonata-core build (`main` and
+  recent releases) and the jsonata-js version to benchmark against.
+  `python3 playground/dev.py` builds and serves it locally in one step.
 
 ### Changed
 

@@ -58,7 +58,7 @@ a { color: var(--accent); }
 }
 .brand { display: flex; align-items: center; gap: 10px; }
 .logo {
-  display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px;
+  display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
   background: var(--accent); color: var(--accent-ink); font: 700 14px var(--mono);
 }
 .name { font-weight: 650; font-size: 16px; letter-spacing: -0.01em; }
@@ -67,6 +67,17 @@ a { color: var(--accent); }
   font: 12px var(--mono); color: var(--muted); padding: 2px 8px;
   border: 1px solid var(--border); border-radius: 999px;
 }
+.picker { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 2px; }
+.picker select { border: 0; background: transparent; font: 12px var(--mono); padding: 2px 4px; color: var(--text); }
+.picker .status { color: var(--muted); }
+#js-version { font: 12px var(--mono); padding: 2px 6px; }
+.star {
+  display: inline-flex; align-items: center; gap: 6px; text-decoration: none; font-weight: 600;
+  padding: 6px 12px; border-radius: 6px; border: 1px solid var(--accent); color: var(--accent);
+}
+.star:hover { background: var(--accent-soft); }
+.install { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 6px; color: var(--text); font-size: 13px; }
+.install code { font: 12px var(--mono); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
 .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .link { text-decoration: none; padding: 6px 8px; border-radius: 6px; }
 .link:hover { background: var(--surface-2); }
