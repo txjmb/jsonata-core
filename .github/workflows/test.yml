@@ -203,7 +203,9 @@ jobs:
           if [ "$macos" = "success" ]; then
             exit 0
           fi
-          if [ "$macos" = "cancelled" ]; then
+          # GitHub has reported a never-acquired job to `needs` both as
+          # "cancelled" and as "abandoned", so both get the runner check.
+          if [ "$macos" = "cancelled" ] || [ "$macos" = "abandoned" ]; then
             # runner_id 0 means no runner ever took the job. Retry the
             # lookup; on persistent API errors fall through and fail.
             runner_id=""
