@@ -63,7 +63,7 @@ jobs:
 
       - name: Cache wasm-bindgen-cli
         id: wbg-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/wasm-bindgen
           key: wasm-bindgen-cli-${{ env.WASM_BINDGEN_VERSION }}-${{ runner.os }}
