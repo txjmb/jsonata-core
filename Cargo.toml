@@ -31,6 +31,7 @@ exclude = [
     "*.png",
     "mkdocs.yml",
     "CLAUDE.md",
+    "AGENTS.md",
     "pyproject.toml",
     "uv.lock",
 ]
