@@ -161,7 +161,7 @@ select { max-width: 260px; }
 .editor > textarea::selection { background: var(--sel); color: transparent; }
 .editor.plain > textarea { color: var(--text); }
 .editor.plain > .hl { visibility: hidden; }
-.t-string { color: var(--tk-string); }
+.t-string, .t-template { color: var(--tk-string); }
 .t-number, .t-literal { color: var(--tk-number); }
 .t-regex { color: var(--tk-regex); }
 .t-name { color: var(--text); }
@@ -185,6 +185,8 @@ select { max-width: 260px; }
 
 /* Explain tree */
 .explain { padding: 8px 10px 12px; overflow: auto; max-height: 34vh; }
+.explain.stale { opacity: 0.5; }
+.explain.stale .xrow { cursor: default; }
 .explain ul { list-style: none; margin: 0; padding-left: 18px; border-left: 1px dashed var(--border); }
 .explain > ul { padding-left: 0; border-left: 0; }
 .explain li { margin: 1px 0; }

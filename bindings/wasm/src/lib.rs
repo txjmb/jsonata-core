@@ -154,7 +154,8 @@ pub fn analyze(source: &str) -> String {
                 | Token::LeftBrace
                 | Token::RightBrace => "bracket",
                 Token::Comma | Token::Semicolon => "punctuation",
-                Token::TemplateStart(_) | Token::TemplateText(_) | Token::TemplateEnd => "string",
+                Token::TemplateText(_) => "string",
+                Token::TemplateStart(_) | Token::TemplateEnd => "template",
                 Token::Eof => "punctuation",
                 _ => "operator",
             };

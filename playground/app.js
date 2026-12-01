@@ -42,10 +42,15 @@ function startAnalyzer() {
       return;
     }
     if (reply.failed) {
+      // The module trapped (e.g. an expression nested deep enough to
+      // exhaust the stack). Start a fresh one, and resend the current text
+      // unless it is the text that crashed it.
+      const crashed = requestedSource;
       analyzer.terminate();
       analyzer = null;
-      requestedSource = null;
       startAnalyzer();
+      requestedSource = crashed;
+      if (els.expression.value !== crashed) refreshAnalysis();
       return;
     }
     if (reply.id !== analyzeSeq) return;
@@ -56,8 +61,12 @@ function startAnalyzer() {
   };
 }
 
+// True while the Explain tree describes the text in the editor.
+const explainCurrent = () => analysis && analysis.source === els.expression.value;
+
 function refreshAnalysis() {
   renderHighlight();
+  els.explain.classList.toggle('stale', !explainCurrent());
   if (!analyzer || els.expression.value === requestedSource) return;
   requestedSource = els.expression.value;
   analyzer.postMessage({ id: ++analyzeSeq, source: requestedSource });
@@ -138,9 +147,13 @@ function explainRow(row, src) {
     div.append(a);
   }
   if (row.span) {
-    const show = () => { div.classList.add('active'); setFocusSpan(row.span); };
+    const show = () => { if (explainCurrent()) { div.classList.add('active'); setFocusSpan(row.span); } };
     const hide = () => { div.classList.remove('active'); if (focusSpan === row.span) setFocusSpan(null); };
-    const select = () => { els.expression.focus(); els.expression.setSelectionRange(row.span.start, row.span.end); };
+    const select = () => {
+      if (!explainCurrent()) return; // the spans describe older text
+      els.expression.focus();
+      els.expression.setSelectionRange(row.span.start, row.span.end);
+    };
     div.addEventListener('pointerenter', show);
     div.addEventListener('pointerleave', hide);
     div.addEventListener('focus', show);
@@ -161,6 +174,7 @@ function renderExplain() {
   const src = els.expression.value;
   if (!analysis || analysis.source !== src) return;
   focusSpan = null;
+  els.explain.classList.remove('stale');
   els.explain.replaceChildren();
   const p = (text, cls = 'muted') => { const el = document.createElement('p'); el.className = cls; el.textContent = text; return el; };
   if (!src.trim()) {

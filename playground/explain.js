@@ -90,7 +90,9 @@ const Explain = (() => {
       case 'Function': return [{ leaf: 'function', name: b.name, builtin: b.is_builtin }, ...b.args];
       case 'Call': return [b.procedure, ...b.args];
       case 'Lambda': return [{ leaf: 'keyword' }, ...b.params.map((p) => ({ leaf: 'param', name: p })), b.body];
-      case 'Array': case 'Block': case 'Template': case 'ArrayGroup': return b;
+      case 'Array': case 'Block': case 'ArrayGroup': return b;
+      // Its `<<`/`«` and `>>`/`»` delimiters bracket the parts.
+      case 'Template': return [{ leaf: 'template' }, ...b, { leaf: 'template' }];
       case 'Object': return b.flat();
       case 'ObjectTransform': return [b.input, ...b.pattern.flat()];
       case 'Conditional': return [b.condition, { op: '?' }, b.then_branch, ...(b.else_branch ? [{ op: ':' }, b.else_branch] : [])];
@@ -168,6 +170,8 @@ const Explain = (() => {
           take(i);
           // Its argument list, even when empty: `$now()`.
           if (i >= 0 && match[i + 1] > i + 1) take(match[i + 1]);
+        } else if (p.leaf === 'template') {
+          take(find((t) => t.kind === 'template'));
         } else if (p.leaf === 'keyword') {
           take(find((t) => t.kind === 'keyword'));
         } else if (p.leaf === 'param') {
@@ -240,8 +244,11 @@ const Explain = (() => {
         }
       }
       case 'Function': {
-        const doc = b.is_builtin ? FN_DOC[b.name] : null;
-        const summary = b.is_builtin && FN_SUMMARY[b.name];
+        // `$name(...)` parses the same whether `$name` is built in or bound
+        // in the expression; only the unbound ones are the built-ins.
+        const builtin = b.is_builtin && !userBound.has(b.name);
+        const doc = builtin ? FN_DOC[b.name] : null;
+        const summary = builtin && FN_SUMMARY[b.name];
         return {
           kind: 'function',
           text: summary ? `${code('$' + b.name)}: ${summary}` : `calls ${code((b.is_builtin ? '$' : '') + b.name)}`,
@@ -292,8 +299,21 @@ const Explain = (() => {
     return { node, ...note(node), span: spans.get(node) || null, children: children(node).map((c) => build(c, spans)) };
   }
 
+  /* Names the expression binds itself: `$x := ...` and lambda parameters. */
+  let userBound = new Set();
+  function boundNames(node, out = new Set()) {
+    if (!node || typeof node !== 'object') return out;
+    const tag = tagOf(node);
+    const b = bodyOf(node);
+    if (tag === 'Binary' && b.op === 'ColonEqual' && tagOf(b.lhs) === 'Variable') out.add(bodyOf(b.lhs));
+    if (tag === 'Lambda') b.params.forEach((p) => out.add(p));
+    for (const p of parts(node)) if (isNode(p)) boundNames(p, out);
+    return out;
+  }
+
   function explain(analysis, source) {
     if (!analysis.ast) return null;
+    userBound = boundNames(analysis.ast);
     const spans = computeSpans(analysis.ast, analysis.tokens, source);
     return build(analysis.ast, spans);
   }

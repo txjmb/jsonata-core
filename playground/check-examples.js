@@ -74,6 +74,7 @@ const normalise = (v) => (v === undefined ? undefined : JSON.stringify(v));
     if (!same) console.log(`     jsonata-js:   ${js}\n     jsonata-core: ${rust}`);
   }
   console.log(`jsonata-core ${wasm.version()} (wasm) vs jsonata-js ${JS}: ${failed ? `${failed} differ` : 'all match'}`);
+  const differ = failed;
 
   // The Explain tab: every example must parse, and every row of its
   // breakdown must map back to a span of the expression.
@@ -90,6 +91,7 @@ const normalise = (v) => (v === undefined ? undefined : JSON.stringify(v));
       if (!ok) failed++;
       console.log(`${ok ? 'ok  ' : 'FAIL'} explain: ${ex.name} (${rows} rows${spanless ? `, ${spanless} without a span` : ''})`);
     }
+    if (failed > differ) console.log(`explain: ${failed - differ} example(s) failed`);
   }
   process.exit(failed ? 1 : 0);
 })();

@@ -1964,8 +1964,11 @@ pub fn parse(expression: &str) -> Result<AstNode, ParserError> {
 /// offsets (not bytes), end exclusive.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpannedToken {
+    /// The token, as the parser read it.
     pub token: Token,
+    /// The offset of its first `char` in the expression.
     pub start: usize,
+    /// The offset just past its last `char`.
     pub end: usize,
 }
 
@@ -1988,6 +1991,14 @@ pub struct ParseTrace {
     pub error_span: Option<(usize, usize)>,
 }
 
+/// The span of the token the lexer failed on: from where it starts to where
+/// lexing stopped, and at least one character when there is one.
+fn lexer_error_span(lexer: &Lexer) -> (usize, usize) {
+    let start = lexer.token_start;
+    let end = lexer.position.max(start + 1).min(lexer.input.len());
+    (start, end.max(start))
+}
+
 /// Parse `expression` for tooling (syntax highlighting, explaining an
 /// expression) rather than evaluation: returns its tokens with their source
 /// spans and its raw syntax tree. Not used on the evaluation path.
@@ -1997,11 +2008,10 @@ pub fn trace(expression: &str) -> ParseTrace {
     let first = match lexer.next_token() {
         Ok(token) => token,
         Err(e) => {
-            let at = lexer.token_start;
             return ParseTrace {
                 tokens,
                 raw_ast: Err(e),
-                error_span: Some((at, lexer.input.len().max(at))),
+                error_span: Some(lexer_error_span(&lexer)),
             };
         }
     };
@@ -2017,10 +2027,22 @@ pub fn trace(expression: &str) -> ParseTrace {
         missing_operand: false,
         trace: Some(tokens),
     };
-    let raw_ast = parser.parse_raw();
+    let mut raw_ast = parser.parse_raw();
     let mut tokens = parser.trace.take().unwrap_or_default();
+    // Some syntax errors (S0209, S0210, S0213, S0215-S0217) come from the
+    // post-parse pass that `parse` runs; run it too, so a tool reports every
+    // error `parse` would. It has no position to give, so the whole
+    // expression is the error's span.
+    let mut whole_expression_error = false;
+    if let Ok(ast) = &raw_ast {
+        if let Err(e) = crate::ast_transform::resolve_ancestry(ast.clone()) {
+            raw_ast = Err(ParserError::from(e));
+            whole_expression_error = true;
+        }
+    }
     let error_span = match &raw_ast {
         Ok(_) => None,
+        Err(_) if whole_expression_error => Some((0, parser.lexer.input.len())),
         Err(_) => {
             // A parser error stops at the token last read, which is the
             // trace's last entry; a lexer error stops inside a token that
@@ -2028,13 +2050,7 @@ pub fn trace(expression: &str) -> ParseTrace {
             let lexer = &parser.lexer;
             let span = match tokens.last() {
                 Some(t) if t.start == lexer.token_start => (t.start, t.end),
-                _ => (
-                    lexer.token_start,
-                    lexer
-                        .position
-                        .max(lexer.token_start + 1)
-                        .min(lexer.input.len()),
-                ),
+                _ => lexer_error_span(lexer),
             };
             // Colour the rest of the text as far as it lexes.
             while let Ok(token) = parser.lexer.next_token() {
@@ -3043,6 +3059,17 @@ mod tests {
         let t = trace("a +");
         assert!(t.raw_ast.is_err());
         assert_eq!(t.error_span, Some((3, 3)));
+
+        // A lexer error on the first token marks that token only.
+        let t = trace("\"open + b");
+        assert!(t.raw_ast.is_err());
+        assert!(matches!(t.error_span, Some((0, end)) if end >= 1));
+
+        // Errors from the post-parse pass are reported too, as `parse` does.
+        let t = trace("%");
+        assert!(parse("%").is_err());
+        assert!(t.raw_ast.is_err());
+        assert_eq!(t.error_span, Some((0, 1)));
 
         let (texts, t) = traced(r#"a & "open"#);
         assert!(t.raw_ast.is_err());
