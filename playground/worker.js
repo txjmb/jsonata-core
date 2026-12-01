@@ -7,21 +7,27 @@
  */
 'use strict';
 
-const JSONATA_JS_VERSION = '2.3.0'; // keep in step with build.sh
+/* Which builds to load come from the worker's URL: worker.js?core=2.3.0&js=2.2.2.
+ * The page restarts the worker to switch versions, since each wasm-bindgen
+ * module and each jsonata-js build defines the same globals. */
+const params = new URLSearchParams(self.location.search);
+const safe = (v, fallback) => (/^[A-Za-z0-9._-]+$/.test(v || '') ? v : fallback);
+const CORE_VERSION = safe(params.get('core'), 'main');
+const JSONATA_JS_VERSION = safe(params.get('js'), '2.3.0');
 const JSONATA_JS_URL = `https://cdn.jsdelivr.net/npm/jsonata@${JSONATA_JS_VERSION}/jsonata.min.js`;
 
-importScripts('pkg/jsonata_wasm.js');
+importScripts(`pkg/core/${CORE_VERSION}/jsonata_wasm.js`);
 
-const ready = wasm_bindgen({ module_or_path: 'pkg/jsonata_wasm_bg.wasm' });
+const ready = wasm_bindgen({ module_or_path: `pkg/core/${CORE_VERSION}/jsonata_wasm_bg.wasm` });
 
 let jsLoaded = null;
 function loadJsonataJs() {
   if (!jsLoaded) {
     jsLoaded = new Promise((resolve, reject) => {
-      // Prefer the copy build.sh bundles next to the module; fall back to
-      // jsDelivr when the page was built without npm.
+      // Prefer the copy dev.py bundles; fall back to jsDelivr when the page
+      // was built without npm.
       try {
-        importScripts('pkg/jsonata.min.js');
+        importScripts(`pkg/jsonata-js/${JSONATA_JS_VERSION}/jsonata.min.js`);
         resolve(self.jsonata);
         return;
       } catch { /* not bundled */ }
@@ -141,6 +147,7 @@ async function benchmark({ expression, input, compare, targetMs }) {
     const rustResult = expr.evaluate(doc, false);
     expr.run(doc, 3); // warm-up
     out.rust = await measure((n) => expr.run(doc, n), targetMs, targetMs * 6);
+    out.rust.version = wasm_bindgen.version();
 
     if (compare) {
       stage = 'jsonata-js';
@@ -173,7 +180,7 @@ self.onmessage = async (event) => {
     return;
   }
   let reply;
-  if (type === 'hello') reply = { ok: true, version: wasm_bindgen.version() };
+  if (type === 'hello') reply = { ok: true, version: wasm_bindgen.version(), core: CORE_VERSION };
   else if (type === 'evaluate') reply = await evaluate(payload);
   else if (type === 'benchmark') reply = await benchmark(payload);
   else reply = { ok: false, error: { message: `Unknown request ${type}` } };

@@ -1,0 +1,12 @@
+{
+  "_comment": "Versions the playground offers. 'main' is the source tree being built; the others are release tags of this repository, built by dev.py with a small portability patch. Keep the lists short: each core version is a ~700 KB (gzipped) download when selected, and a full build compiles each one.",
+  "core": [
+    { "version": "main", "label": "main" },
+    { "version": "2.3.0", "tag": "v2.3.0" },
+    { "version": "2.2.17", "tag": "v2.2.17" },
+    { "version": "2.1.7", "tag": "v2.1.7" }
+  ],
+  "jsonata_js": ["2.3.0", "2.2.2", "2.1.1", "2.0.6", "1.8.11"],
+  "default_core": "main",
+  "default_jsonata_js": "2.3.0"
+}

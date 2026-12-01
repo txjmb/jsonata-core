@@ -47,6 +47,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # dev.py builds the older releases offered in versions.json from tags.
+          fetch-depth: 0
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -56,7 +59,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: bindings/wasm
+          workspaces: bindings/wasm -> ../../playground/.build/target
 
       - name: Cache wasm-bindgen-cli
         id: wbg-cache
@@ -73,19 +76,32 @@ jobs:
         run: npm install --global "binaryen@$BINARYEN_VERSION"
 
       - name: Test the bindings
-        run: cargo test --manifest-path bindings/wasm/Cargo.toml
+        env:
+          CARGO_TARGET_DIR: playground/.build/target
+        run: |
+          cargo test --manifest-path bindings/wasm/Cargo.toml
+          cargo test --manifest-path bindings/wasm/Cargo.toml --features legacy-api
 
-      - name: Build
-        run: playground/build.sh
+      - name: Build every version in versions.json
+        run: python3 playground/dev.py build --all
 
       - name: Check examples against jsonata-js
-        run: node playground/check-examples.js
-
-      - name: Report module size
         run: |
-          raw=$(stat -c %s playground/pkg/jsonata_wasm_bg.wasm)
-          gz=$(gzip -9 -c playground/pkg/jsonata_wasm_bg.wasm | wc -c)
-          echo "### Playground module: $((raw / 1024)) KiB, $((gz / 1024)) KiB gzipped" >> "$GITHUB_STEP_SUMMARY"
+          node playground/check-examples.js
+          # Older releases need only load and evaluate; they are not
+          # expected to match the newest jsonata-js on every example.
+          for v in $(python3 -c "import json; print(' '.join(c['version'] for c in json.load(open('playground/pkg/versions.json'))['core'] if c['version'] != 'main'))"); do
+            node playground/check-examples.js --core "$v" --smoke
+          done
+
+      - name: Report module sizes
+        run: |
+          echo "### Playground modules" >> "$GITHUB_STEP_SUMMARY"
+          for f in playground/pkg/core/*/jsonata_wasm_bg.wasm; do
+            v=$(basename "$(dirname "$f")")
+            raw=$(stat -c %s "$f"); gz=$(gzip -9 -c "$f" | wc -c)
+            echo "- $v: $((raw / 1024)) KiB, $((gz / 1024)) KiB gzipped" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Upload site
         uses: actions/upload-artifact@v7
@@ -97,6 +113,8 @@ jobs:
             playground/app.js
             playground/worker.js
             playground/examples.js
+            playground/explain.js
+            playground/analyzer.js
             playground/pkg/
           if-no-files-found: error
 
