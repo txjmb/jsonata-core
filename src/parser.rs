@@ -322,6 +322,10 @@ pub struct Lexer {
     /// parser can tell `2 * /a/` (multiplication) from `* / 2` (the
     /// wildcard, divided); see `operand_expected`.
     after_binary_operator: bool,
+    /// Where the token last returned by `next_token` starts, in chars
+    /// (after any whitespace and comments before it). Read only by
+    /// [`trace`], for tools such as syntax highlighters.
+    token_start: usize,
 }
 
 impl Lexer {
@@ -332,6 +336,7 @@ impl Lexer {
             last_token: None,
             templates: Vec::new(),
             after_binary_operator: false,
+            token_start: 0,
         }
     }
 
@@ -481,6 +486,7 @@ impl Lexer {
     /// reports as an unterminated template (S0107). An unescaped `}` is
     /// S0108, so a stray brace is reported rather than kept as text.
     fn next_template_token(&mut self, close: &'static str) -> Result<Token, ParserError> {
+        self.token_start = self.position;
         if self.position >= self.input.len() {
             return self.emit_token(Token::Eof);
         }
@@ -697,6 +703,7 @@ impl Lexer {
         }
         loop {
             self.skip_whitespace();
+            self.token_start = self.position;
 
             // The start of a template string: `«`, or `<<` where an operand
             // starts (elsewhere `<` is less-than, so `"a"<<<b>>` is
@@ -995,6 +1002,8 @@ pub struct Parser {
     /// Set when the input ended where an operand should be; see
     /// `parse_primary`.
     missing_operand: bool,
+    /// Every token read, with its span, when built by [`trace`].
+    trace: Option<Vec<SpannedToken>>,
 }
 
 impl Parser {
@@ -1006,6 +1015,7 @@ impl Parser {
             current_token,
             depth: 0,
             missing_operand: false,
+            trace: None,
         })
     }
 
@@ -1051,6 +1061,13 @@ impl Parser {
 
     fn advance(&mut self) -> Result<(), ParserError> {
         self.current_token = self.lexer.next_token()?;
+        if let Some(trace) = self.trace.as_mut() {
+            trace.push(SpannedToken {
+                token: self.current_token.clone(),
+                start: self.lexer.token_start,
+                end: self.lexer.position,
+            });
+        }
         Ok(())
     }
 
@@ -1941,6 +1958,104 @@ impl Parser {
 /// immediately after the raw Pratt parse.
 pub fn parse(expression: &str) -> Result<AstNode, ParserError> {
     Parser::new(expression.to_string())?.parse()
+}
+
+/// A token with the span of source text it was read from, in `char`
+/// offsets (not bytes), end exclusive.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpannedToken {
+    pub token: Token,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// What [`trace`] found in an expression.
+#[derive(Debug)]
+pub struct ParseTrace {
+    /// The tokens of the whole expression, in order, as the parser read
+    /// them (so context-dependent tokens such as `/` -- divide or regex --
+    /// are classified the way the parser classified them). After a syntax
+    /// error, lexing continues on its own to the end, or to the first
+    /// token that cannot be lexed, so a highlighter can still colour what
+    /// follows. The final `Eof` is not included.
+    pub tokens: Vec<SpannedToken>,
+    /// The raw tree, before the post-parse pass -- the shape jsonata-js's
+    /// parser gives its `processAST` step, which follows the source text
+    /// more closely than the evaluated tree -- or the syntax error.
+    pub raw_ast: Result<AstNode, ParserError>,
+    /// For a syntax error, the span of the token the parser stopped at
+    /// (an empty span at the end for an unexpected end of input).
+    pub error_span: Option<(usize, usize)>,
+}
+
+/// Parse `expression` for tooling (syntax highlighting, explaining an
+/// expression) rather than evaluation: returns its tokens with their source
+/// spans and its raw syntax tree. Not used on the evaluation path.
+pub fn trace(expression: &str) -> ParseTrace {
+    let mut lexer = Lexer::new(expression.to_string());
+    let mut tokens = Vec::new();
+    let first = match lexer.next_token() {
+        Ok(token) => token,
+        Err(e) => {
+            let at = lexer.token_start;
+            return ParseTrace {
+                tokens,
+                raw_ast: Err(e),
+                error_span: Some((at, lexer.input.len().max(at))),
+            };
+        }
+    };
+    tokens.push(SpannedToken {
+        token: first.clone(),
+        start: lexer.token_start,
+        end: lexer.position,
+    });
+    let mut parser = Parser {
+        lexer,
+        current_token: first,
+        depth: 0,
+        missing_operand: false,
+        trace: Some(tokens),
+    };
+    let raw_ast = parser.parse_raw();
+    let mut tokens = parser.trace.take().unwrap_or_default();
+    let error_span = match &raw_ast {
+        Ok(_) => None,
+        Err(_) => {
+            // A parser error stops at the token last read, which is the
+            // trace's last entry; a lexer error stops inside a token that
+            // was never pushed, which starts at `token_start`.
+            let lexer = &parser.lexer;
+            let span = match tokens.last() {
+                Some(t) if t.start == lexer.token_start => (t.start, t.end),
+                _ => (
+                    lexer.token_start,
+                    lexer
+                        .position
+                        .max(lexer.token_start + 1)
+                        .min(lexer.input.len()),
+                ),
+            };
+            // Colour the rest of the text as far as it lexes.
+            while let Ok(token) = parser.lexer.next_token() {
+                if token == Token::Eof {
+                    break;
+                }
+                tokens.push(SpannedToken {
+                    token,
+                    start: parser.lexer.token_start,
+                    end: parser.lexer.position,
+                });
+            }
+            Some(span)
+        }
+    };
+    tokens.retain(|t| t.token != Token::Eof);
+    ParseTrace {
+        tokens,
+        raw_ast,
+        error_span,
+    }
 }
 
 impl From<crate::ast_transform::AstTransformError> for ParserError {
@@ -2871,5 +2986,75 @@ mod tests {
             parse("function($x)<z>{$x}").unwrap(),
             AstNode::Lambda { .. }
         ));
+    }
+
+    fn traced(src: &str) -> (Vec<String>, ParseTrace) {
+        let t = trace(src);
+        let chars: Vec<char> = src.chars().collect();
+        let texts = t
+            .tokens
+            .iter()
+            .map(|tok| chars[tok.start..tok.end].iter().collect())
+            .collect();
+        (texts, t)
+    }
+
+    #[test]
+    fn trace_spans_cover_each_token_text() {
+        let (texts, t) = traced(r#"$sum(orders[price > 1].qty) /* note */ & "é€""#);
+        assert_eq!(
+            texts,
+            [
+                "$sum",
+                "(",
+                "orders",
+                "[",
+                "price",
+                ">",
+                "1",
+                "]",
+                ".",
+                "qty",
+                ")",
+                "&",
+                r#""é€""#
+            ]
+        );
+        assert!(t.raw_ast.is_ok());
+        assert_eq!(t.error_span, None);
+    }
+
+    #[test]
+    fn trace_classifies_slash_like_the_parser() {
+        let (_, t) = traced("a / 2");
+        assert!(matches!(t.tokens[1].token, Token::Slash));
+        let (texts, t) = traced("$match(s, /a+b/i)");
+        assert_eq!(texts[4], "/a+b/i");
+        assert!(matches!(t.tokens[4].token, Token::Regex { .. }));
+    }
+
+    #[test]
+    fn trace_reports_error_span_and_keeps_lexing() {
+        let (texts, t) = traced("a ] b + 1");
+        assert!(t.raw_ast.is_err());
+        assert_eq!(t.error_span, Some((2, 3)));
+        assert_eq!(texts, ["a", "]", "b", "+", "1"]);
+
+        let t = trace("a +");
+        assert!(t.raw_ast.is_err());
+        assert_eq!(t.error_span, Some((3, 3)));
+
+        let (texts, t) = traced(r#"a & "open"#);
+        assert!(t.raw_ast.is_err());
+        assert_eq!(texts, ["a", "&"]);
+        assert_eq!(t.error_span.map(|(s, _)| s), Some(4));
+    }
+
+    #[test]
+    fn trace_template_tokens() {
+        let (texts, t) = traced("<<a {b} c>>");
+        assert!(t.raw_ast.is_ok(), "{:?}", t.raw_ast);
+        assert_eq!(texts.first().map(String::as_str), Some("<<"));
+        assert_eq!(texts.last().map(String::as_str), Some(">>"));
     }
 }

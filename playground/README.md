@@ -9,6 +9,12 @@ engine or the playground.
 What it does:
 
 - Evaluates as you type, with compile and evaluation times.
+- **Syntax highlighting** from the engine's own tokenizer, so colours match
+  what the parser sees; a syntax error is underlined where it occurs.
+- **Explain** breaks the expression into a tree of steps (paths, filters,
+  functions, operators, constructors, ...) with a plain-English note for
+  each and a link to the docs for built-in functions. Hovering a step
+  highlights its text in the expression; clicking selects it.
 - Shows JSONata errors with their codes (`S0203`, `T2001`, ...).
 - Runs evaluation in a Web Worker: an expression that loops forever is
   stopped after 4 seconds instead of freezing the tab.
@@ -67,11 +73,26 @@ tree-walking `Evaluator`). To offer another version, add it to
 | --- | --- |
 | `index.html`, `style.css`, `app.js` | The page and its UI wiring |
 | `worker.js` | Loads the chosen builds, evaluates, runs benchmarks |
+| `analyzer.js` | Tokens and syntax tree for highlighting and Explain (always the `main` build) |
+| `explain.js` | Turns the syntax tree into the Explain tree and maps it to source spans |
 | `examples.js` | Built-in examples (original sample data) |
 | `versions.json` | Versions the pickers offer |
 | `dev.py` | Builds `pkg/` and serves the page (`build.sh` calls it) |
 | `check-examples.js` | CI check: every example agrees with jsonata-js |
 | `../bindings/wasm/` | The wasm-bindgen crate (`Expression`, `Document`) |
+
+## How Explain works
+
+`analyze()` in `bindings/wasm` returns what `jsonata_core::parser::trace`
+reports: every token with its span, the raw syntax tree (the shape
+jsonata-js's parser produces, before the evaluator's rewrites), and the span
+of a syntax error. The tree carries no positions, so `explain.js` recovers
+each node's span by walking it in source order, matching its names, literals,
+variables and operators against the tokens, and widening over the brackets
+it opened. Across the 1,918 parseable expressions in the jsonata-js test
+suite that maps all but 2 of 11,647 steps to a span. Releases up to 2.3.0
+have no `trace`, so highlighting and Explain always come from the `main`
+build, whichever version evaluates.
 
 ## Known limits
 

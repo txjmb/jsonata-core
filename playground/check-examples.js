@@ -74,5 +74,22 @@ const normalise = (v) => (v === undefined ? undefined : JSON.stringify(v));
     if (!same) console.log(`     jsonata-js:   ${js}\n     jsonata-core: ${rust}`);
   }
   console.log(`jsonata-core ${wasm.version()} (wasm) vs jsonata-js ${JS}: ${failed ? `${failed} differ` : 'all match'}`);
+
+  // The Explain tab: every example must parse, and every row of its
+  // breakdown must map back to a span of the expression.
+  if (typeof wasm.analyze === 'function') {
+    const Explain = require(path.join(here, 'explain.js'));
+    for (const ex of EXAMPLES) {
+      const analysis = JSON.parse(wasm.analyze(ex.expression));
+      let rows = 0;
+      let spanless = 0;
+      const walk = (row) => { rows++; if (!row.span) spanless++; row.children.forEach(walk); };
+      const root = analysis.ast && Explain.explain(analysis, ex.expression);
+      if (root) walk(root);
+      const ok = root && spanless === 0;
+      if (!ok) failed++;
+      console.log(`${ok ? 'ok  ' : 'FAIL'} explain: ${ex.name} (${rows} rows${spanless ? `, ${spanless} without a span` : ''})`);
+    }
+  }
   process.exit(failed ? 1 : 0);
 })();

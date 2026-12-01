@@ -173,7 +173,12 @@ def bindings_for(version: str, core_dir: Path, dest: Path) -> list[str]:
     if lock.exists():
         shutil.copy(lock, dest / "Cargo.lock")
     lib = (core_dir / "src" / "lib.rs").read_text()
-    return [] if "pub use expression::Expression" in lib else ["--features", "legacy-api"]
+    # Releases have no parser::trace, which the default `analyze` feature
+    # needs; the page takes highlighting from the main build instead.
+    extra = ["--no-default-features"]
+    if "pub use expression::Expression" not in lib:
+        extra += ["--features", "legacy-api"]
+    return extra
 
 
 def build_core(entry: dict) -> None:
@@ -328,6 +333,9 @@ def build(all_versions: bool, only: list[str] | None) -> None:
         "jsonata_js_bundled": js_built,
         "default_core": default_core,
         "default_jsonata_js": cfg["default_jsonata_js"],
+        # Highlighting and the Explain tab need the `analyze` feature, which
+        # only the main build has (release builds lack parser::trace).
+        "analyzer": "main" if (PKG / "core" / "main" / "jsonata_wasm.js").exists() else None,
     }
     (PKG / "versions.json").write_text(json.dumps(manifest, indent=2) + "\n")
     log("built: " + ", ".join(c["label"] for c in core))

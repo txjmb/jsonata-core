@@ -105,6 +105,82 @@ impl Expression {
     }
 }
 
+/// Tokens, raw syntax tree and syntax error of `source`, as JSON text, for
+/// the playground's highlighter and explainer:
+///
+/// ```json
+/// { "tokens": [{"kind": "name", "start": 0, "end": 6}, ...],
+///   "ast": { ...raw tree... } | null,
+///   "error": {"message": "...", "start": 3, "end": 4} | null }
+/// ```
+///
+/// Offsets are UTF-16 code units, the way JavaScript indexes strings. Needs
+/// `jsonata_core::parser::trace`, which releases up to 2.3.0 lack, so it is
+/// behind the default `analyze` feature; the playground loads it from the
+/// `main` build whichever version evaluates.
+#[cfg(feature = "analyze")]
+#[wasm_bindgen]
+pub fn analyze(source: &str) -> String {
+    use jsonata_core::parser::{trace, Token};
+
+    // char offset -> UTF-16 offset
+    let mut utf16 = Vec::with_capacity(source.len() + 1);
+    let mut at = 0usize;
+    for c in source.chars() {
+        utf16.push(at);
+        at += c.len_utf16();
+    }
+    utf16.push(at);
+    let pos = |i: usize| utf16[i.min(utf16.len() - 1)];
+
+    let t = trace(source);
+    let tokens: Vec<serde_json::Value> = t
+        .tokens
+        .iter()
+        .map(|st| {
+            let kind = match &st.token {
+                Token::String(_) => "string",
+                Token::Number(_) => "number",
+                Token::True | Token::False | Token::Null | Token::Undefined => "literal",
+                Token::Regex { .. } => "regex",
+                Token::Identifier(_) => "name",
+                Token::Variable(_) | Token::ParentVariable(_) => "variable",
+                Token::Function(_) => "keyword",
+                Token::And | Token::Or | Token::In => "keyword",
+                Token::LeftParen
+                | Token::RightParen
+                | Token::LeftBracket
+                | Token::RightBracket
+                | Token::LeftBrace
+                | Token::RightBrace => "bracket",
+                Token::Comma | Token::Semicolon => "punctuation",
+                Token::TemplateStart(_) | Token::TemplateText(_) | Token::TemplateEnd => "string",
+                Token::Eof => "punctuation",
+                _ => "operator",
+            };
+            serde_json::json!({ "kind": kind, "start": pos(st.start), "end": pos(st.end) })
+        })
+        .collect();
+    let (ast, error) = match &t.raw_ast {
+        Ok(ast) => (
+            serde_json::to_value(ast).unwrap_or(serde_json::Value::Null),
+            None,
+        ),
+        Err(e) => {
+            let (start, end) = t.error_span.unwrap_or((0, 0));
+            (
+                serde_json::Value::Null,
+                Some(serde_json::json!({
+                    "message": e.to_string(),
+                    "start": pos(start),
+                    "end": pos(end),
+                })),
+            )
+        }
+    };
+    serde_json::json!({ "tokens": tokens, "ast": ast, "error": error }).to_string()
+}
+
 fn to_json(value: &JValue, pretty: bool) -> Result<Option<String>, String> {
     match value {
         JValue::Undefined => Ok(None),

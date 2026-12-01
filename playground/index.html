@@ -50,7 +50,10 @@
         <h2 id="expr-label">Expression</h2>
         <div class="pane-tools"><span class="hint">Evaluates as you type · Ctrl+Enter to run now</span></div>
       </div>
-      <textarea id="expression" spellcheck="false" autocomplete="off" autocapitalize="off" aria-labelledby="expr-label"></textarea>
+      <div class="editor plain" id="expr-editor">
+        <pre class="hl" aria-hidden="true"><code id="expr-hl"></code></pre>
+        <textarea id="expression" spellcheck="false" autocomplete="off" autocapitalize="off" aria-labelledby="expr-label"></textarea>
+      </div>
     </section>
 
     <section class="pane result-pane" aria-labelledby="result-label">
@@ -65,16 +68,25 @@
       <pre id="result" class="result" tabindex="0"></pre>
     </section>
 
-    <section class="pane bench-pane" aria-labelledby="bench-label">
+    <section class="pane bench-pane">
       <div class="pane-head">
-        <h2 id="bench-label">Benchmark</h2>
-        <div class="pane-tools">
+        <div class="tabs" role="tablist" aria-label="Tools">
+          <button type="button" role="tab" id="tab-explain" aria-controls="explain" aria-selected="true">Explain</button>
+          <button type="button" role="tab" id="tab-bench" aria-controls="bench" aria-selected="false" tabindex="-1">Benchmark</button>
+        </div>
+        <div class="pane-tools" id="explain-tools">
+          <span class="hint">Hover a step to see it in the expression; click to select it</span>
+        </div>
+        <div class="pane-tools" id="bench-tools" hidden>
           <label class="check"><input type="checkbox" id="compare" checked> compare with jsonata-js</label>
           <select id="js-version" aria-label="jsonata-js version"></select>
           <button type="button" class="primary" id="run-bench">Run benchmark</button>
         </div>
       </div>
-      <div id="bench" class="bench">
+      <div id="explain" class="explain" role="tabpanel" aria-labelledby="tab-explain" tabindex="0">
+        <p class="muted">The breakdown of your expression appears here.</p>
+      </div>
+      <div id="bench" class="bench" role="tabpanel" aria-labelledby="tab-bench" hidden>
         <p class="muted">Times the current expression against the current input, many times over.
           Both engines compile the expression once and parse the input once, so only evaluation is measured.
           The reference jsonata-js runs in this same browser tab, so both see the same machine.</p>
@@ -94,6 +106,7 @@
   </footer>
 
   <script src="examples.js"></script>
+  <script src="explain.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

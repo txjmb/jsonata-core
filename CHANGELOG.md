@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Playground version pickers: choose the jsonata-core build (`main` and
   recent releases) and the jsonata-js version to benchmark against.
   `python3 playground/dev.py` builds and serves it locally in one step.
+- `parser::trace`: an expression's tokens with their source spans, its raw
+  syntax tree and the span of any syntax error, for tooling. The playground
+  uses it for syntax highlighting (coloured by the engine's own tokenizer,
+  with the syntax error underlined) and an Explain tab that breaks the
+  expression down step by step, regex101-style.
 
 ### Changed
 

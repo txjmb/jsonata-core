@@ -188,6 +188,7 @@ version = "2.3.0"
 dependencies = [
  "js-sys",
  "jsonata-core",
+ "serde_json",
  "wasm-bindgen",
 ]
 

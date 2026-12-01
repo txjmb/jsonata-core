@@ -13,12 +13,190 @@ const els = {
   examples: $('examples'), share: $('share'), formatInput: $('format-input'),
   copyResult: $('copy-result'), compare: $('compare'), runBench: $('run-bench'), bench: $('bench'),
   coreVersion: $('core-version'), jsVersion: $('js-version'),
+  editor: $('expr-editor'), exprHl: $('expr-hl'), explain: $('explain'),
+  tabExplain: $('tab-explain'), tabBench: $('tab-bench'),
+  explainTools: $('explain-tools'), benchTools: $('bench-tools'),
 };
+
+/* ---------- highlighting and explain ---------- */
+
+// Tokens, tree and syntax error come from the engine's own parser, run in
+// analyzer.js. `analysis.source` is the text they describe; anything shown
+// for other text would be misaligned, so stale results are never drawn.
+let analyzer = null;
+let analyzeSeq = 0;
+let requestedSource = null;
+let analysis = null;
+let focusSpan = null;
+
+function startAnalyzer() {
+  if (!manifest.analyzer) return;
+  analyzer = new Worker(`analyzer.js?${new URLSearchParams({ core: manifest.analyzer })}`);
+  analyzer.onmessage = (event) => {
+    const reply = event.data;
+    if (reply.unavailable) {
+      // This build has no analyze(): keep the plain editor.
+      analyzer.terminate();
+      analyzer = null;
+      els.explain.innerHTML = '<p class="muted">This build has no expression breakdown.</p>';
+      return;
+    }
+    if (reply.failed) {
+      analyzer.terminate();
+      analyzer = null;
+      requestedSource = null;
+      startAnalyzer();
+      return;
+    }
+    if (reply.id !== analyzeSeq) return;
+    analysis = { ...reply.analysis, source: requestedSource };
+    els.editor.classList.remove('plain');
+    renderHighlight();
+    renderExplain();
+  };
+}
+
+function refreshAnalysis() {
+  renderHighlight();
+  if (!analyzer || els.expression.value === requestedSource) return;
+  requestedSource = els.expression.value;
+  analyzer.postMessage({ id: ++analyzeSeq, source: requestedSource });
+}
+
+const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function renderHighlight() {
+  const src = els.expression.value;
+  const a = analysis && analysis.source === src ? analysis : null;
+  const ranges = [];
+  if (a) {
+    a.tokens.forEach((t, i) => {
+      let kind = t.kind;
+      const next = a.tokens[i + 1];
+      if ((kind === 'variable' || kind === 'name') && next && src.slice(next.start, next.end) === '(') kind = 'function';
+      ranges.push({ s: t.start, e: t.end, c: `t-${kind}` });
+    });
+    const inToken = (i) => a.tokens.some((t) => t.start <= i && i < t.end);
+    for (const m of src.matchAll(/\/\*[\s\S]*?(?:\*\/|$)/g)) {
+      if (m[0] && !inToken(m.index)) ranges.push({ s: m.index, e: m.index + m[0].length, c: 't-comment' });
+    }
+    if (a.error) ranges.push({ s: a.error.start, e: a.error.end, c: a.error.end > a.error.start ? 'err' : 'err-end' });
+  }
+  if (focusSpan && a) ranges.push({ s: focusSpan.start, e: focusSpan.end, c: 'focus' });
+  const cuts = new Set([0, src.length]);
+  for (const r of ranges) { cuts.add(r.s); cuts.add(r.e); }
+  const points = [...cuts].filter((x) => x >= 0 && x <= src.length).sort((x, y) => x - y);
+  let html = '';
+  const markersAt = (x) => ranges.filter((r) => r.s === x && r.e === x).map((r) => `<span class="${r.c}"></span>`).join('');
+  for (let i = 0; i < points.length - 1; i++) {
+    const [x, y] = [points[i], points[i + 1]];
+    html += markersAt(x);
+    const text = escapeHtml(src.slice(x, y));
+    const cls = ranges.filter((r) => r.s <= x && y <= r.e && r.e > r.s).map((r) => r.c);
+    html += cls.length ? `<span class="${cls.join(' ')}">${text}</span>` : text;
+  }
+  html += markersAt(src.length);
+  els.exprHl.innerHTML = `${html}\n`;
+  els.exprHl.parentElement.scrollTop = els.expression.scrollTop;
+}
+
+function setFocusSpan(span) {
+  focusSpan = span;
+  renderHighlight();
+}
+
+function columnOf(src, offset) {
+  const before = src.slice(0, offset).split('\n');
+  return before.length > 1 ? `line ${before.length}, column ${before[before.length - 1].length + 1}` : `column ${offset + 1}`;
+}
+
+function explainRow(row, src) {
+  const li = document.createElement('li');
+  const div = document.createElement('div');
+  div.className = 'xrow';
+  div.tabIndex = 0;
+  const kind = document.createElement('span');
+  kind.className = `kind k-${row.kind}`;
+  kind.textContent = row.kind;
+  const snippet = document.createElement('code');
+  snippet.textContent = row.span ? src.slice(row.span.start, row.span.end).replace(/\s+/g, ' ') : '';
+  const text = document.createElement('span');
+  text.className = 'xtext';
+  // Notes mark code with backticks; everything else is plain text.
+  row.text.split('`').forEach((part, i) => {
+    if (i % 2) { const c = document.createElement('code'); c.textContent = part; text.append(c); }
+    else text.append(document.createTextNode(part));
+  });
+  div.append(kind, snippet, text);
+  if (row.doc) {
+    const a = document.createElement('a');
+    a.href = row.doc;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = 'docs';
+    a.addEventListener('click', (e) => e.stopPropagation());
+    div.append(a);
+  }
+  if (row.span) {
+    const show = () => { div.classList.add('active'); setFocusSpan(row.span); };
+    const hide = () => { div.classList.remove('active'); if (focusSpan === row.span) setFocusSpan(null); };
+    const select = () => { els.expression.focus(); els.expression.setSelectionRange(row.span.start, row.span.end); };
+    div.addEventListener('pointerenter', show);
+    div.addEventListener('pointerleave', hide);
+    div.addEventListener('focus', show);
+    div.addEventListener('blur', hide);
+    div.addEventListener('click', select);
+    div.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
+  }
+  li.append(div);
+  if (row.children.length) {
+    const ul = document.createElement('ul');
+    for (const child of row.children) ul.append(explainRow(child, src));
+    li.append(ul);
+  }
+  return li;
+}
+
+function renderExplain() {
+  const src = els.expression.value;
+  if (!analysis || analysis.source !== src) return;
+  focusSpan = null;
+  els.explain.replaceChildren();
+  const p = (text, cls = 'muted') => { const el = document.createElement('p'); el.className = cls; el.textContent = text; return el; };
+  if (!src.trim()) {
+    els.explain.append(p('Type an expression to see its breakdown.'));
+    return;
+  }
+  if (analysis.error) {
+    const message = analysis.error.message.replace(/^Invalid syntax:\s*/, '');
+    els.explain.append(p(`Syntax error at ${columnOf(src, analysis.error.start)}: ${message}`, 'match-bad'),
+      p('The breakdown appears once the expression parses.'));
+    return;
+  }
+  const root = Explain.explain(analysis, src);
+  if (!root) return;
+  const ul = document.createElement('ul');
+  ul.append(explainRow(root, src));
+  els.explain.append(ul);
+}
+
+function selectTab(which) {
+  const explain = which === 'explain';
+  els.tabExplain.setAttribute('aria-selected', String(explain));
+  els.tabBench.setAttribute('aria-selected', String(!explain));
+  els.tabExplain.tabIndex = explain ? 0 : -1;
+  els.tabBench.tabIndex = explain ? -1 : 0;
+  els.explain.hidden = !explain;
+  els.bench.hidden = explain;
+  els.explainTools.hidden = !explain;
+  els.benchTools.hidden = explain;
+  try { localStorage.setItem('jsonata-core-playground-tab', which); } catch { /* ignore */ }
+}
 
 /* ---------- versions ---------- */
 
 // Filled from pkg/versions.json, which dev.py writes from what it built.
-let manifest = { core: [{ version: 'main', label: 'main' }], jsonata_js: ['2.3.0'], default_core: 'main', default_jsonata_js: '2.3.0' };
+let manifest = { core: [{ version: 'main', label: 'main' }], jsonata_js: ['2.3.0'], default_core: 'main', default_jsonata_js: '2.3.0', analyzer: 'main' };
 const selected = { core: 'main', js: '2.3.0' };
 
 async function loadManifest() {
@@ -129,6 +307,7 @@ let evalSeq = 0;
 let debounceTimer = null;
 
 function scheduleEvaluate() {
+  refreshAnalysis();
   clearTimeout(debounceTimer);
   debounceTimer = setTimeout(evaluateNow, DEBOUNCE_MS);
   els.result.classList.add('stale');
@@ -147,6 +326,7 @@ let evaluateAfterBench = false;
 
 async function evaluateNow() {
   clearTimeout(debounceTimer);
+  refreshAnalysis();
   // The worker is single-threaded: an evaluation queued behind a benchmark
   // would sit out its timeout and kill the benchmark. Run it afterwards.
   if (benchRunning) {
@@ -394,6 +574,23 @@ async function boot() {
   if (state) applyVersions(state.c, state.j);
   else applyVersions(selected.core, selected.js);
   startWorker();
+  startAnalyzer();
+
+  els.tabExplain.addEventListener('click', () => selectTab('explain'));
+  els.tabBench.addEventListener('click', () => selectTab('bench'));
+  for (const tab of [els.tabExplain, els.tabBench]) {
+    tab.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const next = tab === els.tabExplain ? 'bench' : 'explain';
+        selectTab(next);
+        (next === 'explain' ? els.tabExplain : els.tabBench).focus();
+      }
+    });
+  }
+  let tab = 'explain';
+  try { tab = localStorage.getItem('jsonata-core-playground-tab') || 'explain'; } catch { /* ignore */ }
+  selectTab(tab === 'bench' ? 'bench' : 'explain');
+  els.expression.addEventListener('scroll', () => { els.exprHl.parentElement.scrollTop = els.expression.scrollTop; });
 
   EXAMPLES.forEach((ex, i) => els.examples.add(new Option(ex.name, String(i))));
   els.examples.add(new Option('Examples…', '', true, true), 0);
