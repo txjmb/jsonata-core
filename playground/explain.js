@@ -299,7 +299,9 @@ const Explain = (() => {
     return { node, ...note(node), span: spans.get(node) || null, children: children(node).map((c) => build(c, spans)) };
   }
 
-  /* Names the expression binds itself: `$x := ...` and lambda parameters. */
+  /* Names the expression binds itself: `$x := ...` and lambda parameters.
+   * Scope is ignored on purpose: a name bound anywhere loses its built-in
+   * note everywhere, which can only under-describe a call, never mislabel one. */
   let userBound = new Set();
   function boundNames(node, out = new Set()) {
     if (!node || typeof node !== 'object') return out;
