@@ -12,7 +12,249 @@ const els = {
   timing: $('timing'), inputStatus: $('input-status'), version: $('engine-version'),
   examples: $('examples'), share: $('share'), formatInput: $('format-input'),
   copyResult: $('copy-result'), compare: $('compare'), runBench: $('run-bench'), bench: $('bench'),
+  coreVersion: $('core-version'), jsVersion: $('js-version'),
+  editor: $('expr-editor'), exprHl: $('expr-hl'), explain: $('explain'),
+  tabExplain: $('tab-explain'), tabBench: $('tab-bench'),
+  explainTools: $('explain-tools'), benchTools: $('bench-tools'),
 };
+
+/* ---------- highlighting and explain ---------- */
+
+// Tokens, tree and syntax error come from the engine's own parser, run in
+// analyzer.js. `analysis.source` is the text they describe; anything shown
+// for other text would be misaligned, so stale results are never drawn.
+let analyzer = null;
+let analyzeSeq = 0;
+let requestedSource = null;
+let analysis = null;
+let focusSpan = null;
+
+function startAnalyzer() {
+  if (!manifest.analyzer) return;
+  analyzer = new Worker(`analyzer.js?${new URLSearchParams({ core: manifest.analyzer })}`);
+  analyzer.onmessage = (event) => {
+    const reply = event.data;
+    if (reply.unavailable) {
+      // This build has no analyze(): keep the plain editor.
+      analyzer.terminate();
+      analyzer = null;
+      els.explain.innerHTML = '<p class="muted">This build has no expression breakdown.</p>';
+      return;
+    }
+    if (reply.failed) {
+      // The module trapped (e.g. an expression nested deep enough to
+      // exhaust the stack). Start a fresh one, and resend the current text
+      // unless it is the text that crashed it.
+      const crashed = requestedSource;
+      analyzer.terminate();
+      analyzer = null;
+      startAnalyzer();
+      requestedSource = crashed;
+      if (els.expression.value !== crashed) refreshAnalysis();
+      return;
+    }
+    if (reply.id !== analyzeSeq) return;
+    analysis = { ...reply.analysis, source: requestedSource };
+    els.editor.classList.remove('plain');
+    renderHighlight();
+    renderExplain();
+  };
+}
+
+// True while the Explain tree describes the text in the editor.
+const explainCurrent = () => analysis && analysis.source === els.expression.value;
+
+function refreshAnalysis() {
+  renderHighlight();
+  els.explain.classList.toggle('stale', !explainCurrent());
+  if (!analyzer || els.expression.value === requestedSource) return;
+  requestedSource = els.expression.value;
+  analyzer.postMessage({ id: ++analyzeSeq, source: requestedSource });
+}
+
+const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function renderHighlight() {
+  const src = els.expression.value;
+  const a = analysis && analysis.source === src ? analysis : null;
+  const ranges = [];
+  if (a) {
+    a.tokens.forEach((t, i) => {
+      let kind = t.kind;
+      const next = a.tokens[i + 1];
+      if ((kind === 'variable' || kind === 'name') && next && src.slice(next.start, next.end) === '(') kind = 'function';
+      ranges.push({ s: t.start, e: t.end, c: `t-${kind}` });
+    });
+    const inToken = (i) => a.tokens.some((t) => t.start <= i && i < t.end);
+    for (const m of src.matchAll(/\/\*[\s\S]*?(?:\*\/|$)/g)) {
+      if (m[0] && !inToken(m.index)) ranges.push({ s: m.index, e: m.index + m[0].length, c: 't-comment' });
+    }
+    if (a.error) ranges.push({ s: a.error.start, e: a.error.end, c: a.error.end > a.error.start ? 'err' : 'err-end' });
+  }
+  if (focusSpan && a) ranges.push({ s: focusSpan.start, e: focusSpan.end, c: 'focus' });
+  const cuts = new Set([0, src.length]);
+  for (const r of ranges) { cuts.add(r.s); cuts.add(r.e); }
+  const points = [...cuts].filter((x) => x >= 0 && x <= src.length).sort((x, y) => x - y);
+  let html = '';
+  const markersAt = (x) => ranges.filter((r) => r.s === x && r.e === x).map((r) => `<span class="${r.c}"></span>`).join('');
+  for (let i = 0; i < points.length - 1; i++) {
+    const [x, y] = [points[i], points[i + 1]];
+    html += markersAt(x);
+    const text = escapeHtml(src.slice(x, y));
+    const cls = ranges.filter((r) => r.s <= x && y <= r.e && r.e > r.s).map((r) => r.c);
+    html += cls.length ? `<span class="${cls.join(' ')}">${text}</span>` : text;
+  }
+  html += markersAt(src.length);
+  els.exprHl.innerHTML = `${html}\n`;
+  els.exprHl.parentElement.scrollTop = els.expression.scrollTop;
+}
+
+function setFocusSpan(span) {
+  focusSpan = span;
+  renderHighlight();
+}
+
+function columnOf(src, offset) {
+  const before = src.slice(0, offset).split('\n');
+  return before.length > 1 ? `line ${before.length}, column ${before[before.length - 1].length + 1}` : `column ${offset + 1}`;
+}
+
+function explainRow(row, src) {
+  const li = document.createElement('li');
+  const div = document.createElement('div');
+  div.className = 'xrow';
+  div.tabIndex = 0;
+  const kind = document.createElement('span');
+  kind.className = `kind k-${row.kind}`;
+  kind.textContent = row.kind;
+  const snippet = document.createElement('code');
+  snippet.textContent = row.span ? src.slice(row.span.start, row.span.end).replace(/\s+/g, ' ') : '';
+  const text = document.createElement('span');
+  text.className = 'xtext';
+  // Notes mark code with backticks; everything else is plain text.
+  row.text.split('`').forEach((part, i) => {
+    if (i % 2) { const c = document.createElement('code'); c.textContent = part; text.append(c); }
+    else text.append(document.createTextNode(part));
+  });
+  div.append(kind, snippet, text);
+  if (row.doc) {
+    const a = document.createElement('a');
+    a.href = row.doc;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = 'docs';
+    a.addEventListener('click', (e) => e.stopPropagation());
+    div.append(a);
+  }
+  if (row.span) {
+    const show = () => { if (explainCurrent()) { div.classList.add('active'); setFocusSpan(row.span); } };
+    const hide = () => { div.classList.remove('active'); if (focusSpan === row.span) setFocusSpan(null); };
+    const select = () => {
+      if (!explainCurrent()) return; // the spans describe older text
+      els.expression.focus();
+      els.expression.setSelectionRange(row.span.start, row.span.end);
+    };
+    div.addEventListener('pointerenter', show);
+    div.addEventListener('pointerleave', hide);
+    div.addEventListener('focus', show);
+    div.addEventListener('blur', hide);
+    div.addEventListener('click', select);
+    div.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
+  }
+  li.append(div);
+  if (row.children.length) {
+    const ul = document.createElement('ul');
+    for (const child of row.children) ul.append(explainRow(child, src));
+    li.append(ul);
+  }
+  return li;
+}
+
+function renderExplain() {
+  const src = els.expression.value;
+  if (!analysis || analysis.source !== src) return;
+  focusSpan = null;
+  els.explain.classList.remove('stale');
+  els.explain.replaceChildren();
+  const p = (text, cls = 'muted') => { const el = document.createElement('p'); el.className = cls; el.textContent = text; return el; };
+  if (!src.trim()) {
+    els.explain.append(p('Type an expression to see its breakdown.'));
+    return;
+  }
+  if (analysis.error) {
+    const message = analysis.error.message.replace(/^Invalid syntax:\s*/, '');
+    els.explain.append(p(`Syntax error at ${columnOf(src, analysis.error.start)}: ${message}`, 'match-bad'),
+      p('The breakdown appears once the expression parses.'));
+    return;
+  }
+  const root = Explain.explain(analysis, src);
+  if (!root) return;
+  const ul = document.createElement('ul');
+  ul.append(explainRow(root, src));
+  els.explain.append(ul);
+}
+
+function selectTab(which) {
+  const explain = which === 'explain';
+  els.tabExplain.setAttribute('aria-selected', String(explain));
+  els.tabBench.setAttribute('aria-selected', String(!explain));
+  els.tabExplain.tabIndex = explain ? 0 : -1;
+  els.tabBench.tabIndex = explain ? -1 : 0;
+  els.explain.hidden = !explain;
+  els.bench.hidden = explain;
+  els.explainTools.hidden = !explain;
+  els.benchTools.hidden = explain;
+  try { localStorage.setItem('jsonata-core-playground-tab', which); } catch { /* ignore */ }
+}
+
+/* ---------- versions ---------- */
+
+// Filled from pkg/versions.json, which dev.py writes from what it built.
+let manifest = { core: [{ version: 'main', label: 'main' }], jsonata_js: ['2.3.0'], default_core: 'main', default_jsonata_js: '2.3.0', analyzer: 'main' };
+const selected = { core: 'main', js: '2.3.0' };
+
+async function loadManifest() {
+  try {
+    const res = await fetch('pkg/versions.json', { cache: 'no-cache' });
+    if (res.ok) {
+      const loaded = await res.json();
+      if (Array.isArray(loaded.core) && loaded.core.length && Array.isArray(loaded.jsonata_js) && loaded.jsonata_js.length) {
+        manifest = loaded;
+      }
+    }
+  } catch { /* keep the fallback */ }
+  selected.core = manifest.default_core || manifest.core[0].version;
+  selected.js = manifest.default_jsonata_js || manifest.jsonata_js[0];
+  els.coreVersion.replaceChildren(...manifest.core.map((c) => new Option(c.label || c.version, c.version)));
+  els.jsVersion.replaceChildren(...manifest.jsonata_js.map((v) => new Option(`v${v}`, v)));
+}
+
+function applyVersions(core, js) {
+  if (manifest.core.some((c) => c.version === core)) selected.core = core;
+  if (manifest.jsonata_js.includes(js)) selected.js = js;
+  els.coreVersion.value = selected.core;
+  els.jsVersion.value = selected.js;
+}
+
+function coreLabel() {
+  const entry = manifest.core.find((c) => c.version === selected.core);
+  return entry ? entry.label || entry.version : selected.core;
+}
+
+// Bumped on every version switch, so a benchmark started before the switch
+// does not draw its (cancelled) result over the new state.
+let generation = 0;
+
+function switchVersions() {
+  generation++;
+  selected.core = els.coreVersion.value;
+  selected.js = els.jsVersion.value;
+  els.version.textContent = 'loading…';
+  els.bench.innerHTML = '<p class="muted">Versions changed. Run the benchmark again to compare them.</p>';
+  restartWorker({ code: null, message: 'Cancelled: the version changed.' });
+  evaluateNow();
+  saveDraft();
+}
 
 /* ---------- worker management ---------- */
 
@@ -21,7 +263,8 @@ let nextId = 1;
 const pending = new Map();
 
 function startWorker() {
-  worker = new Worker('worker.js');
+  const params = new URLSearchParams({ core: selected.core, js: selected.js });
+  worker = new Worker(`worker.js?${params}`);
   worker.onmessage = (event) => {
     const reply = event.data;
     const entry = pending.get(reply.id);
@@ -38,7 +281,7 @@ function startWorker() {
     restartWorker({ code: null, message: `The evaluation worker failed: ${event.message || 'unknown error'}` });
   };
   call('hello', null, 20000).then((reply) => {
-    els.version.textContent = reply.ok ? `v${reply.version} · wasm` : 'failed to load';
+    els.version.textContent = reply.ok ? 'wasm' : 'failed to load';
     if (!reply.ok && reply.error) showError(reply.error);
   });
 }
@@ -78,6 +321,7 @@ let evalSeq = 0;
 let debounceTimer = null;
 
 function scheduleEvaluate() {
+  refreshAnalysis();
   clearTimeout(debounceTimer);
   debounceTimer = setTimeout(evaluateNow, DEBOUNCE_MS);
   els.result.classList.add('stale');
@@ -96,6 +340,7 @@ let evaluateAfterBench = false;
 
 async function evaluateNow() {
   clearTimeout(debounceTimer);
+  refreshAnalysis();
   // The worker is single-threaded: an evaluation queued behind a benchmark
   // would sit out its timeout and kill the benchmark. Run it afterwards.
   if (benchRunning) {
@@ -190,6 +435,7 @@ async function runBenchmark() {
   els.runBench.textContent = 'Running…';
   els.bench.innerHTML = `<p class="muted">Measuring${compare ? ' jsonata-core, then jsonata-js' : ''}…</p>`;
   benchRunning = true;
+  const startedIn = generation;
   const reply = await call('benchmark', { expression, input, compare, targetMs: BENCH_TARGET_MS }, BENCH_TIMEOUT_MS);
   benchRunning = false;
   if (evaluateAfterBench) {
@@ -198,6 +444,7 @@ async function runBenchmark() {
   }
   els.runBench.disabled = false;
   els.runBench.textContent = 'Run benchmark';
+  if (startedIn !== generation) return;
   if (!reply.ok) {
     const who = reply.stage ? `${reply.stage}: ` : '';
     els.bench.innerHTML = '';
@@ -209,7 +456,7 @@ async function runBenchmark() {
   }
   const best = Math.min(reply.rust.perOpMs, reply.js ? reply.js.perOpMs : Infinity);
   let html = '<div class="rows">';
-  html += benchRow('jsonata-core', `Rust → WebAssembly · ${reply.rust.iterations.toLocaleString()} runs`, 'rust', reply.rust, best);
+  html += benchRow('jsonata-core', `${coreLabel()} · WebAssembly · ${reply.rust.iterations.toLocaleString()} runs`, 'rust', reply.rust, best);
   if (reply.js) {
     html += benchRow('jsonata-js', `v${reply.js.version} · ${reply.js.iterations.toLocaleString()} runs`, 'js', reply.js, best);
   }
@@ -242,8 +489,12 @@ function loadExample(index) {
 
 function saveDraft() {
   try {
-    localStorage.setItem('jsonata-core-playground', JSON.stringify({ e: els.expression.value, i: els.input.value }));
+    localStorage.setItem('jsonata-core-playground', JSON.stringify(currentState()));
   } catch { /* storage unavailable: drafts are a convenience only */ }
+}
+
+function currentState() {
+  return { e: els.expression.value, i: els.input.value, c: selected.core, j: selected.js };
 }
 
 function loadDraft() {
@@ -270,7 +521,7 @@ async function pipeThrough(bytes, stream) {
 }
 
 async function encodeState() {
-  const bytes = new TextEncoder().encode(JSON.stringify({ e: els.expression.value, i: els.input.value }));
+  const bytes = new TextEncoder().encode(JSON.stringify(currentState()));
   if (typeof CompressionStream === 'function') {
     return `z=${toBase64Url(await pipeThrough(bytes, new CompressionStream('deflate-raw')))}`;
   }
@@ -324,6 +575,37 @@ function handleTab(event) {
 /* ---------- boot ---------- */
 
 async function boot() {
+  // Versions first: the worker is started for the chosen build, and nothing
+  // that sends it work is wired up until it exists.
+  await loadManifest();
+  let state = null;
+  try {
+    state = await decodeState(location.hash);
+  } catch {
+    toast('That share link could not be read');
+  }
+  state = state || loadDraft();
+  if (state) applyVersions(state.c, state.j);
+  else applyVersions(selected.core, selected.js);
+  startWorker();
+  startAnalyzer();
+
+  els.tabExplain.addEventListener('click', () => selectTab('explain'));
+  els.tabBench.addEventListener('click', () => selectTab('bench'));
+  for (const tab of [els.tabExplain, els.tabBench]) {
+    tab.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const next = tab === els.tabExplain ? 'bench' : 'explain';
+        selectTab(next);
+        (next === 'explain' ? els.tabExplain : els.tabBench).focus();
+      }
+    });
+  }
+  let tab = 'explain';
+  try { tab = localStorage.getItem('jsonata-core-playground-tab') || 'explain'; } catch { /* ignore */ }
+  selectTab(tab === 'bench' ? 'bench' : 'explain');
+  els.expression.addEventListener('scroll', () => { els.exprHl.parentElement.scrollTop = els.expression.scrollTop; });
+
   EXAMPLES.forEach((ex, i) => els.examples.add(new Option(ex.name, String(i))));
   els.examples.add(new Option('Examples…', '', true, true), 0);
   els.examples.options[0].disabled = true;
@@ -354,16 +636,9 @@ async function boot() {
   });
   els.share.addEventListener('click', share);
   els.runBench.addEventListener('click', runBenchmark);
+  els.coreVersion.addEventListener('change', switchVersions);
+  els.jsVersion.addEventListener('change', switchVersions);
 
-  startWorker();
-
-  let state = null;
-  try {
-    state = await decodeState(location.hash);
-  } catch {
-    toast('That share link could not be read');
-  }
-  state = state || loadDraft();
   if (state) {
     els.expression.value = state.e;
     els.input.value = state.i;

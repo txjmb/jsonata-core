@@ -1,0 +1,37 @@
+{
+  "core": [
+    {
+      "version": "main",
+      "label": "main (2.3.0+)"
+    },
+    {
+      "version": "2.3.0",
+      "label": "2.3.0"
+    },
+    {
+      "version": "2.2.17",
+      "label": "2.2.17"
+    },
+    {
+      "version": "2.1.7",
+      "label": "2.1.7"
+    }
+  ],
+  "jsonata_js": [
+    "2.3.0",
+    "2.2.2",
+    "2.1.1",
+    "2.0.6",
+    "1.8.11"
+  ],
+  "jsonata_js_bundled": [
+    "2.3.0",
+    "2.2.2",
+    "2.1.1",
+    "2.0.6",
+    "1.8.11"
+  ],
+  "default_core": "main",
+  "default_jsonata_js": "2.3.0",
+  "analyzer": "main"
+}
