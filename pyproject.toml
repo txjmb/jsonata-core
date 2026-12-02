@@ -33,30 +33,13 @@ dependencies = []
 [project.scripts]
 jsonatapy = "jsonatapy.__main__:main"
 
+# Only end-user extras belong here: every extra is published in the package
+# metadata, and supply-chain scanners (Socket, for one) count each extra's
+# whole dependency tree against the package. Contributor tooling lives in
+# [dependency-groups] below, which is not published.
 [project.optional-dependencies]
-dev = [
-    "pytest>=7.0",
-    "pytest-cov>=4.0",
-    "pytest-xdist>=3.0",  # Parallel test execution
-    "pytest-asyncio>=0.24",  # Async tests for the FastMCP server (Task 9)
-    "ruff>=0.3.0",        # Linting and formatting
-    "mypy>=1.0",
-    "maturin>=1.0",
-    "fastmcp>=4.1.2",  # So `dev` installs can run the full test suite
-]
 mcp = [
     "fastmcp>=4.1.2",
-]
-bench = [
-    "jsonata>=0.2.0",     # jsonata-python for benchmarking
-    "rich>=13.0",         # Rich tables for benchmarks
-    "matplotlib>=3.5",    # Charts and graphs
-]
-docs = [
-    "mkdocs>=1.5",
-    "mkdocs-material>=9.0",
-    "mkdocstrings[python]>=0.24",
-    "pymdown-extensions>=10.0",
 ]
 
 [project.urls]
@@ -85,6 +68,17 @@ dev = [
     "mypy>=1.0",
     "maturin>=1.0",
     "fastmcp>=4.1.2; python_version >= '3.11'",
+]
+bench = [
+    "jsonata>=0.2.0",     # jsonata-python for benchmarking
+    "rich>=13.0",         # Rich tables for benchmarks
+    "matplotlib>=3.5",    # Charts and graphs
+]
+docs = [
+    "mkdocs>=1.5",
+    "mkdocs-material>=9.0",
+    "mkdocstrings[python]>=0.24",
+    "pymdown-extensions>=10.0",
 ]
 
 [tool.ruff]

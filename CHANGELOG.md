@@ -46,6 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The `dev`, `bench` and `docs` extras are no longer published with the
+  Python package. They held contributor tooling (pytest, mypy, matplotlib,
+  mkdocs and their dependencies), and supply-chain scanners such as Socket
+  counted that whole tree against `jsonatapy`. They are now uv dependency
+  groups for working in a checkout (`uv sync --group bench`, and so on). The
+  `mcp` extra is unchanged, and `jsonatapy` itself still has no required
+  dependencies. The source distribution and crate also stop shipping two
+  stray repository folders (`.serena/`, `site-root/`).
+
 ### Fixed
 
 ### Security

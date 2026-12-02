@@ -1018,10 +1018,15 @@ wheels = [
 
 [[package]]
 name = "jsonatapy"
-version = "2.2.17"
+version = "2.3.0"
 source = { editable = "." }
 
 [package.optional-dependencies]
+mcp = [
+    { name = "fastmcp" },
+]
+
+[package.dev-dependencies]
 bench = [
     { name = "jsonata" },
     { name = "matplotlib" },
@@ -1043,44 +1048,17 @@ docs = [
     { name = "mkdocstrings", extra = ["python"] },
     { name = "pymdown-extensions" },
 ]
-mcp = [
-    { name = "fastmcp" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "fastmcp" },
-    { name = "maturin" },
-    { name = "mypy" },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "pytest-cov" },
-    { name = "pytest-xdist" },
-    { name = "ruff" },
-]
 
 [package.metadata]
-requires-dist = [
-    { name = "fastmcp", marker = "extra == 'dev'", specifier = ">=4.1.2" },
-    { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.1.2" },
-    { name = "jsonata", marker = "extra == 'bench'", specifier = ">=0.2.0" },
-    { name = "matplotlib", marker = "extra == 'bench'", specifier = ">=3.5" },
-    { name = "maturin", marker = "extra == 'dev'", specifier = ">=1.0" },
-    { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.5" },
-    { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.0" },
-    { name = "mkdocstrings", extras = ["python"], marker = "extra == 'docs'", specifier = ">=0.24" },
-    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0" },
-    { name = "pymdown-extensions", marker = "extra == 'docs'", specifier = ">=10.0" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0" },
-    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24" },
-    { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0" },
-    { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.0" },
-    { name = "rich", marker = "extra == 'bench'", specifier = ">=13.0" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.3.0" },
-]
-provides-extras = ["dev", "mcp", "bench", "docs"]
+requires-dist = [{ name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.1.2" }]
+provides-extras = ["mcp"]
 
 [package.metadata.requires-dev]
+bench = [
+    { name = "jsonata", specifier = ">=0.2.0" },
+    { name = "matplotlib", specifier = ">=3.5" },
+    { name = "rich", specifier = ">=13.0" },
+]
 dev = [
     { name = "fastmcp", marker = "python_full_version >= '3.11'", specifier = ">=4.1.2" },
     { name = "maturin", specifier = ">=1.0" },
@@ -1090,6 +1068,12 @@ dev = [
     { name = "pytest-cov", specifier = ">=4.0" },
     { name = "pytest-xdist", specifier = ">=3.0" },
     { name = "ruff", specifier = ">=0.3.0" },
+]
+docs = [
+    { name = "mkdocs", specifier = ">=1.5" },
+    { name = "mkdocs-material", specifier = ">=9.0" },
+    { name = "mkdocstrings", extras = ["python"], specifier = ">=0.24" },
+    { name = "pymdown-extensions", specifier = ">=10.0" },
 ]
 
 [[package]]

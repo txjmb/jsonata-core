@@ -170,7 +170,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          uv pip install --system -e ".[dev]" || uv pip install --system pytest ruff mypy
+          uv pip install --system -e . --group dev || uv pip install --system pytest ruff mypy
           # Audit-environment tool, not a project dependency: the runner image
           # ships an older setuptools flagged by PYSEC-2026-3447 (fixed in 83.0.0)
           uv pip install --system --upgrade "setuptools>=83.0.0"
@@ -194,7 +194,7 @@ jobs:
           # the runner. Dependabot alerts are raised against uv.lock, so audit the
           # resolved lockfile too - otherwise a vulnerable pinned dev dependency
           # stays green here while the Security tab fills up.
-          uv export --frozen --no-hashes --all-extras -o uv-lock-requirements.txt
+          uv export --frozen --no-hashes --all-extras --all-groups -o uv-lock-requirements.txt
           pip-audit -r uv-lock-requirements.txt --desc --format json > pip-audit-lock.json || true
           pip-audit -r uv-lock-requirements.txt --desc > pip-audit-lock.txt 2>&1 || true
 

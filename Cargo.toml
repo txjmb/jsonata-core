@@ -27,6 +27,8 @@ exclude = [
     "node_modules/*",
     "scripts/*",
     ".claude/*",
+    ".serena/*",
+    "site-root/*",
     "examples/*.py",
     "*.png",
     "mkdocs.yml",
