@@ -96,7 +96,7 @@ JSONata is a lightweight query and transformation language for JSON data. Think 
 ### For Contributors
 
 1. Read [Building Guide](development/building.md)
-2. Review [CLAUDE.md](../CLAUDE.md) for architecture
+2. Review [AGENTS.md](../AGENTS.md) for architecture
 3. Set up development environment
 4. Run test suite
 

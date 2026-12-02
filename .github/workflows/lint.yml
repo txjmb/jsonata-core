@@ -283,7 +283,7 @@ jobs:
           codespell \
             --skip=".git,*.lock,target,node_modules,.venv,dist" \
             --ignore-words-list="crate,ser,ba,nd,te" \
-            README.md CLAUDE.md docs/ python/ src/ \
+            README.md AGENTS.md docs/ python/ src/ \
             2>&1 | tee codespell-output.txt
 
           if [ ${PIPESTATUS[0]} -ne 0 ]; then
