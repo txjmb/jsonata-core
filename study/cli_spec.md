@@ -86,14 +86,12 @@ from passing the text `"null"`, which binds `$` to an explicit JSON null.
 
 One disclosed divergence remains:
 
-- **The literal word `mcp` as the first argument is reserved for the MCP
-  subcommand (`jsonatapy mcp ...`) and cannot be used to evaluate an
-  expression literally named `mcp`.** `jsonatapy mcp` always launches the
-  MCP server, even if you intended to evaluate the bare field-access
-  expression `mcp` against stdin. To evaluate an expression literally named
-  `mcp`, use `--from-file` to supply it instead of the first positional
-  argument (e.g. write `mcp` to a file and pass `-f thatfile`), or
-  reference it via a longer path expression that doesn't start with the
-  bare token (e.g. `$.mcp` if your data structure allows it). This
-  divergence does not exist in the Rust CLI, which has no subcommand
-  concept — `jsonata mcp` there simply evaluates the expression `mcp`.
+- **The literal word `mcp` as the first argument is reserved and cannot be
+  used to evaluate an expression literally named `mcp`.** It used to start
+  the MCP server, which has been removed; `jsonatapy mcp` now prints a
+  removal notice to stderr and exits 2 instead of evaluating `mcp` against
+  stdin. To evaluate an expression literally named `mcp`, use `--from-file`
+  to supply it instead of the first positional argument, or a longer path
+  expression such as `$.mcp`. This divergence does not exist in the Rust
+  CLI, which has no subcommand concept: `jsonata mcp` there simply evaluates
+  the expression `mcp`.

@@ -9,7 +9,7 @@ jsonatapy includes a comprehensive benchmark suite comparing performance across 
 maturin develop --release
 
 # Install benchmark dependencies
-uv sync --extra bench
+uv sync --group bench
 
 # Run full benchmark suite
 uv run python benchmarks/python/benchmark.py

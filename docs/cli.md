@@ -118,20 +118,13 @@ jsonatapy 'null + 1' -n
 All other errors are prefixed with `error: ` (or, for non-spec-coded parse
 errors specifically, `Parse error: `).
 
-## MCP server (Python only)
+## Using the CLI from AI agents
 
-`jsonatapy` can also run as an [MCP](https://modelcontextprotocol.io/) server,
-exposing JSONata evaluation as tools for AI agents. The `mcp` extra needs Python 3.11 or later:
-
-```bash
-pip install 'jsonatapy[mcp]'
-jsonatapy mcp          # stdio transport
-jsonatapy mcp --http   # HTTP transport (default port 8000)
-```
-
-Because `mcp` is reserved as the first argument for this subcommand, it
-cannot be used as a literal expression naming a field called `mcp` — use
-`--from-file` or a longer path expression (e.g. `$.mcp`) instead.
+Agents that can run shell commands can call `jsonatapy` (or the Rust
+`jsonata` binary) directly. Errors with a JSONata code print the code first
+(see above), so an agent can match on it. The MCP server that `jsonatapy mcp`
+used to start has been removed; `jsonatapy mcp` now prints a notice and exits
+with code 2.
 
 ## Full contract
 

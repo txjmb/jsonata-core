@@ -17,7 +17,7 @@ One codebase ships several artifacts:
 | `jsonata-core` Rust crate | `src/` | crates.io |
 | `jsonatapy` Python package (PyO3 bindings, `python` feature) | `src/lib.rs`, `python/jsonatapy/` | PyPI (wheels + sdist) |
 | `jsonata` CLI binary (`cli` feature) | `src/bin/jsonata/` | GitHub Releases, `cargo install jsonata-core --features cli` |
-| `jsonatapy` Python CLI and MCP server | `python/jsonatapy/_cli/` | part of the PyPI package |
+| `jsonatapy` Python CLI | `python/jsonatapy/_cli/` | part of the PyPI package |
 | C library (`capi` feature) | `src/capi.rs`, `bindings/c/jsonata.h` | built from source |
 | WebAssembly playground | `bindings/wasm/` (unpublished crate), `playground/` | GitHub Pages `/playground/` |
 
