@@ -9,7 +9,7 @@ jsonatapy has three layers of testing:
 ```
 tests/
 ├── python/                      # Python integration tests
-│   ├── test_reference_suite.py  # Reference suite runner (1972 tests)
+│   ├── test_reference_suite.py  # Reference suite runner (1987 tests)
 │   ├── test_basic.py            # Basic functionality
 │   ├── test_functions.py        # Built-in functions
 │   ├── test_lambda.py           # Lambda functions
@@ -34,10 +34,10 @@ tests/
    - Error handling validation
    - Located in `tests/python/`
 
-3. **Reference Test Suite** (1972 tests)
+3. **Reference Test Suite** (1987 tests)
    - Official JSONata compatibility tests
    - Comprehensive language feature coverage
-   - 1972/1972 passing (a known divergence would be listed with its reason)
+   - 1987/1987 passing (a known divergence would be listed with its reason)
    - Imported from jsonata-js repository
 
 ## Running Tests
@@ -292,7 +292,7 @@ def test_with_fixture(sample_data):
 
 ### Overview
 
-The reference test suite contains 1972 tests from the official jsonata-js repository (v2.3.0). All 1972 pass. A known divergence would be listed in `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` as a strict xfail, so the list cannot silently grow or go stale; it is empty.
+The reference test suite contains 1987 tests from the official jsonata-js repository (v2.3.1). All 1987 pass. A known divergence would be listed in `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` as a strict xfail, so the list cannot silently grow or go stale; it is empty.
 
 ### Location
 
@@ -309,7 +309,7 @@ git submodule update --remote tests/jsonata-js
 ### Running Reference Tests
 
 ```bash
-# All reference tests (1972 tests)
+# All reference tests (1987 tests)
 uv run pytest tests/python/test_reference_suite.py
 
 # Verbose output

@@ -5,7 +5,7 @@
  * WebAssembly build in playground/pkg/ and jsonata-js, and fails if any
  * result differs. Run after dev.py build:
  *
- *   node playground/check-examples.js                    # core 'main' vs jsonata-js 2.3.0
+ *   node playground/check-examples.js                    # core 'main' vs jsonata-js 2.3.1
  *   node playground/check-examples.js --core 2.2.17 --smoke
  *
  * so the examples the playground shows are known to match jsonata-js.
@@ -23,7 +23,7 @@ const arg = (name, fallback) => {
   return i > 0 ? process.argv[i + 1] : fallback;
 };
 const CORE = arg('core', 'main');
-const JS = arg('js', '2.3.0');
+const JS = arg('js', '2.3.1');
 const SMOKE = process.argv.includes('--smoke');
 const load = (file, exportName) => {
   vm.runInThisContext(`${fs.readFileSync(path.join(here, file), 'utf8')}\n;globalThis.${exportName} = ${exportName};`, { filename: file });

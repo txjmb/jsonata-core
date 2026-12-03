@@ -60,11 +60,6 @@ pub enum JValue {
 ///   path over it treats it as a single item; `$`, `*` and an object
 ///   constructor see the bare array. This flag stands for that wrapper, and
 ///   `JValue::bare` removes it.
-/// - `sorted_tuples`: tuple-stream wrappers that a sort of a tuple stream
-///   returned. jsonata-js's sort builds a plain array of the tuples, which
-///   drops the stream's `tupleStream` mark, so a filter, sort or group-by
-///   right after it sees each tuple as an object rather than its `@` value
-///   (#214). The next path step makes a marked stream again.
 ///
 /// One more flag describes the items rather than the value: `flat`, known
 /// to hold no array that a path step flattens (none but `cons` arrays), so a
@@ -89,7 +84,12 @@ pub struct JArray {
     pub cons: bool,
     pub keep_singleton: bool,
     pub outer_wrapper: bool,
-    pub sorted_tuples: bool,
+    /// Unused. It keeps the struct's six flag bytes: dropping the
+    /// `sorted_tuples` flag it replaces (jsonata-js 2.3.1 made that flag
+    /// moot) made two Mac (Apple Silicon) benchmarks, a field mapping and
+    /// `$filter`, 21% and 35% slower, from codegen alone, while x86-64 was
+    /// unchanged. Reuse it for the next flag.
+    _layout_pad: bool,
     /// No item is an array a step flattens (one without `cons`). Private, so
     /// it can only be set where that is known; see the type's docs.
     flat: bool,
@@ -105,7 +105,7 @@ impl JArray {
             cons: false,
             keep_singleton: false,
             outer_wrapper: false,
-            sorted_tuples: false,
+            _layout_pad: false,
             flat: false,
         }
     }
@@ -177,8 +177,8 @@ impl JArray {
 
     /// A new sequence of the same items, sharing them: what jsonata-js
     /// builds when a step collects an array's items with `createSequence()`.
-    /// O(1); of this array's other flags only `sorted_tuples` carries over,
-    /// with `flat`, which describes the shared items.
+    /// O(1); of this array's other flags only `flat` carries over, which
+    /// describes the shared items.
     #[inline]
     pub fn fresh_sequence(&self) -> JArray {
         JArray {
@@ -187,8 +187,7 @@ impl JArray {
             cons: false,
             keep_singleton: false,
             outer_wrapper: false,
-            // Tuples stay unmarked when a step collects them (#214).
-            sorted_tuples: self.sorted_tuples,
+            _layout_pad: false,
             flat: self.flat,
         }
     }

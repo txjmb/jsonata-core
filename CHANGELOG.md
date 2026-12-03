@@ -64,6 +64,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Conformance with jsonata-js 2.3.1: the reference suite moves to 2.3.1 and
+  every case passes on both the compiled and the tree-walking path.
+  `__jsonata_version__` is now `"2.3.1"`, and the playground benchmarks
+  against jsonata-js 2.3.1 by default.
+- `$spread` keeps a function inside an array instead of dropping it, so
+  `$spread([$string, {"a": 1}])` has two items, the function first, as in
+  jsonata-js. A function is never taken apart, so a built-in or registered
+  function can't be reached without its signature (jsonata-js 2.3.1,
+  GHSA-hq59-fr42-mc8m; functions here were never taken apart, only dropped).
+  An array nested in the argument is now spread too: `$spread([[{"a": 1,
+  "b": 2}]])` is `[{"a": 1}, {"b": 2}]`, not the nested array unchanged.
+- A predicate or group-by straight after an order-by in a path that binds
+  variables now sees those variables: `list@$x^(>$x.v)[$x.v > 1].$x.n` and
+  `list#$i^(>v){n: $i}` used to give nothing and `{}` (jsonata-js 2.3.1,
+  #886).
+- The tail-call fix in jsonata-js 2.3.1 (#885), which kept a predicate,
+  group-by or `[]` on a call at the end of a function body, needed no change
+  here; its new reference cases pass.
 - `$exists($)` now asks whether the context value is there, as in jsonata-js.
   It used to return false for every context, so a filter such as
   `arr[$exists($)]` dropped every element and `arr.$exists($)` gave all

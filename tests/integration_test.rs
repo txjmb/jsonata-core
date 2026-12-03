@@ -5731,3 +5731,48 @@ fn test_exists_of_context_value() {
     let result = Evaluator::new().evaluate(&ast, &JValue::Undefined).unwrap();
     assert_eq!(result, JValue::Bool(false));
 }
+
+// jsonata-js 2.3.1 fixes. Expected values are from jsonata-js 2.3.1.
+
+// `$spread` returns a function unchanged, inside an array too, instead of
+// dropping it (GHSA-hq59-fr42-mc8m), and spreads a nested array into the
+// result, as jsonata-js spreads each element recursively.
+#[test]
+fn test_spread_keeps_functions_in_an_array() {
+    for (expr, expected) in [
+        ("$count($spread([$string]))", "1"),
+        ("$type($spread([$string])[0])", r#""function""#),
+        ("$spread([$string]).implementation", "undefined"),
+        ("$count($spread([$string, {'a': 1, 'b': 2}]))", "3"),
+        ("$count($spread([function($x){1}]))", "1"),
+        ("$spread([1, $string, 2]) ~> $count()", "3"),
+        (r#"$spread([[{"a": 1, "b": 2}]])"#, r#"[{"a":1},{"b":2}]"#),
+        ("$spread([[1, 2], 3])", "[1,2,3]"),
+        (r#"$spread([[], {"a": 1}])"#, r#"[{"a":1}]"#),
+        ("$spread([[null]])", "[null]"),
+    ] {
+        let (tree_walker, default) = eval_both_engines_on(expr, json!(null));
+        assert_eq!(tree_walker, expected, "tree-walker: {expr}");
+        assert_eq!(default, expected, "default: {expr}");
+    }
+}
+
+// An order-by of a tuple stream gives a tuple stream, so a predicate or
+// group-by right after it sees the path's variables (jsonata-js #886).
+#[test]
+fn test_stages_after_a_tuple_sort_see_the_bindings() {
+    let input = json!({"list": [{"n": "a", "v": 5}, {"n": "b", "v": 0}, {"n": "c", "v": 12}]});
+    for (expr, expected) in [
+        ("list@$x^(>$x.v){$x.n: $x.v}", r#"{"c":12,"a":5,"b":0}"#),
+        ("list@$x^(>$x.v)[$x.v > 1].$x.n", r#"["c","a"]"#),
+        ("list#$i^(>v){n: $i}", r#"{"c":2,"a":0,"b":1}"#),
+        ("list#$i^(>v)[$i > 0].n", r#"["c","b"]"#),
+        ("list@$x^(>$x.v)[$x.v > 1][$x.v < 10].$x.n", r#""a""#),
+        ("list@$x^($x.v)^(>$x.n)[$x.v > 1].$x.n", r#"["c","a"]"#),
+        ("list#$i^(>v)[$i = 1]^(n).n", r#""b""#),
+    ] {
+        let (tree_walker, default) = eval_both_engines_on(expr, input.clone());
+        assert_eq!(tree_walker, expected, "tree-walker: {expr}");
+        assert_eq!(default, expected, "default: {expr}");
+    }
+}
