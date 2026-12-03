@@ -43,10 +43,18 @@ def check(expr, data, expected):
         ("$count($spread([function($x){1}]))", 1),
         ("$spread([1, $string, 2]) ~> $count()", 3),
         ('$type($spread([$sum, {"a": 1}])[0])', "function"),
+        ('$spread([[{"a": 1, "b": 2}]])', [{"a": 1}, {"b": 2}]),
+        ("$spread([[1, 2], 3])", [1, 2, 3]),
+        ('$spread([[], {"a": 1}])', [{"a": 1}]),
+        ("$spread([[[{'a': 1}], $string]]) ~> $count()", 2),
+        ("$spread([[null]])", [None]),
     ],
 )
 def test_spread_keeps_functions(engine, expr, expected):
-    """$spread returns a function unchanged, also inside an array (GHSA-hq59-fr42-mc8m)."""
+    """$spread returns a function unchanged, also inside an array (GHSA-hq59-fr42-mc8m).
+
+    A nested array is spread and flattened in, as jsonata-js spreads each element recursively.
+    """
     check(expr, None, expected)
 
 

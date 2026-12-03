@@ -5735,7 +5735,8 @@ fn test_exists_of_context_value() {
 // jsonata-js 2.3.1 fixes. Expected values are from jsonata-js 2.3.1.
 
 // `$spread` returns a function unchanged, inside an array too, instead of
-// dropping it (GHSA-hq59-fr42-mc8m).
+// dropping it (GHSA-hq59-fr42-mc8m), and spreads a nested array into the
+// result, as jsonata-js spreads each element recursively.
 #[test]
 fn test_spread_keeps_functions_in_an_array() {
     for (expr, expected) in [
@@ -5745,6 +5746,10 @@ fn test_spread_keeps_functions_in_an_array() {
         ("$count($spread([$string, {'a': 1, 'b': 2}]))", "3"),
         ("$count($spread([function($x){1}]))", "1"),
         ("$spread([1, $string, 2]) ~> $count()", "3"),
+        (r#"$spread([[{"a": 1, "b": 2}]])"#, r#"[{"a":1},{"b":2}]"#),
+        ("$spread([[1, 2], 3])", "[1,2,3]"),
+        (r#"$spread([[], {"a": 1}])"#, r#"[{"a":1}]"#),
+        ("$spread([[null]])", "[null]"),
     ] {
         let (tree_walker, default) = eval_both_engines_on(expr, json!(null));
         assert_eq!(tree_walker, expected, "tree-walker: {expr}");
