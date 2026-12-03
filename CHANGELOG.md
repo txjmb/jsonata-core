@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [2.3.1] "Full jsonata-js 2.3.1 conformance" - 2026-12-03
+
+### Added
+
 - Playground discoverability: the playground now leads the README (link,
   badge and screenshot), has a Playground tab and a site-wide banner in the
   docs, and is the Playground link in the PyPI project URLs. The playground
