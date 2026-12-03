@@ -345,6 +345,35 @@ pub(crate) fn dispatch_pure(
     dispatch_pure_with(name, args, Some(context), options, start_time)
 }
 
+/// `$spread` of a non-empty array. jsonata-js spreads each element
+/// recursively and appends the results, so an object becomes one item per
+/// key, a nested array is spread and flattened in, and anything else, a
+/// function included, comes back unchanged. jsonata-js 2.3.1
+/// (GHSA-hq59-fr42-mc8m) stopped spreading built-in and registered functions
+/// into their internals; functions here were never spread, only (wrongly)
+/// dropped. Kept out of line so it doesn't grow `dispatch_pure_with`.
+#[inline(never)]
+fn spread_array(arr: &[JValue], options: &EvaluatorOptions) -> Result<JValue, EvaluatorError> {
+    fn spread_into(items: &[JValue], result: &mut Vec<JValue>) -> Result<(), EvaluatorError> {
+        for item in items {
+            match crate::evaluator::normalize_lazy(item)? {
+                JValue::Object(obj) => {
+                    if let JValue::Array(pairs) = crate::functions::object::spread(&obj)? {
+                        result.extend(pairs.iter().cloned());
+                    }
+                }
+                JValue::Array(inner) => spread_into(&inner, result)?,
+                other => result.push(other),
+            }
+        }
+        Ok(())
+    }
+    let mut result = Vec::new();
+    spread_into(arr, &mut result)?;
+    crate::evaluator::check_sequence_length(result.len(), options)?;
+    Ok(JValue::array(result))
+}
+
 /// `dispatch_pure`, with `context` `None` for a call that takes no argument
 /// from the context (a builtin's partial application, #287): it is then
 /// undefined, and no argument is shifted behind it.
@@ -1283,34 +1312,7 @@ pub(crate) fn dispatch_pure_with(
                     if arr.is_empty() {
                         return crate::evaluator::hof_result_sequence(vec![], options);
                     }
-                    // jsonata-js spreads each element recursively and appends
-                    // the results, so an object becomes one item per key, a
-                    // nested array is spread and flattened in, and anything
-                    // else, a function included, comes back unchanged.
-                    // jsonata-js 2.3.1 (GHSA-hq59-fr42-mc8m) stopped spreading
-                    // built-in and registered functions into their internals;
-                    // functions here were never spread, only (wrongly) dropped.
-                    fn spread_into(
-                        items: &[JValue],
-                        result: &mut Vec<JValue>,
-                    ) -> Result<(), EvaluatorError> {
-                        for item in items {
-                            match crate::evaluator::normalize_lazy(item)? {
-                                JValue::Object(obj) => {
-                                    if let JValue::Array(pairs) = functions::object::spread(&obj)? {
-                                        result.extend(pairs.iter().cloned());
-                                    }
-                                }
-                                JValue::Array(inner) => spread_into(&inner, result)?,
-                                other => result.push(other),
-                            }
-                        }
-                        Ok(())
-                    }
-                    let mut result = Vec::new();
-                    spread_into(arr, &mut result)?;
-                    crate::evaluator::check_sequence_length(result.len(), options)?;
-                    Ok(JValue::array(result))
+                    spread_array(arr, options)
                 }
                 // Non-objects are returned unchanged
                 other => Ok(other.clone()),
