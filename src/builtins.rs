@@ -1288,9 +1288,14 @@ pub(crate) fn dispatch_pure_with(
                     for item in arr.iter() {
                         let normalized_item = crate::evaluator::normalize_lazy(item)?;
                         match &normalized_item {
+                            // jsonata-js spreads each element recursively, and a
+                            // function (lambda, built-in or registered) comes back
+                            // unchanged, so it stays in the result. jsonata-js
+                            // 2.3.1 (GHSA-hq59-fr42-mc8m) stopped spreading
+                            // built-in and registered functions into their
+                            // internals; functions here were never spread.
                             function if function.is_function() => {
-                                // Skip lambdas in array
-                                continue;
+                                result.push(function.clone());
                             }
                             JValue::Object(obj) => {
                                 let spread_result = functions::object::spread(obj)?;

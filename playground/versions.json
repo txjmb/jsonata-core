@@ -6,7 +6,7 @@
     { "version": "2.2.17", "tag": "v2.2.17" },
     { "version": "2.1.7", "tag": "v2.1.7" }
   ],
-  "jsonata_js": ["2.3.0", "2.2.2", "2.1.1", "2.0.6", "1.8.11"],
+  "jsonata_js": ["2.3.1", "2.3.0", "2.2.2", "2.1.1", "2.0.6", "1.8.11"],
   "default_core": "main",
-  "default_jsonata_js": "2.3.0"
+  "default_jsonata_js": "2.3.1"
 }

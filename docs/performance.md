@@ -11,7 +11,7 @@ jsonatapy is a high-performance Rust implementation of JSONata with Python bindi
 | **jsonatapy** | Rust + Python | 2.3.0 | This project (compiled Rust extension via PyO3); data crosses the boundary as Python dicts |
 | **jsonatapy** (JSON string I/O) | Rust + Python | 2.3.0 | Same library via `evaluate_json`: data crosses as JSON strings, parsed/serialized by serde per call |
 | **jsonata-core** (pure Rust) | Rust | 2.3.0 | This project's engine measured as a Rust library — no Python at all, data pre-parsed, expression pre-compiled (criterion methodology, per table row) |
-| **jsonata-js** | JavaScript | 2.3.0 | Reference implementation (Node.js v20.20.2) |
+| **jsonata-js** | JavaScript | 2.3.1 | Reference implementation (Node.js v20.20.2) |
 | **jsonata-python** | Python | unknown | Python wrapper embedding a JS engine (Duktape) |
 | **jsonata-rs** | Rust | 0.3 | Third-party Rust implementation (Stedi's crate — not this project; CLI harness, no Python overhead) |
 

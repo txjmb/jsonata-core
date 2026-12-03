@@ -683,6 +683,40 @@ def test_descendants_skip_functions(engine, expr, expected):
     assert evaluate(expr) == expected
 
 
+# --- Tests that $spread is consistent with the wildcards for functions ---
+
+
+@pytest.mark.parametrize(
+    "expr, expected",
+    [
+        ("$count($spread([$string]))", 1),
+        ("$type($spread([$string])[0])", "function"),
+        ("$type($string ~> $spread())", "function"),
+        ("$spread([$string]).implementation", None),
+        ('$count($spread([$string, {"a": 1, "b": 2}]))', 3),
+    ],
+)
+def test_spread_returns_a_function_unchanged(engine, expr, expected):
+    assert evaluate(expr) == expected
+
+
+def test_spread_returns_a_registered_function_unchanged(engine):
+    # jsonata-js registers the function with the signature <s:s>; `register` takes none. Either
+    # way the function can't be taken apart, so `.implementation` is undefined and calling it
+    # fails before the host function runs.
+    calls = []
+
+    def hostfn(s):
+        calls.append(type(s))
+        return "host"
+
+    expr = compile_with(
+        '($i := $spread([$hostfn]).implementation; $i({"k": 1}))', {"hostfn": hostfn}
+    )
+    assert error_code(lambda: expr.evaluate(None)) == "T1006"
+    assert calls == []
+
+
 # --- Tests that interpreter internals are not reachable from an expression ---
 
 
