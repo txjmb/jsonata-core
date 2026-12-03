@@ -18,6 +18,7 @@
     }
   ],
   "jsonata_js": [
+    "2.3.1",
     "2.3.0",
     "2.2.2",
     "2.1.1",
@@ -25,6 +26,7 @@
     "1.8.11"
   ],
   "jsonata_js_bundled": [
+    "2.3.1",
     "2.3.0",
     "2.2.2",
     "2.1.1",
@@ -32,6 +34,6 @@
     "1.8.11"
   ],
   "default_core": "main",
-  "default_jsonata_js": "2.3.0",
+  "default_jsonata_js": "2.3.1",
   "analyzer": "main"
 }
