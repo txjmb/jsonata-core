@@ -5694,3 +5694,40 @@ fn test_type_and_number_of_nan_and_infinity() {
         assert!(default.contains(expected), "default: {expr}: {default}");
     }
 }
+
+// ── $exists of the context value ─────────────────────────────────────────────
+//
+// `$exists($)` asks whether the context value is there. It used to look `$` up
+// as a named binding, find nothing and answer false, so `arr[$exists($)]`
+// dropped every element (#331). Expected values are from jsonata-js 2.3.0.
+
+#[test]
+fn test_exists_of_context_value() {
+    let input = json!({"items": ["p", "q"]});
+    for (expr, expected) in [
+        (r#"["a","b"][$exists($)]"#, r#"["a","b"]"#),
+        ("[1,2][$exists($)]", "[1,2]"),
+        ("[null,1][$exists($)]", "[null,1]"),
+        (
+            "$map([1,2,3], function($n,$i){$i>0?$n:undefined})[$exists($)]",
+            "[2,3]",
+        ),
+        (r#"["a","b"][$not($exists($))]"#, "undefined"),
+        (r#"["a","b"].$exists($)"#, "[true,true]"),
+        ("$exists($)", "true"),
+        ("(items)[$exists($)]", r#"["p","q"]"#),
+        ("items[$exists($)][$exists($)]", r#"["p","q"]"#),
+        (r#"($f := function(){ $exists($) }; ["a"].$f())"#, "true"),
+        (r#"($f := function($x){ $exists($) }; "a" ~> $f())"#, "true"),
+    ] {
+        let (tree_walker, default) = eval_both_engines_on(expr, input.clone());
+        assert_eq!(tree_walker, expected, "tree-walker: {expr}");
+        assert_eq!(default, expected, "default: {expr}");
+    }
+    // An explicit null input exists; no input at all does not.
+    let (tree_walker, default) = eval_both_engines_on("$exists($)", json!(null));
+    assert_eq!((tree_walker.as_str(), default.as_str()), ("true", "true"));
+    let ast = parse("$exists($)").unwrap();
+    let result = Evaluator::new().evaluate(&ast, &JValue::Undefined).unwrap();
+    assert_eq!(result, JValue::Bool(false));
+}

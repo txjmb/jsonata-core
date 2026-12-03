@@ -9008,15 +9008,19 @@ impl Evaluator {
                 return Ok(JValue::Bool(true)); // Explicit null exists
             }
 
-            // Check if it's a function reference
+            // Check if it's a function reference. A bare `$` (empty name) is
+            // the context value, not a binding or function name: it falls
+            // through to the general case below, as in jsonata-js (#331).
             if let AstNode::Variable(var_name) = arg {
-                // A binding (lambda values are ordinary bindings, so this
-                // covers user-defined functions too) shadows a builtin or
-                // host function of the same name.
-                if let Some(val) = self.context.lookup(var_name) {
-                    return Ok(JValue::Bool(!val.is_undefined()));
+                if !var_name.is_empty() {
+                    // A binding (lambda values are ordinary bindings, so this
+                    // covers user-defined functions too) shadows a builtin or
+                    // host function of the same name.
+                    if let Some(val) = self.context.lookup(var_name) {
+                        return Ok(JValue::Bool(!val.is_undefined()));
+                    }
+                    return Ok(JValue::Bool(self.is_function_name(var_name)));
                 }
-                return Ok(JValue::Bool(self.is_function_name(var_name)));
             }
 
             // For other expressions, evaluate and check whether anything is
