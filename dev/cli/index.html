@@ -1683,10 +1683,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#mcp-server-python-only" class="md-nav__link">
+  <a href="#using-the-cli-from-ai-agents" class="md-nav__link">
     <span class="md-ellipsis">
       
-        MCP server (Python only)
+        Using the CLI from AI agents
       
     </span>
   </a>
@@ -1865,16 +1865,12 @@ directly:</p>
 </span></code></pre></div>
 <p>All other errors are prefixed with <code>error:</code> (or, for non-spec-coded parse
 errors specifically, <code>Parse error:</code>).</p>
-<h2 id="mcp-server-python-only">MCP server (Python only)<a class="headerlink" href="#mcp-server-python-only" title="Permanent link">&para;</a></h2>
-<p><code>jsonatapy</code> can also run as an <a href="https://modelcontextprotocol.io/">MCP</a> server,
-exposing JSONata evaluation as tools for AI agents. The <code>mcp</code> extra needs Python 3.11 or later:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'jsonatapy[mcp]'</span>
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>jsonatapy<span class="w"> </span>mcp<span class="w">          </span><span class="c1"># stdio transport</span>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>jsonatapy<span class="w"> </span>mcp<span class="w"> </span>--http<span class="w">   </span><span class="c1"># HTTP transport (default port 8000)</span>
-</span></code></pre></div>
-<p>Because <code>mcp</code> is reserved as the first argument for this subcommand, it
-cannot be used as a literal expression naming a field called <code>mcp</code> — use
-<code>--from-file</code> or a longer path expression (e.g. <code>$.mcp</code>) instead.</p>
+<h2 id="using-the-cli-from-ai-agents">Using the CLI from AI agents<a class="headerlink" href="#using-the-cli-from-ai-agents" title="Permanent link">&para;</a></h2>
+<p>Agents that can run shell commands can call <code>jsonatapy</code> (or the Rust
+<code>jsonata</code> binary) directly. Errors with a JSONata code print the code first
+(see above), so an agent can match on it. The MCP server that <code>jsonatapy mcp</code>
+used to start has been removed; <code>jsonatapy mcp</code> now prints a notice and exits
+with code 2.</p>
 <h2 id="full-contract">Full contract<a class="headerlink" href="#full-contract" title="Permanent link">&para;</a></h2>
 <p><code>study/cli_spec.md</code> in the repository is the canonical, executable
 flag/exit-code contract both implementations are tested against
