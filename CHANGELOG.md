@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `$exists($)` now asks whether the context value is there, as in jsonata-js.
+  It used to return false for every context, so a filter such as
+  `arr[$exists($)]` dropped every element and `arr.$exists($)` gave all
+  false (#331).
+
 ### Security
 
 ## [2.3.0] "Full jsonata-js 2.3.0 conformance" - 2026-11-28
