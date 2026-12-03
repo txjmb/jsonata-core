@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="High-performance JSONata implementation in Rust, with Python bindings">
+        <meta name="description" content="High-performance JSONata implementation in Rust, with Python bindings, a C library, a CLI and an online JSONata playground that runs in your browser">
       
       
         <meta name="author" content="jsonatapy contributors">
@@ -18,7 +18,7 @@
         
       
       
-      <link rel="icon" href="/jsonata-core/2.3/assets/images/favicon.png">
+      <link rel="icon" href="/jsonata-core/stable/assets/images/favicon.png">
       <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
@@ -27,10 +27,10 @@
       
     
     
-      <link rel="stylesheet" href="/jsonata-core/2.3/assets/stylesheets/main.57a0d79d.min.css">
+      <link rel="stylesheet" href="/jsonata-core/stable/assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="/jsonata-core/2.3/assets/stylesheets/palette.fb2fffe2.min.css">
+        <link rel="stylesheet" href="/jsonata-core/stable/assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -49,9 +49,9 @@
       
     
     
-      <link rel="stylesheet" href="/jsonata-core/2.3/stylesheets/extra.css">
+      <link rel="stylesheet" href="/jsonata-core/stable/stylesheets/extra.css">
     
-    <script>__md_scope=new URL("/jsonata-core/2.3",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("/jsonata-core/stable",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
   
@@ -67,6 +67,18 @@
 
     
     
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="jsonata-core + jsonatapy">
+  <meta property="og:title" content="- jsonata-core + jsonatapy">
+  <meta property="og:description" content="High-performance JSONata implementation in Rust, with Python bindings, a C library, a CLI and an online JSONata playground that runs in your browser">
+  <meta property="og:image" content="https://txjmb.github.io/jsonata-core/playground/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="- jsonata-core + jsonatapy">
+  <meta name="twitter:description" content="High-performance JSONata implementation in Rust, with Python bindings, a C library, a CLI and an online JSONata playground that runs in your browser">
+  <meta name="twitter:image" content="https://txjmb.github.io/jsonata-core/playground/og.png">
+
   </head>
   
   
@@ -88,6 +100,19 @@
     </div>
     <div data-md-component="announce">
       
+        <aside class="md-banner">
+          <div class="md-banner__inner md-grid md-typeset">
+            
+            
+  <a href="https://txjmb.github.io/jsonata-core/playground/" class="pg-announce">
+    <strong>Try JSONata in your browser:</strong> the jsonata-core playground runs this engine
+    compiled to WebAssembly, with an Explain view and a live benchmark against jsonata-js. &rarr;
+  </a>
+
+          </div>
+          
+        </aside>
+      
     </div>
     
       <div data-md-color-scheme="default" data-md-component="outdated" hidden>
@@ -99,7 +124,7 @@
 
 <header class="md-header" data-md-component="header">
   <nav class="md-header__inner md-grid" aria-label="Header">
-    <a href="/jsonata-core/2.3/." title="jsonata-core + jsonatapy" class="md-header__button md-logo" aria-label="jsonata-core + jsonatapy" data-md-component="logo">
+    <a href="/jsonata-core/stable/." title="jsonata-core + jsonatapy" class="md-header__button md-logo" aria-label="jsonata-core + jsonatapy" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -232,7 +257,7 @@
   
   
     <li class="md-tabs__item">
-      <a href="/jsonata-core/2.3/." class="md-tabs__link">
+      <a href="/jsonata-core/stable/." class="md-tabs__link">
         
   
   
@@ -250,10 +275,29 @@
   
   
   
+    <li class="md-tabs__item">
+      <a href="https://txjmb.github.io/jsonata-core/playground/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Playground
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
     
     
       <li class="md-tabs__item">
-        <a href="/jsonata-core/2.3/installation/" class="md-tabs__link">
+        <a href="/jsonata-core/stable/installation/" class="md-tabs__link">
           
   
   
@@ -273,7 +317,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="/jsonata-core/2.3/rust-crate/" class="md-tabs__link">
+        <a href="/jsonata-core/stable/rust-crate/" class="md-tabs__link">
           
   
   
@@ -293,7 +337,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="/jsonata-core/2.3/api/" class="md-tabs__link">
+        <a href="/jsonata-core/stable/api/" class="md-tabs__link">
           
   
   
@@ -313,7 +357,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="/jsonata-core/2.3/performance/" class="md-tabs__link">
+        <a href="/jsonata-core/stable/performance/" class="md-tabs__link">
           
   
   
@@ -333,7 +377,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="/jsonata-core/2.3/compatibility/" class="md-tabs__link">
+        <a href="/jsonata-core/stable/compatibility/" class="md-tabs__link">
           
   
   
@@ -353,7 +397,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="/jsonata-core/2.3/development/building/" class="md-tabs__link">
+        <a href="/jsonata-core/stable/development/building/" class="md-tabs__link">
           
   
   
@@ -373,7 +417,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="/jsonata-core/2.3/changelog/" class="md-tabs__link">
+        <a href="/jsonata-core/stable/changelog/" class="md-tabs__link">
           
   
   
@@ -407,7 +451,7 @@
 
 <nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
-    <a href="/jsonata-core/2.3/." title="jsonata-core + jsonatapy" class="md-nav__button md-logo" aria-label="jsonata-core + jsonatapy" data-md-component="logo">
+    <a href="/jsonata-core/stable/." title="jsonata-core + jsonatapy" class="md-nav__button md-logo" aria-label="jsonata-core + jsonatapy" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
@@ -437,7 +481,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/." class="md-nav__link">
+      <a href="/jsonata-core/stable/." class="md-nav__link">
         
   
   
@@ -463,69 +507,15 @@
   
   
   
-    
-    
-    
-    
-      
-      
-        
-      
-    
-    
-    <li class="md-nav__item md-nav__item--nested">
-      
-        
-        
-          
-        
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
-        
-          
-          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
-            
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Getting Started
-  
-
-    
-  </span>
-  
-  
-
-            <span class="md-nav__icon md-icon"></span>
-          </label>
-        
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_2">
-            <span class="md-nav__icon md-icon"></span>
-            
-  
-    Getting Started
-  
-
-          </label>
-          <ul class="md-nav__list" data-md-scrollfix>
-            
-              
-                
-  
-  
-  
-  
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/installation/" class="md-nav__link">
+      <a href="https://txjmb.github.io/jsonata-core/playground/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Installation
+    Playground
   
 
     
@@ -534,70 +524,6 @@
   
 
       </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/usage/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Quick Start
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/examples/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Examples
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-          </ul>
-        </nav>
-      
     </li>
   
 
@@ -634,7 +560,7 @@
   <span class="md-ellipsis">
     
   
-    Rust Crate (jsonata-core)
+    Getting Started
   
 
     
@@ -650,7 +576,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Rust Crate (jsonata-core)
+    Getting Started
   
 
           </label>
@@ -663,14 +589,70 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/rust-crate/" class="md-nav__link">
+      <a href="/jsonata-core/stable/installation/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Overview
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/jsonata-core/stable/usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/jsonata-core/stable/examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
   
 
     
@@ -723,7 +705,7 @@
   <span class="md-ellipsis">
     
   
-    Python Package (jsonatapy)
+    Rust Crate (jsonata-core)
   
 
     
@@ -739,7 +721,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Python Package (jsonatapy)
+    Rust Crate (jsonata-core)
   
 
           </label>
@@ -752,70 +734,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/api/" class="md-nav__link">
+      <a href="/jsonata-core/stable/rust-crate/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    API Reference
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/jsonata-language/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    JSONata Language
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/error-handling/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Error Handling
+    Overview
   
 
     
@@ -868,7 +794,7 @@
   <span class="md-ellipsis">
     
   
-    Performance
+    Python Package (jsonatapy)
   
 
     
@@ -884,7 +810,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Performance
+    Python Package (jsonatapy)
   
 
           </label>
@@ -897,14 +823,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/performance/" class="md-nav__link">
+      <a href="/jsonata-core/stable/api/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Performance Overview
+    API Reference
   
 
     
@@ -925,14 +851,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/benchmarks/" class="md-nav__link">
+      <a href="/jsonata-core/stable/jsonata-language/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Benchmarks
+    JSONata Language
   
 
     
@@ -953,14 +879,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/optimization-tips/" class="md-nav__link">
+      <a href="/jsonata-core/stable/error-handling/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Optimization Tips
+    Error Handling
   
 
     
@@ -1013,7 +939,7 @@
   <span class="md-ellipsis">
     
   
-    Compatibility
+    Performance
   
 
     
@@ -1029,7 +955,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Compatibility
+    Performance
   
 
           </label>
@@ -1042,14 +968,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/compatibility/" class="md-nav__link">
+      <a href="/jsonata-core/stable/performance/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Compatibility Status
+    Performance Overview
   
 
     
@@ -1070,14 +996,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/migration-from-js/" class="md-nav__link">
+      <a href="/jsonata-core/stable/benchmarks/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Migration from JS
+    Benchmarks
   
 
     
@@ -1098,14 +1024,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/migration-from-jsonata-python/" class="md-nav__link">
+      <a href="/jsonata-core/stable/optimization-tips/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Migration from jsonata-python
+    Optimization Tips
   
 
     
@@ -1158,7 +1084,7 @@
   <span class="md-ellipsis">
     
   
-    Development
+    Compatibility
   
 
     
@@ -1174,7 +1100,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Development
+    Compatibility
   
 
           </label>
@@ -1187,14 +1113,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/development/building/" class="md-nav__link">
+      <a href="/jsonata-core/stable/compatibility/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Building from Source
+    Compatibility Status
   
 
     
@@ -1215,14 +1141,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/development/parser/" class="md-nav__link">
+      <a href="/jsonata-core/stable/migration-from-js/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Parser Details
+    Migration from JS
   
 
     
@@ -1243,98 +1169,14 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/development/contributing/" class="md-nav__link">
+      <a href="/jsonata-core/stable/migration-from-jsonata-python/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Contributing
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/development/testing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Testing
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/development/architecture/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Architecture
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/development/releasing/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Releasing
+    Migration from jsonata-python
   
 
     
@@ -1387,7 +1229,7 @@
   <span class="md-ellipsis">
     
   
-    About
+    Development
   
 
     
@@ -1400,6 +1242,235 @@
         
         <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/jsonata-core/stable/development/building/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building from Source
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/jsonata-core/stable/development/parser/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parser Details
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/jsonata-core/stable/development/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/jsonata-core/stable/development/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/jsonata-core/stable/development/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="/jsonata-core/stable/development/releasing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Releasing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1416,7 +1487,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/changelog/" class="md-nav__link">
+      <a href="/jsonata-core/stable/changelog/" class="md-nav__link">
         
   
   
@@ -1444,7 +1515,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/license/" class="md-nav__link">
+      <a href="/jsonata-core/stable/license/" class="md-nav__link">
         
   
   
@@ -1472,7 +1543,7 @@
   
   
     <li class="md-nav__item">
-      <a href="/jsonata-core/2.3/credits/" class="md-nav__link">
+      <a href="/jsonata-core/stable/credits/" class="md-nav__link">
         
   
   
@@ -1604,10 +1675,10 @@
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "/jsonata-core/2.3", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.expand", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "/jsonata-core/2.3/assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "/jsonata-core/stable", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.expand", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "/jsonata-core/stable/assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
-      <script src="/jsonata-core/2.3/assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      <script src="/jsonata-core/stable/assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
   </body>
