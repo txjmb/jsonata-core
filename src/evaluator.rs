@@ -3772,10 +3772,7 @@ fn unwrap_tuple_output_level(value: JValue) -> JValue {
             JValue::object(new_map)
         }
         JValue::Array(arr) => {
-            let mut values = arr.with_items(arr.iter().cloned().map(unwrap_tuple_output).collect());
-            // The items are values now, not sorted tuples.
-            values.sorted_tuples = false;
-            JValue::Array(values)
+            JValue::Array(arr.with_items(arr.iter().cloned().map(unwrap_tuple_output).collect()))
         }
         other => other,
     }
@@ -4273,30 +4270,6 @@ fn is_tuple_object(obj: &IndexMap<String, JValue>) -> bool {
 #[inline]
 fn starts_with_tuple(items: &[JValue]) -> bool {
     matches!(items.first(), Some(JValue::Object(obj)) if is_tuple_object(obj))
-}
-
-/// The items of an array of tuples a sort of a tuple stream returned, as
-/// jsonata-js's filters, sorts and group-bys see them: each tuple is a plain
-/// object, not its `@` value (see `JArray::sorted_tuples`). jsonata-js keys a
-/// `#$i` or `@$v` binding by its bare name (`i`, `v`), while the wrappers here
-/// key it as `$i`, so the leading `$` is dropped.
-fn sorted_tuple_items(arr: &JArray) -> Vec<JValue> {
-    arr.iter()
-        .map(|item| match item {
-            JValue::Object(obj) if is_tuple_object(obj) => {
-                let plain: IndexMap<String, JValue> = obj
-                    .iter()
-                    .filter(|(key, _)| key.as_str() != "__tuple__")
-                    .map(|(key, value)| {
-                        let key = key.strip_prefix('$').unwrap_or(key);
-                        (key.to_string(), value.clone())
-                    })
-                    .collect();
-                JValue::object(plain)
-            }
-            other => other.clone(),
-        })
-        .collect()
 }
 
 /// The value a tuple-stream wrapper carries for its step (`@`).
@@ -5929,7 +5902,6 @@ impl Evaluator {
                 // undotted form disagree with the dotted `nul.{"a": $}`, which
                 // takes a different route and was already right.
                 let items: Vec<JValue> = match input_value {
-                    JValue::Array(ref arr) if arr.sorted_tuples => sorted_tuple_items(arr),
                     JValue::Array(ref arr) => arr.to_vec(),
                     JValue::Undefined => Vec::new(),
                     other => vec![other],
@@ -6762,8 +6734,6 @@ impl Evaluator {
         };
 
         let mut tuples: Option<Vec<JValue>> = None;
-        // Whether `tuples` came straight from a sort of tuples (#214).
-        let mut sorted_tuples = false;
         let mut result = JValue::Undefined;
         for (index, step) in steps.iter().enumerate() {
             if tuples.is_some() || step.is_tuple || Self::step_creates_tuple(step) {
@@ -6804,7 +6774,6 @@ impl Evaluator {
                 {
                     let stream = self.consarray_tuple_start(step, data)?;
                     tuples = Some(stream);
-                    sorted_tuples = false;
                     continue;
                 }
                 let source = match tuples.take() {
@@ -6813,10 +6782,8 @@ impl Evaluator {
                     None => result.clone(),
                 };
                 let starts_dotted = index == 0 && (dotted || steps.len() > 1);
-                let (stream, sorted) =
-                    self.create_tuple_stream(step, &source, index == 0, starts_dotted)?;
+                let stream = self.create_tuple_stream(step, &source, index == 0, starts_dotted)?;
                 tuples = Some(stream);
-                sorted_tuples = sorted;
                 continue;
             }
 
@@ -6876,7 +6843,6 @@ impl Evaluator {
             if let (JValue::Array(arr), true) = (&result, may_return_tuples) {
                 if starts_with_tuple(arr) {
                     tuples = Some(arr.to_vec());
-                    sorted_tuples = arr.sorted_tuples;
                     continue;
                 }
             }
@@ -6885,9 +6851,7 @@ impl Evaluator {
         if let Some(stream) = tuples {
             result = if keep_tuple_stream {
                 // An enclosing sort or group-by reads the carried bindings.
-                let mut arr = JArray::new(stream);
-                arr.sorted_tuples = sorted_tuples;
-                JValue::Array(arr)
+                JValue::Array(JArray::new(stream))
             } else {
                 JValue::sequence(stream.iter().map(tuple_focus_value).collect())
             };
@@ -7550,13 +7514,9 @@ impl Evaluator {
                 &single
             }
         };
-        // Sorted tuples are filtered as plain objects, and stay sorted tuples
-        // (jsonata-js marks a filter's result only when its input is marked).
-        let sorted_tuples = matches!(&input, JValue::Array(arr) if arr.sorted_tuples);
         let sequence = |items: Vec<JValue>| {
             let mut arr = JArray::new(items);
             arr.sequence = true;
-            arr.sorted_tuples = sorted_tuples;
             JValue::Array(arr)
         };
 
@@ -7568,10 +7528,6 @@ impl Evaluator {
             });
         }
 
-        let plain = match &input {
-            JValue::Array(arr) if sorted_tuples => Some(sorted_tuple_items(arr)),
-            _ => None,
-        };
         let len = items.len();
         let mut results = Vec::new();
         // The position the predicate selects, while it is the same number for
@@ -7579,9 +7535,8 @@ impl Evaluator {
         let mut position: Option<i64> = None;
         let mut same_position = true;
         for (index, item) in items.iter().enumerate() {
-            let context = plain.as_ref().map_or(item, |plain| &plain[index]);
             let selector =
-                self.with_dollar_bound(context, |ev| ev.evaluate_internal(predicate, context))?;
+                self.with_dollar_bound(item, |ev| ev.evaluate_internal(predicate, item))?;
             match &selector {
                 JValue::Number(n) if !n.is_nan() => {
                     let mut at = n.floor() as i64;
@@ -7752,8 +7707,8 @@ impl Evaluator {
         }
     }
 
-    /// True for a sort of a tuple stream, alone or with stages after it, whose
-    /// tuples a sort or group-by around it sees as plain objects (#214).
+    /// True for a sort of a tuple stream, alone or with stages after it, which
+    /// gives a tuple stream that a sort or group-by around it reads.
     fn sorts_tuples(node: &AstNode) -> bool {
         match node {
             AstNode::Sort { input, .. } => {
@@ -7928,12 +7883,13 @@ impl Evaluator {
                 // A `[]` inside the input path doesn't carry over;
                 // the path's own `[]` is applied below.
                 arr.keep_singleton = false;
+                // Sorting tuples gives a tuple stream again (jsonata-js
+                // 2.3.1, #886), which an enclosing sort or group-by reads.
                 if !saved {
                     // Nothing around the sort reads the tuples, so
                     // the path ends here and gives each one's value.
                     let mut values = arr.with_items(arr.iter().map(tuple_focus_value).collect());
                     values.sequence = true;
-                    values.sorted_tuples = false;
                     sorted = JValue::Array(values);
                 }
             }
@@ -8169,7 +8125,7 @@ impl Evaluator {
         input: &JValue,
         is_first_path_step: bool,
         dotted: bool,
-    ) -> Result<(Vec<JValue>, bool), EvaluatorError> {
+    ) -> Result<Vec<JValue>, EvaluatorError> {
         use std::rc::Rc;
 
         // Mark that this evaluate() call produced tuple wrappers, so the
@@ -8298,8 +8254,6 @@ impl Evaluator {
             if reached {
                 self.mark_tuple_probe(step);
             }
-            // EXPERIMENT: jsonata-js 2.3.1 marks a sorted tuple stream (#886).
-            let sorted_tuples = false;
             let sorted_arr: Vec<JValue> = match sorted {
                 JValue::Array(a) => a.iter().cloned().collect(),
                 JValue::Null | JValue::Undefined => Vec::new(),
@@ -8325,8 +8279,7 @@ impl Evaluator {
                 new_tuple.insert("__tuple__".to_string(), JValue::Bool(true));
                 result.push(JValue::object(new_tuple));
             }
-            let stream = self.apply_tuple_stages(result, &step.stages, sorted_tuples)?;
-            return Ok((stream, sorted_tuples));
+            return self.apply_tuple_stages(result, &step.stages);
         }
 
         let mut result = Vec::new();
@@ -8426,7 +8379,7 @@ impl Evaluator {
 
         // jsonata-js applies a tuple step's stages to the stream it built
         // (`evaluateStages`), each filter seeing every tuple's bindings.
-        Ok((self.apply_tuple_stages(result, &step.stages, false)?, false))
+        self.apply_tuple_stages(result, &step.stages)
     }
 
     /// Apply a step's stages, in order, to an already-built tuple stream --
@@ -8437,29 +8390,16 @@ impl Evaluator {
     /// in the CURRENT stream. Used for steps carrying a second `#$var` index
     /// binding (e.g. `books@$b#$ib[$l.isbn=$b.isbn]#$ib2`), where `$ib` is the
     /// pre-filter position and `$ib2` the post-filter position.
-    ///
-    /// For `sorted_tuples` (#214), a filter sees each tuple as a plain object,
-    /// with no bindings, as jsonata-js's filter does over an unmarked array.
     fn apply_tuple_stages(
         &mut self,
         mut tuples: Vec<JValue>,
         stages: &[Stage],
-        sorted_tuples: bool,
     ) -> Result<Vec<JValue>, EvaluatorError> {
         for stage in stages {
             match stage {
                 Stage::Filter(pred) => {
                     if let Some(position) = numeric_literal(pred) {
                         tuples = item_at(&tuples, position).cloned().into_iter().collect();
-                        continue;
-                    }
-                    if sorted_tuples {
-                        let mut stream = JArray::new(tuples);
-                        stream.sorted_tuples = true;
-                        tuples = match self.evaluate_filter(pred, JValue::Array(stream), false)? {
-                            JValue::Array(kept) => kept.into_vec(),
-                            _ => Vec::new(),
-                        };
                         continue;
                     }
                     let len = tuples.len();
@@ -12108,19 +12048,11 @@ impl Evaluator {
             return Ok(JValue::Array(array));
         }
 
-        // A sort of sorted tuples orders them as plain objects, as
-        // jsonata-js does; the result keeps the tuples themselves.
-        let plain = array.sorted_tuples.then(|| sorted_tuple_items(&array));
-
         // Evaluate sort keys for each element
         let mut indexed_array: Vec<(usize, Vec<JValue>)> = Vec::new();
 
         for (idx, element) in array.iter().enumerate() {
             let mut sort_keys = Vec::new();
-            let element = match &plain {
-                Some(plain) => &plain[idx],
-                None => element,
-            };
 
             // When sorting a tuple stream (the input path had a `%`/`@`/`#`
             // step, so each element is a `{@, !label, $var, __tuple__}`
