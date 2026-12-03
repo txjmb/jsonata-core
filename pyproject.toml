@@ -33,14 +33,10 @@ dependencies = []
 [project.scripts]
 jsonatapy = "jsonatapy.__main__:main"
 
-# Only end-user extras belong here: every extra is published in the package
-# metadata, and supply-chain scanners (Socket, for one) count each extra's
-# whole dependency tree against the package. Contributor tooling lives in
+# No optional extras: every extra is published in the package metadata,
+# and supply-chain scanners (Socket, for one) count each extra's whole
+# dependency tree against the package. Contributor tooling lives in
 # [dependency-groups] below, which is not published.
-[project.optional-dependencies]
-mcp = [
-    "fastmcp>=4.1.2",
-]
 
 [project.urls]
 Homepage = "https://txjmb.github.io/jsonata-core/"
@@ -63,11 +59,9 @@ dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
     "pytest-xdist>=3.0",
-    "pytest-asyncio>=0.24",
     "ruff>=0.3.0",
     "mypy>=1.0",
     "maturin>=1.0",
-    "fastmcp>=4.1.2; python_version >= '3.11'",
 ]
 bench = [
     "jsonata>=0.2.0",     # jsonata-python for benchmarking
@@ -121,7 +115,6 @@ python_files = "test_*.py"
 python_classes = "Test*"
 python_functions = "test_*"
 addopts = "-v --strict-markers"
-asyncio_mode = "auto"
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "compatibility: marks tests that verify JS compatibility",
