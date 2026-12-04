@@ -47,7 +47,7 @@ and jsonata-rs, which are left off the chart because at 67 ms–9 s they would
 flatten everything else into a sliver.*
 <!-- END generated performance chart -->
 
-High-performance [JSONata](https://jsonata.org/) implementation in Rust, with Python binding and C ABI/library.  If you use this library, please add a github star!
+High-performance [JSONata](https://jsonata.org/) implementation in Rust, with Python binding and C ABI/library.  If you use this library, please [add a GitHub star](https://github.com/txjmb/jsonata-core)!
 
 **Try it in your browser:** the [jsonata-core playground](https://txjmb.github.io/jsonata-core/playground/) (see the top of this page). To run it locally, `python3 playground/dev.py` (see [`playground/`](playground/README.md)).
 
@@ -251,6 +251,14 @@ pytest tests/python/ -v
 # Run Rust benchmarks (no Python required)
 cargo bench --no-default-features --features simd
 ```
+
+---
+
+## Community & feedback
+
+- **Found a bug?** File a [GitHub issue](https://github.com/txjmb/jsonata-core/issues) to help us improve.
+- **Enjoying jsonata-core?** [![Star us on GitHub](https://img.shields.io/badge/Star-us%20on%20GitHub-yellow?logo=github)](https://github.com/txjmb/jsonata-core) to show your support and help others discover the project.
+- **Want to contribute?** Pull requests are welcome; [AGENTS.md](AGENTS.md) covers the build, tests and conventions.
 
 ---
 
