@@ -133,7 +133,8 @@ pub mod string {
             regex_pattern.push_str(&inline);
             regex_pattern.push(')');
         }
-        let classes = javascript_classes(pattern);
+        let pattern = javascript_empty_classes(pattern);
+        let classes = javascript_classes(&pattern);
         if flags.contains('i') {
             regex_pattern.push_str(&javascript_case_fold(&classes));
         } else {
@@ -421,6 +422,63 @@ pub mod string {
     /// ECMAScript's WhiteSpace and LineTerminator code points, as members of a
     /// bracketed class. `\x20` keeps the space under `(?x)`.
     const JS_SPACE: &str = r"\t\n\x0B\x0C\r\x20\xA0\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
+
+    /// Rewrites `[]` and `[^]` to what a JavaScript `RegExp` makes of them:
+    /// `[]` is a class that matches nothing and `[^]` one that matches any
+    /// character, newline included. The regex crate reads a `]` straight
+    /// after `[` or `[^` as a class member, so `[]*-[]` would be a class of
+    /// `]`, a range and `[`, or fail to parse. Escapes and the inside of
+    /// every other class are copied as they are.
+    fn javascript_empty_classes(pattern: &str) -> Cow<'_, str> {
+        if !pattern.contains("[]") && !pattern.contains("[^]") {
+            return Cow::Borrowed(pattern);
+        }
+        const MATCHES_NOTHING: &str = r"[^\x00-\x{10FFFF}]";
+        const MATCHES_ANY: &str = "(?s:.)";
+        let chars: Vec<char> = pattern.chars().collect();
+        let mut out = String::with_capacity(pattern.len() + 16);
+        let mut i = 0;
+        while i < chars.len() {
+            match chars[i] {
+                '\\' => {
+                    out.push('\\');
+                    if let Some(&escaped) = chars.get(i + 1) {
+                        out.push(escaped);
+                    }
+                    i += 2;
+                }
+                '[' if chars.get(i + 1) == Some(&']') => {
+                    out.push_str(MATCHES_NOTHING);
+                    i += 2;
+                }
+                '[' if chars.get(i + 1) == Some(&'^') && chars.get(i + 2) == Some(&']') => {
+                    out.push_str(MATCHES_ANY);
+                    i += 3;
+                }
+                '[' => {
+                    out.push('[');
+                    i += 1;
+                    if chars.get(i) == Some(&'^') {
+                        out.push('^');
+                        i += 1;
+                    }
+                    while i < chars.len() && chars[i] != ']' {
+                        out.push(chars[i]);
+                        if chars[i] == '\\' && i + 1 < chars.len() {
+                            out.push(chars[i + 1]);
+                            i += 1;
+                        }
+                        i += 1;
+                    }
+                }
+                c => {
+                    out.push(c);
+                    i += 1;
+                }
+            }
+        }
+        Cow::Owned(out)
+    }
 
     /// Rewrites `\d`, `\w`, `\s`, `\b` and their negations to the meaning a
     /// JavaScript `RegExp` without the `u` flag gives them: ASCII digits and
