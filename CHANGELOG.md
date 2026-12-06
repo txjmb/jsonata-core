@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`[]` and `[^]` in a regex mean what they mean in jsonata-js**: `[]` is a class that
+  matches nothing and `[^]` one that matches any character, newline included. The regex
+  crate read `[]*-[]` as a class of `]`, a range and `[`, so `$contains("Over 2.5", /^[]*-[]/)`
+  was `true` (jsonata-js: `false`), and `/[]-[]*$/` and `/[^]/` failed with "Invalid regex".
+  (#338)
+
 ### Security
 
 ## [2.3.1] "Full jsonata-js 2.3.1 conformance" - 2026-12-03

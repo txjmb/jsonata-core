@@ -4861,6 +4861,38 @@ fn test_regex_classes_match_javascript() {
     }
 }
 
+/// `[]` is a class that matches nothing and `[^]` one that matches any
+/// character, as in a JavaScript `RegExp`. Each expected value is jsonata-js
+/// 2.2.2's.
+#[test]
+fn test_regex_empty_classes_match_javascript() {
+    for (expr, expected) in [
+        (r#"$contains("Over 2.5", /^[]*-[]/)"#, "Ok(false)"),
+        (r#"$contains("-", /^[]*-[]/)"#, "Ok(false)"),
+        (r#"$contains("x", /[]/)"#, "Ok(false)"),
+        (r#"$contains("]", /[]/)"#, "Ok(false)"),
+        (r#"$contains("x", /x[]*/)"#, "Ok(true)"),
+        (r#"$contains("x", /x[]+/)"#, "Ok(false)"),
+        (r#"$contains("a", /a|[]/)"#, "Ok(true)"),
+        (r#"$contains("b", /a|[]|b/)"#, "Ok(true)"),
+        (r#"$replace("ab", /[]|b/, "-")"#, r#"Ok("a-")"#),
+        (r#"$contains("a", /[^]/)"#, "Ok(true)"),
+        (r#"$contains("\n", /[^]/)"#, "Ok(true)"),
+        (r#"$contains("", /[^]/)"#, "Ok(false)"),
+        (r#"$replace("a\nb", /[^]/, "-")"#, r#"Ok("---")"#),
+        (r#"$split("a\nb", /[^]/)"#, r#"Ok(["","","",""])"#),
+        // Escaped brackets and ordinary classes are untouched.
+        (r#"$contains("a[]", /a\[\]/)"#, "Ok(true)"),
+        (r#"$contains("]", /[\]]/)"#, "Ok(true)"),
+        (r#"$contains("ab", /[a]b/)"#, "Ok(true)"),
+        (r#"$contains("a", /[^a]/)"#, "Ok(false)"),
+    ] {
+        let (tree_walker, default) = eval_both_engines(expr, EvaluatorOptions::default());
+        assert_eq!(tree_walker, expected, "tree-walker: {expr}");
+        assert_eq!(default, expected, "default: {expr}");
+    }
+}
+
 /// A regex with the `i` flag folds case as a JavaScript `RegExp` without the
 /// `u` flag does, by upper case rather than Unicode case folding: no
 /// non-ASCII character folds onto an ASCII one, so the Kelvin sign (U+212A)
