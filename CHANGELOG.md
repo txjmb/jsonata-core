@@ -12,9 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Regex look-ahead, look-behind and backreferences (`(?=`, `(?!`, `(?<=`,
   `(?<!`, `\1`), which jsonata-js accepts and the `regex` crate rejects, run
   on a `fancy-regex` fallback used only for patterns the `regex` crate
-  refuses (#337). The fallback does not apply the JavaScript class and
-  case-folding rewrites, so `\d`, `\w`, `\s`, `\b` and `i` follow Unicode
-  rules there.
+  refuses (#337). `\d`, `\w`, `\s` and `\b` keep their JavaScript meaning
+  there. Known differences: `i` folds by Unicode rules, `\D`, `\W` and `\S`
+  inside `[...]` stay Unicode, and a backreference to a group that did not
+  take part fails to match where JavaScript matches the empty string.
+  Patterns that need the fallback can backtrack, bounded by `fancy-regex`'s
+  backtrack limit, which is reported as a runtime error.
 
 ### Changed
 

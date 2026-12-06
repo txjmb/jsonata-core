@@ -77,10 +77,13 @@ pub mod string {
     /// that crate refuses, fall back to `fancy_regex`, which backtracks.
     pub enum JsRegex {
         Linear(Regex),
-        /// shortcut: no `javascript_classes` / `javascript_case_fold` rewriting
-        /// (they parse with `regex-syntax`, which rejects look-around), so
-        /// `\d`, `\w`, `\s`, `\b` and `i` follow Unicode rules here, not
-        /// JavaScript's; upgrade when a pattern needs the difference.
+        /// shortcut: `javascript_classes` / `javascript_case_fold` parse with
+        /// `regex-syntax`, which rejects look-around, so only
+        /// `javascript_shorthands` is applied here: `i` folds by Unicode
+        /// rules, `\D`, `\W`, `\S` inside a `[...]` stay Unicode, and a
+        /// backreference to a group that did not take part fails to match
+        /// where JavaScript matches the empty string; upgrade when a pattern
+        /// needs the difference.
         Backtracking(fancy_regex::Regex),
     }
 
@@ -232,12 +235,68 @@ pub mod string {
                 // backtracking one rejects it too, the first error is the one
                 // reported.
                 let mut raw = regex_pattern[..flags_len].to_string();
-                raw.push_str(pattern);
+                raw.push_str(&javascript_shorthands(pattern));
                 fancy_regex::Regex::new(&raw)
                     .map(JsRegex::Backtracking)
                     .map_err(|_| FunctionError::ArgumentError(format!("Invalid regex: {}", e)))
             }
         }
+    }
+
+    /// `\d`, `\w`, `\s`, `\b` and their negations as JavaScript reads them
+    /// (ASCII digits and word characters, ECMAScript whitespace), written out
+    /// as classes for the backtracking engine, whose pattern cannot go through
+    /// `javascript_classes`. Inside a `[...]` only `\d`, `\w` and `\s` are
+    /// rewritten, as ranges.
+    fn javascript_shorthands(pattern: &str) -> String {
+        const WORD: &str = "0-9A-Za-z_";
+        const SPACE: &str = r"\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
+        // `(?-u:\b)` is refused by the backtracking engine, so a boundary is
+        // spelled with look-around.
+        const BOUNDARY: &str =
+            "(?:(?<=[0-9A-Za-z_])(?![0-9A-Za-z_])|(?<![0-9A-Za-z_])(?=[0-9A-Za-z_]))";
+        const NOT_BOUNDARY: &str =
+            "(?:(?<=[0-9A-Za-z_])(?=[0-9A-Za-z_])|(?<![0-9A-Za-z_])(?![0-9A-Za-z_]))";
+        let mut out = String::with_capacity(pattern.len());
+        let mut in_class = false;
+        let mut chars = pattern.chars();
+        while let Some(c) = chars.next() {
+            match (c, in_class) {
+                ('\\', _) => {
+                    let Some(next) = chars.next() else {
+                        out.push(c);
+                        break;
+                    };
+                    let set = match next {
+                        'd' | 'D' => "0-9",
+                        'w' | 'W' => WORD,
+                        's' | 'S' => SPACE,
+                        _ => "",
+                    };
+                    match (next, in_class) {
+                        ('d' | 'w' | 's', true) => out.push_str(set),
+                        ('d' | 'w' | 's', false) => out.extend(["[", set, "]"]),
+                        ('D' | 'W' | 'S', false) => out.extend(["[^", set, "]"]),
+                        ('b', false) => out.push_str(BOUNDARY),
+                        ('B', false) => out.push_str(NOT_BOUNDARY),
+                        _ => {
+                            out.push(c);
+                            out.push(next);
+                        }
+                    }
+                }
+                ('[', false) => {
+                    in_class = true;
+                    out.push(c);
+                }
+                (']', true) => {
+                    in_class = false;
+                    out.push(c);
+                }
+                _ => out.push(c),
+            }
+        }
+        out
     }
 
     /// JavaScript's `Canonicalize` for a `RegExp` with `i` and without `u`:

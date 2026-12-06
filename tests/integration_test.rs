@@ -4841,6 +4841,15 @@ fn test_regex_look_around_and_backreferences_match_javascript() {
             r#"$replace("Ab-cd", /(?<=[a-z])-/i, "_")"#,
             r#"Ok("Ab_cd")"#,
         ),
+        // Shorthands stay ASCII, as in JavaScript, in and out of a class.
+        (r#"$replace("é1", /(?<=\w)\d/, "X")"#, r#"Ok("é1")"#),
+        (r#"$replace("a1", /(?<=\w)\d/, "X")"#, r#"Ok("aX")"#),
+        (r#"$contains("٣", /\d(?=$)/)"#, "Ok(false)"),
+        (r#"$contains("a٣", /(?<=[\w])٣/)"#, "Ok(true)"),
+        (r#"$contains("é", /(?<=^)\W/)"#, "Ok(true)"),
+        (r#"$contains("caf\u00e9", /caf\b(?=.)/)"#, "Ok(true)"),
+        (r#"$contains("cafe!", /caf\B(?=.)/)"#, "Ok(true)"),
+        (r#"$contains("caf!", /caf\B(?=.)/)"#, "Ok(false)"),
         (
             r#"$match("xAbaB", /(a)(?:b)\1/i)"#,
             r#"Ok({"match":"Aba","index":1,"groups":["A"]})"#,
