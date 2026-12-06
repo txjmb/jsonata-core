@@ -46,3 +46,12 @@ def test_match_no_match_is_absent_not_null():
     assert ev('$exists($match("xyz", /abc/))') is False
     assert ev('$count($match("xyz", /abc/))') == 0
     assert ev('$exists($match("abc", /abc/))') is True
+
+
+def test_empty_classes_match_javascript():
+    # `[]` matches nothing and `[^]` matches any character, as in jsonata-js 2.2.2
+    assert ev('$contains("Over 2.5", /^[]*-[]/)') is False
+    assert ev('$contains("x", /x[]*/)') is True
+    assert ev('$contains("a\nb", /a[^]b/)') is True
+    assert ev('$replace("a\nb", /[^]/, "-")') == "---"
+    assert ev('$split("a\nb", /[^]/)') == ["", "", "", ""]
