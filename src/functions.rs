@@ -72,6 +72,90 @@ pub mod string {
         }
     }
 
+    /// A compiled JSONata regex. The `regex` crate runs everything it can, in
+    /// linear time; look-around and backreferences, which JavaScript has and
+    /// that crate refuses, fall back to `fancy_regex`, which backtracks.
+    pub enum JsRegex {
+        Linear(Regex),
+        /// shortcut: no `javascript_classes` / `javascript_case_fold` rewriting
+        /// (they parse with `regex-syntax`, which rejects look-around), so
+        /// `\d`, `\w`, `\s`, `\b` and `i` follow Unicode rules here, not
+        /// JavaScript's; upgrade when a pattern needs the difference.
+        Backtracking(fancy_regex::Regex),
+    }
+
+    /// One match: byte range and the text of each group (`None` if unset).
+    pub struct Found<'s> {
+        pub start: usize,
+        pub end: usize,
+        pub groups: Vec<Option<&'s str>>,
+    }
+
+    fn backtrack_error(e: fancy_regex::Error) -> FunctionError {
+        FunctionError::RuntimeError(format!("Regular expression failed: {}", e))
+    }
+
+    impl JsRegex {
+        pub fn is_match(&self, s: &str) -> Result<bool, FunctionError> {
+            match self {
+                JsRegex::Linear(re) => Ok(re.is_match(s)),
+                JsRegex::Backtracking(re) => re.is_match(s).map_err(backtrack_error),
+            }
+        }
+
+        pub fn split<'s>(&self, s: &'s str) -> Result<Vec<&'s str>, FunctionError> {
+            match self {
+                JsRegex::Linear(re) => Ok(re.split(s).collect()),
+                JsRegex::Backtracking(re) => re
+                    .split(s)
+                    .collect::<Result<_, _>>()
+                    .map_err(backtrack_error),
+            }
+        }
+
+        /// The first match at or after byte `start`, with its groups.
+        pub fn find_at<'s>(
+            &self,
+            s: &'s str,
+            start: usize,
+        ) -> Result<Option<Found<'s>>, FunctionError> {
+            match self {
+                JsRegex::Linear(re) if re.captures_len() == 1 => {
+                    // Without groups only the bounds are needed, which the
+                    // regex finds faster than its captures.
+                    Ok(re.find_at(s, start).map(|m| Found {
+                        start: m.start(),
+                        end: m.end(),
+                        groups: Vec::new(),
+                    }))
+                }
+                JsRegex::Linear(re) => Ok(re.captures_at(s, start).map(|caps| {
+                    let whole = caps.get(0).expect("group 0 is the whole match");
+                    Found {
+                        start: whole.start(),
+                        end: whole.end(),
+                        groups: (1..caps.len())
+                            .map(|i| caps.get(i).map(|g| g.as_str()))
+                            .collect(),
+                    }
+                })),
+                JsRegex::Backtracking(re) => Ok(re
+                    .captures_from_pos(s, start)
+                    .map_err(backtrack_error)?
+                    .map(|caps| {
+                        let whole = caps.get(0).expect("group 0 is the whole match");
+                        Found {
+                            start: whole.start(),
+                            end: whole.end(),
+                            groups: (1..caps.len())
+                                .map(|i| caps.get(i).map(|g| g.as_str()))
+                                .collect(),
+                        }
+                    })),
+            }
+        }
+    }
+
     /// Helper to build a Regex from pattern and flags
     ///
     /// Compiling is far costlier than matching and the same literal is
@@ -79,8 +163,8 @@ pub mod string {
     /// thread keeps what it compiled, keyed by flags and pattern, up to 256.
     /// The result is shared rather than cloned, since a cloned `Regex` would
     /// start with an empty search cache.
-    pub fn build_regex(pattern: &str, flags: &str) -> Result<std::rc::Rc<Regex>, FunctionError> {
-        type Compiled = HashMap<String, HashMap<String, std::rc::Rc<Regex>>>;
+    pub fn build_regex(pattern: &str, flags: &str) -> Result<std::rc::Rc<JsRegex>, FunctionError> {
+        type Compiled = HashMap<String, HashMap<String, std::rc::Rc<JsRegex>>>;
         thread_local! {
             static COMPILED: std::cell::RefCell<(usize, Compiled)> =
                 std::cell::RefCell::new((0, HashMap::new()));
@@ -112,7 +196,7 @@ pub mod string {
         Ok(re)
     }
 
-    fn compile_regex(pattern: &str, flags: &str) -> Result<Regex, FunctionError> {
+    fn compile_regex(pattern: &str, flags: &str) -> Result<JsRegex, FunctionError> {
         // Convert JSONata flags to Rust inline regex flags. Only emit the
         // group for flags Rust regex knows; a bare "(?)" (e.g. from the
         // internal-only `g` flag alone) is a syntax error.
@@ -133,6 +217,7 @@ pub mod string {
             regex_pattern.push_str(&inline);
             regex_pattern.push(')');
         }
+        let flags_len = regex_pattern.len();
         let classes = javascript_classes(pattern);
         if flags.contains('i') {
             regex_pattern.push_str(&javascript_case_fold(&classes));
@@ -140,8 +225,19 @@ pub mod string {
             regex_pattern.push_str(&classes);
         }
 
-        Regex::new(&regex_pattern)
-            .map_err(|e| FunctionError::ArgumentError(format!("Invalid regex: {}", e)))
+        match Regex::new(&regex_pattern) {
+            Ok(re) => Ok(JsRegex::Linear(re)),
+            Err(e) => {
+                // Only a pattern the linear engine rejects is retried; if the
+                // backtracking one rejects it too, the first error is the one
+                // reported.
+                let mut raw = regex_pattern[..flags_len].to_string();
+                raw.push_str(pattern);
+                fancy_regex::Regex::new(&raw)
+                    .map(JsRegex::Backtracking)
+                    .map_err(|_| FunctionError::ArgumentError(format!("Invalid regex: {}", e)))
+            }
+        }
     }
 
     /// JavaScript's `Canonicalize` for a `RegExp` with `i` and without `u`:
@@ -830,7 +926,7 @@ pub mod string {
         // Check if pattern is a regex
         if let Some((pat, flags)) = extract_regex(pattern) {
             let re = build_regex(&pat, &flags)?;
-            return Ok(JValue::Bool(re.is_match(s)));
+            return Ok(JValue::Bool(re.is_match(s)?));
         }
 
         // Handle string pattern
@@ -857,7 +953,7 @@ pub mod string {
         if let Some((pattern, flags)) = extract_regex(separator) {
             let re = build_regex(&pattern, &flags)?;
 
-            let parts: Vec<JValue> = re.split(s).map(JValue::string).collect();
+            let parts: Vec<JValue> = re.split(s)?.into_iter().map(JValue::string).collect();
 
             // Truncate to limit if specified (limit is max number of results)
             let result = if let Some(lim) = limit {
@@ -1096,7 +1192,7 @@ pub mod string {
     /// nothing. A later match that is zero-length is D1004, since matching
     /// would never move on; the first match may be zero-length.
     pub struct RegexMatches<'r, 's> {
-        re: &'r Regex,
+        re: &'r JsRegex,
         s: &'s str,
         /// Where the next search starts (`lastIndex`); `None` before the first.
         from: Option<usize>,
@@ -1110,7 +1206,7 @@ pub mod string {
     }
 
     impl<'r, 's> RegexMatches<'r, 's> {
-        pub fn new(re: &'r Regex, s: &'s str) -> Self {
+        pub fn new(re: &'r JsRegex, s: &'s str) -> Self {
             RegexMatches {
                 re,
                 s,
@@ -1162,44 +1258,28 @@ pub mod string {
                 Some(from) if from >= self.s.len() => return Ok(None),
                 Some(from) => from,
             };
-            // A regex without groups needs only the match's bounds, which
-            // the regex finds faster than its captures.
-            let (found, groups) = if self.re.captures_len() == 1 {
-                match self.re.find_at(self.s, start) {
-                    Some(found) => (found, Vec::new()),
-                    None => return self.end(),
-                }
-            } else {
-                match self.re.captures_at(self.s, start) {
-                    Some(caps) => {
-                        let groups = (1..caps.len())
-                            .map(|i| caps.get(i).map(|group| group.as_str()))
-                            .collect();
-                        (caps.get(0).expect("group 0 is the whole match"), groups)
-                    }
-                    None => return self.end(),
-                }
+            let Some(found) = self.re.find_at(self.s, start)? else {
+                return self.end();
             };
-            if self.from.is_some() && found.is_empty() {
+            if self.from.is_some() && found.start == found.end {
                 return Err(FunctionError::RuntimeError(
                     "D1004: Regular expression matches zero length string".to_string(),
                 ));
             }
-            self.from = Some(found.end());
+            let text = &self.s[found.start..found.end];
+            self.from = Some(found.end);
             let utf16_span = self.count_utf16.then(|| {
-                self.utf16_index += self.s[self.counted_to..found.start()]
-                    .encode_utf16()
-                    .count();
-                self.counted_to = found.start();
-                let end = self.utf16_index + found.as_str().encode_utf16().count();
+                self.utf16_index += self.s[self.counted_to..found.start].encode_utf16().count();
+                self.counted_to = found.start;
+                let end = self.utf16_index + text.encode_utf16().count();
                 (self.utf16_index, end)
             });
             Ok(Some(RegexMatch {
-                text: found.as_str(),
-                byte_start: found.start(),
-                byte_end: found.end(),
+                text,
+                byte_start: found.start,
+                byte_end: found.end,
                 utf16_span,
-                groups,
+                groups: found.groups,
             }))
         }
 
@@ -1215,7 +1295,11 @@ pub mod string {
     /// jsonata-js, the next match is looked for after each one, even when the
     /// limit has been reached, so a zero-length match found that way is still
     /// D1004. `index` counts UTF-16 code units.
-    pub fn match_regex(re: &Regex, s: &str, limit: Option<usize>) -> Result<JValue, FunctionError> {
+    pub fn match_regex(
+        re: &JsRegex,
+        s: &str,
+        limit: Option<usize>,
+    ) -> Result<JValue, FunctionError> {
         let mut results = Vec::new();
         if limit == Some(0) {
             return Ok(JValue::sequence(results));

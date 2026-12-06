@@ -46,3 +46,10 @@ def test_match_no_match_is_absent_not_null():
     assert ev('$exists($match("xyz", /abc/))') is False
     assert ev('$count($match("xyz", /abc/))') == 0
     assert ev('$exists($match("abc", /abc/))') is True
+
+
+def test_look_around_and_backreferences_match_javascript():
+    assert ev('$contains("abc123", /[a-z]+(?=\\d)/)') is True
+    assert ev('$match("foobar foobaz", /foo(?!bar)\\w+/).match') == "foobaz"
+    assert ev('$contains("ab", /(?<=a)b/)') is True
+    assert ev('$replace("aa bb cd", /(\\w)\\1/, "<$1>")') == "<a> <b> cd"

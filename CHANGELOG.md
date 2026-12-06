@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Regex look-ahead, look-behind and backreferences (`(?=`, `(?!`, `(?<=`,
+  `(?<!`, `\1`), which jsonata-js accepts and the `regex` crate rejects, run
+  on a `fancy-regex` fallback used only for patterns the `regex` crate
+  refuses (#337). The fallback does not apply the JavaScript class and
+  case-folding rewrites, so `\d`, `\w`, `\s`, `\b` and `i` follow Unicode
+  rules there.
+
 ### Changed
 
 ### Deprecated
