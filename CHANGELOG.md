@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Regular expressions now behave as JavaScript's `RegExp` does: look-ahead, look-behind and
+backreferences work, patterns are read by JavaScript's grammar (legacy syntax included), and
+text is matched by UTF-16 code units. On 50,000 generated patterns, results equal JavaScript's
+in 99.95% of cases. The conformance target moves to jsonata-js 2.3.2, and every case in its
+test suite passes, including the ones with unpaired surrogates.
+
+Thanks to @NirRosh, who reported the look-around (#337) and empty-class (#338) differences and
+wrote the fixes for both (#339, #340); the new regex engine is built on his look-around
+fallback. Thanks to @Tangerinedream13, whose review of #340 found the `\K` panic, the
+non-JavaScript syntax the fallback accepted, the `[\w-.]` class bug and the short-input
+backtrack limit, all fixed in this release.
+
 ### Added
 
 - **Unpaired surrogates in expressions**: a `\u` escape for half of a surrogate pair, such as
@@ -22,7 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used to fail with "Invalid regex" (#337). Such patterns run on `fancy-regex`, which
   backtracks; every other pattern stays on the linear-time `regex` crate. A search that takes
   more than a million backtracking steps from one start position, or that has to keep about a
-  million positions to backtrack to, stops with an error, where JavaScript could hang. Thanks to @NirRosh, who reported this and wrote the fallback (#340).
+  million positions to backtrack to, stops with an error, where JavaScript could hang.
+  Thanks to @NirRosh, who reported this and wrote the fallback (#340).
 
 ### Changed
 
@@ -69,7 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - JavaScript's legacy syntax works: `a{,2}`, a lone `]` or `}`, `\cA`, octal escapes (`\0`,
     `\12`), `\8`, and identity escapes like `\q` or `\K`. `[a&&b]`, `[a~~b]` and `[[]` are
     plain classes, and a `-` next to `\w`, `\d` or `\s` in a class is a hyphen
-    (`/[\w-.]+/`).
+    (`/[\w-.]+/`). Thanks to @Tangerinedream13, whose review of #340 found these (and the
+    `\K` panic, now read as a literal `K` as JavaScript reads it).
   - Patterns JavaScript rejects are errors here too: `a++`, `(?i)a`, `(?>a)`, `(?P<n>a)`, `a**`.
     `\h` and `\p{L}` no longer have their Rust meaning.
   - A backreference to a group that didn't take part matches the empty string, a quantified
@@ -103,7 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   matches nothing and `[^]` one that matches any character, newline included. The regex
   crate read `[]*-[]` as a class of `]`, a range and `[`, so `$contains("Over 2.5", /^[]*-[]/)`
   was `true` (jsonata-js: `false`), and `/[]-[]*$/` and `/[^]/` failed with "Invalid regex".
-  (#338)
+  (#338, #339) Thanks to @NirRosh for the report and the fix.
 
 ### Security
 
@@ -118,11 +132,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or `__float__` method. If that method cleared, extended or replaced the list being passed in,
   conversion read past the list's end or read a freed list, which could crash Python with a
   segfault. Conversion now keeps each list alive while reading it and stops at its current
-  length, the way Python's own list iteration does.
-
+  length, the way Python's own list iteration does. (#342)
 - **serde_json is now at least 1.0.157**, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650
   and RUSTSEC-2026-0659. jsonata-core doesn't use `RawValue`, so the engine wasn't exposed,
   but the raised minimum keeps the patched version in every build that depends on this crate.
+  The cargo-audit CI job, which could not fail before, now fails on a reported advisory. (#343)
 
 ## [2.3.1] "Full jsonata-js 2.3.1 conformance" - 2026-12-03
 
