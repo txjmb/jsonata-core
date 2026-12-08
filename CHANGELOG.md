@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Conformance target is jsonata-js 2.3.2**: the reference suite moves to jsonata-js 2.3.2,
+  and `jsonatapy.__jsonata_version__` is now `"2.3.2"`. 2006 of its 2013 cases pass. The 7
+  others are new cases built on an unpaired surrogate such as `'\uD800'`, which a Rust string
+  can't hold, so the expression is rejected with S0104, as it already was. They are listed as
+  known divergences.
+- **`$substring` with an undefined start returns `""`**, as it does in jsonata-js 2.3.2:
+  `$substring('abc', $missing)` used to return `"abc"`.
+
 ### Deprecated
 
 ### Removed
@@ -23,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`$substring` with a fractional start or length matches jsonata-js**: the end of the slice
+  is now worked out before either number is truncated, so `$substring('abcd', 1.5, 1.5)` is
+  `"bc"` (it was `"b"`) and `$substring('abcd', -1.5, 1)` is `""` (it was `"d"`).
 - **`[]` and `[^]` in a regex mean what they mean in jsonata-js**: `[]` is a class that
   matches nothing and `[^]` one that matches any character, newline included. The regex
   crate read `[]*-[]` as a class of `]`, a range and `[`, so `$contains("Over 2.5", /^[]*-[]/)`
@@ -31,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`$substring` and `$pad` use memory in proportion to their result** (jsonata-js 2.3.2,
+  GHSA-5x6m-5jx3-q68p): `$substring` no longer copies the whole string into a list of
+  characters to take a slice of it, and `$pad` no longer copies its pad string. `$length`
+  already counted without copying, and `$pad` already built only the padding it needed, so
+  the memory exhaustion jsonata-js fixed (a long pad string repeated once per padding
+  character) did not affect jsonata-core.
 - **jsonatapy no longer reads freed memory when a list changes while it is converted**: an
   element that isn't a built-in `int`, `float` or `str` is converted through its `__index__`
   or `__float__` method. If that method cleared, extended or replaced the list being passed in,

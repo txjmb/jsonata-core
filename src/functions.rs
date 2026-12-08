@@ -32,31 +32,20 @@ pub enum FunctionError {
     PyConversionError(String),
 }
 
-/// Built-in string functions
-/// Mimic JS Array.prototype.slice(start, end) semantics.
-/// - Negative start/end count from the end of the array.
-/// - Out-of-bounds values are clamped.
-fn js_slice<T: Clone>(arr: &[T], start: i64, end: Option<i64>) -> Vec<T> {
-    let len = arr.len() as i64;
-    let s = if start < 0 {
-        (len + start).max(0) as usize
-    } else {
-        start.min(len) as usize
-    };
-    let e = match end {
-        Some(end) => {
-            if end < 0 {
-                (len + end).max(0) as usize
-            } else {
-                (end.min(len)) as usize
-            }
-        }
-        None => arr.len(),
-    };
-    if s >= e {
-        return Vec::new();
+/// The index `Array.prototype.slice` uses for a start or end argument
+/// (jsonata-js `sliceIndex`): truncated toward zero, counted back from the
+/// end when negative, and clamped to `0..=length`. NaN stays NaN, as
+/// `Math.min(NaN, length)` does in JS (Rust's `f64::min` would drop it).
+fn slice_index(index: f64, length: f64) -> f64 {
+    if index.is_nan() {
+        return f64::NAN;
     }
-    arr[s..e].to_vec()
+    let index = index.trunc();
+    if index < 0.0 {
+        (length + index).max(0.0)
+    } else {
+        index.min(length)
+    }
 }
 
 pub mod string {
@@ -807,40 +796,51 @@ pub mod string {
     }
 
     /// $substring(str, start, length) - Extract substring
-    /// Extracts a substring from a string using Unicode character positions.
-    /// Follows the JSONata spec (which mirrors JS Array.prototype.slice):
-    /// - start: zero-based position; negative means count from end
-    /// - length: optional max number of characters to extract
-    pub fn substring(s: &str, start: i64, length: Option<i64>) -> Result<JValue, FunctionError> {
-        let chars: Vec<char> = s.chars().collect();
-        let str_len = chars.len() as i64;
+    ///
+    /// Counts Unicode characters (code points), as jsonata-js does. Since
+    /// jsonata-js 2.3.2 (GHSA-5x6m-5jx3-q68p) the reference no longer builds
+    /// an array of the string's characters, and neither does this: it walks
+    /// the string once to count, and once to find the byte offsets of the
+    /// slice, so the only allocation is the result.
+    ///
+    /// `start` and `length` are the JavaScript numbers, unconverted:
+    /// jsonata-js computes the end of the slice from them before truncating
+    /// either, so `$substring('abcd', 1.5, 1.5)` ends at 3 and is `"bc"`. An
+    /// undefined `start` is NaN here, as `strLength + undefined` is in
+    /// jsonata-js, and gives `""`.
+    pub fn substring(s: &str, start: f64, length: Option<f64>) -> JValue {
+        let str_len = s.chars().count() as f64;
 
-        // Clamp start if it goes past the beginning
-        // Matches JS: if (strLength + start < 0) { start = 0; }
-        let start = if str_len + start < 0 { 0 } else { start };
+        // JS: if (strLength + start < 0) { start = 0; }
+        let start = if str_len + start < 0.0 { 0.0 } else { start };
 
+        let mut end = str_len;
         if let Some(len) = length {
-            // Negative or zero length → empty string (matches JS reference)
-            if len <= 0 {
-                return Ok(JValue::string(""));
+            // `<=` is false for NaN, so a NaN length falls through, as in JS.
+            if len <= 0.0 {
+                return JValue::string("");
             }
-            // Compute end index: mirrors JS reference exactly
-            // JS: var end = start >= 0 ? start + length : strLength + start + length;
-            let end = if start >= 0 {
+            end = if start >= 0.0 {
                 start + len
             } else {
                 str_len + start + len
             };
-            // JS: strArray.slice(start, end).join('')
-            // JS slice handles negative start natively (counts from end)
-            let slice = js_slice(&chars, start, Some(end));
-            Ok(JValue::string(slice.iter().collect::<String>()))
-        } else {
-            // No length: take from start to end of string
-            // JS: strArray.slice(start).join('')
-            let slice = js_slice(&chars, start, None);
-            Ok(JValue::string(slice.iter().collect::<String>()))
         }
+
+        let from = slice_index(start, str_len);
+        let to = slice_index(end, str_len);
+        // `from < to` is false in JS when either is NaN.
+        if from.is_nan() || to.is_nan() || from >= to {
+            return JValue::string("");
+        }
+        let (from, to) = (from as usize, to as usize);
+        let mut offsets = s
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain(std::iter::once(s.len()));
+        let begin = offsets.nth(from).unwrap_or(s.len());
+        let finish = offsets.nth(to - from - 1).unwrap_or(s.len());
+        JValue::string(&s[begin..finish])
     }
 
     /// $substringBefore(str, separator) - Get substring before separator
@@ -2931,32 +2931,64 @@ mod tests {
     fn test_substring() {
         // Basic substring
         assert_eq!(
-            string::substring("hello world", 0, Some(5)).unwrap(),
+            string::substring("hello world", 0.0, Some(5.0)),
             JValue::string("hello")
         );
 
         // From position to end
         assert_eq!(
-            string::substring("hello world", 6, None).unwrap(),
+            string::substring("hello world", 6.0, None),
             JValue::string("world")
         );
 
         // Negative start position
         assert_eq!(
-            string::substring("hello world", -5, Some(5)).unwrap(),
+            string::substring("hello world", -5.0, Some(5.0)),
             JValue::string("world")
         );
 
         // Unicode support
         assert_eq!(
-            string::substring("Hello \u{4e16}\u{754c}", 6, Some(2)).unwrap(),
+            string::substring("Hello \u{4e16}\u{754c}", 6.0, Some(2.0)),
             JValue::string("\u{4e16}\u{754c}")
         );
 
         // Negative length returns empty string
         assert_eq!(
-            string::substring("hello", 0, Some(-1)).unwrap(),
+            string::substring("hello", 0.0, Some(-1.0)),
             JValue::string("")
+        );
+    }
+
+    #[test]
+    fn test_substring_follows_js_arithmetic() {
+        // Expected values from jsonata-js 2.3.2: the end is worked out from the
+        // untruncated start and length, and NaN (an undefined start) gives "".
+        let cases: &[(f64, Option<f64>, &str)] = &[
+            (1.5, Some(1.5), "bc"),
+            (-1.5, Some(1.0), ""),
+            (-2.5, None, "cd"),
+            (2.7, None, "cd"),
+            (5.0, None, ""),
+            (-10.0, Some(2.0), "ab"),
+            (1.0, Some(10.0), "bcd"),
+            (-3.0, Some(-1.0), ""),
+            (f64::NAN, None, ""),
+            (f64::NAN, Some(2.0), ""),
+            (1.0, Some(f64::NAN), ""),
+            (1.0, Some(f64::INFINITY), "bcd"),
+            (f64::NEG_INFINITY, None, "abcd"),
+        ];
+        for &(start, length, expected) in cases {
+            assert_eq!(
+                string::substring("abcd", start, length),
+                JValue::string(expected),
+                "$substring('abcd', {start}, {length:?})"
+            );
+        }
+        assert_eq!(
+            string::substring("a\u{1F600}bc", 1.0, Some(2.0)),
+            JValue::string("\u{1F600}b")
         );
     }
 

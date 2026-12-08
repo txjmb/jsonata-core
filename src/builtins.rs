@@ -26,23 +26,6 @@ use std::rc::Rc;
 /// `$substringBefore("xundefinedy", missing.x)` is "x", not the whole string.
 const JS_UNDEFINED_AS_STRING: &str = "undefined";
 
-/// `$substring` with an undefined start, which JavaScript's arithmetic rather
-/// than any JSONata rule decides.
-///
-/// `strLength + undefined` is NaN, which is not `< 0`, so the start stays
-/// undefined and `Array.prototype.slice` reads it as 0. Supply a length and
-/// the end becomes NaN as well, and `slice(0, NaN)` is empty -- so the same
-/// undefined start yields the whole string or none of it depending only on
-/// whether a length was given. Nothing here can be derived from "treat the
-/// missing start as 0"; that gets the second case wrong.
-fn substring_with_undefined_start(s: &str, has_length: bool) -> JValue {
-    if has_length {
-        JValue::string("")
-    } else {
-        JValue::string(s)
-    }
-}
-
 /// Everything the engine knows about one builtin, in one row.
 ///
 /// This table is THE single source of truth for builtin metadata; the
@@ -531,29 +514,37 @@ pub(crate) fn dispatch_pure_with(
                     "substring() requires at least 2 arguments".to_string(),
                 ));
             }
-            match (&args[0], &args[1]) {
-                (JValue::String(s), JValue::Number(start)) => {
-                    // Optional 3rd arg (length) must be a number if provided.
-                    let length = match args.get(2) {
-                        None => None,
-                        Some(JValue::Number(l)) => Some(*l as i64),
-                        Some(_) => {
-                            return Err(EvaluatorError::TypeError(
-                                "T0410: Argument 3 of function substring does not match function signature"
-                                    .to_string(),
-                            ))
-                        }
-                    };
-                    Ok(functions::string::substring(s, *start as i64, length)?)
-                }
-                (JValue::String(s), JValue::Undefined) => {
-                    Ok(substring_with_undefined_start(s, args.len() > 2))
-                }
-                _ => Err(EvaluatorError::TypeError(
+            let JValue::String(s) = &args[0] else {
+                return Err(EvaluatorError::TypeError(
                     "T0410: Argument 1 of function substring does not match function signature"
                         .to_string(),
-                )),
-            }
+                ));
+            };
+            // An undefined start or length reaches jsonata-js's body (the
+            // signature admits a missing argument in any slot). An undefined
+            // start is NaN in its arithmetic, so since jsonata-js 2.3.2 the
+            // result is `""` with or without a length (2.3.1 gave the whole
+            // string when there was no length). An undefined length means
+            // "to the end".
+            let start =
+                match &args[1] {
+                    JValue::Number(n) => *n,
+                    JValue::Undefined => f64::NAN,
+                    _ => return Err(EvaluatorError::TypeError(
+                        "T0410: Argument 2 of function substring does not match function signature"
+                            .to_string(),
+                    )),
+                };
+            let length =
+                match args.get(2) {
+                    None | Some(JValue::Undefined) => None,
+                    Some(JValue::Number(l)) => Some(*l),
+                    Some(_) => return Err(EvaluatorError::TypeError(
+                        "T0410: Argument 3 of function substring does not match function signature"
+                            .to_string(),
+                    )),
+                };
+            Ok(functions::string::substring(s, start, length))
         }
         "substringBefore" => {
             if args.len() != 2 {
@@ -783,19 +774,22 @@ pub(crate) fn dispatch_pure_with(
 
             let padding_needed = pad_length as usize;
 
-            let pad_chars: Vec<char> = pad_string.chars().collect();
-            let mut padding = String::with_capacity(padding_needed);
-            for i in 0..padding_needed {
-                padding.push(pad_chars[i % pad_chars.len()]);
-            }
-
-            let result = if width < 0.0 {
+            // Exactly the padding needed, cycling through the pad string's
+            // characters, and no copy of the pad string itself, so memory is
+            // proportional to the result (jsonata-js 2.3.2,
+            // GHSA-5x6m-5jx3-q68p). The bound above keeps the result itself
+            // under ten million characters.
+            let padding = pad_string.chars().cycle().take(padding_needed);
+            let mut result = String::with_capacity(string.len() + padding_needed);
+            if width < 0.0 {
                 // Left pad (negative width)
-                format!("{}{}", padding, string)
+                result.extend(padding);
+                result.push_str(&string);
             } else {
                 // Right pad (positive width)
-                format!("{}{}", string, padding)
-            };
+                result.push_str(&string);
+                result.extend(padding);
+            }
 
             Ok(JValue::string(result))
         }

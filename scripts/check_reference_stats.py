@@ -185,7 +185,7 @@ CLAIMS: list[Claim] = [
     Claim(
         "docs/development/testing.md",
         r"contains (?P<total>\d+) tests from the official jsonata-js repository \(v(?P<version>[\d.]+)\)\. "
-        r"All (?P<passing>\d+) pass",
+        r"(?:All )?(?P<passing>\d+) pass",
         {"total": "total", "version": "version", "passing": "passing"},
     ),
     Claim(

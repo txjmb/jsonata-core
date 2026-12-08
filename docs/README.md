@@ -68,12 +68,12 @@ JSONata is a lightweight query and transformation language for JSON data. Think 
 - Works with native Python types
 
 ### Complete
-- Full JSONata 2.3.1 support
+- Full JSONata 2.3.2 support
 - All built-in functions
 - Lambda functions and higher-order functions
 
 ### Production Ready
-- 1987/1987 test suite compatibility
+- 2006/2013 test suite compatibility
 - Detailed error messages
 - Cross-platform support (Linux, macOS, Windows)
 
