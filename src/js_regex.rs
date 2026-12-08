@@ -678,10 +678,10 @@ impl Parser {
     }
 
     fn read_surrogate_pair(&mut self, highs: &[(u32, u32)]) -> Option<String> {
-        let (high_min, high_max) = self.quantifier_bounds().ok()?;
+        let (high_min, high_max, high_lazy) = self.quantifier_bounds().ok()?;
         let lows = if self.peek() == Some('[') {
             let set = self.class_set().ok()?;
-            if set.negated {
+            if set.negated && set.bmp.is_empty() {
                 complement_lows(&set.lows)
             } else if set.bmp.is_empty() && set.highs.is_empty() {
                 set.lows
@@ -695,8 +695,19 @@ impl Parser {
             }
             vec![(unit, unit)]
         };
-        let (low_min, low_max) = self.quantifier_bounds().ok()?;
-        if lows.is_empty() || high_max == Some(0) || low_max == Some(0) {
+        let (low_min, low_max, low_lazy) = self.quantifier_bounds().ok()?;
+        // A string here has no lone surrogates, so a half that must repeat
+        // can never match, as in JavaScript; leave those, and a lazy half
+        // that may match nothing, which could stop between the halves, to
+        // the general rules.
+        if lows.is_empty()
+            || high_max == Some(0)
+            || low_max == Some(0)
+            || high_min > 1
+            || low_min > 1
+            || (high_lazy && high_min == 0)
+            || (low_lazy && low_min == 0)
+        {
             return None;
         }
         let mut members = astral_pairs(highs, &lows);
@@ -706,14 +717,20 @@ impl Parser {
         if low_min == 0 {
             members.push_str(&astral_pairs(highs, &[(0xDC00, 0xDFFF)]));
         }
-        Some(format!("[{}]", members))
+        let optional = if high_min == 0 && low_min == 0 {
+            "?"
+        } else {
+            ""
+        };
+        Some(format!("[{}]{}", members, optional))
     }
 
     /// The bounds of the quantifier at the current position, consumed, or
-    /// one and one when there is none.
-    fn quantifier_bounds(&mut self) -> Result<(u64, Option<u64>), String> {
+    /// one and one when there is none, and whether it is lazy.
+    fn quantifier_bounds(&mut self) -> Result<(u64, Option<u64>, bool), String> {
         let text = self.quantifier()?;
-        Ok(match text.chars().next() {
+        let lazy = text.len() > 1 && text.ends_with('?');
+        let (min, max) = match text.chars().next() {
             None => (1, Some(1)),
             Some('*') => (0, None),
             Some('+') => (1, None),
@@ -730,7 +747,8 @@ impl Parser {
                 };
                 (min, max)
             }
-        })
+        };
+        Ok((min, max, lazy))
     }
 
     fn class_atom(&mut self) -> Result<ClassAtom, String> {
@@ -873,15 +891,20 @@ fn class_range(from: u32, to: u32) -> String {
 /// The astral characters made of a high surrogate in `highs` and a low one
 /// in `lows`, as class members.
 fn astral_pairs(highs: &[(u32, u32)], lows: &[(u32, u32)]) -> String {
-    /// Past this many ranges, every low surrogate is taken instead, so a
-    /// class of many scattered surrogates does not compile to a huge one.
+    /// Past this many ranges the pairs are left out, so a class of many
+    /// scattered surrogates does not compile to a huge one.
+    /// shortcut: such a class then matches no astral character by its
+    /// surrogates (a negated one excludes none); upgrade if a pattern needs it.
     const LIMIT: u32 = 8192;
     let mut out = String::new();
-    let high_count: u32 = highs.iter().map(|&(from, to)| to - from + 1).sum();
-    if covers_all_lows(lows) || high_count.saturating_mul(lows.len() as u32) > LIMIT {
+    if covers_all_lows(lows) {
         for &(from, to) in highs {
             out.push_str(&class_range(astral(from, 0xDC00), astral(to, 0xDFFF)));
         }
+        return out;
+    }
+    let high_count: u32 = highs.iter().map(|&(from, to)| to - from + 1).sum();
+    if high_count.saturating_mul(lows.len() as u32) > LIMIT {
         return out;
     }
     for &(from, to) in highs {

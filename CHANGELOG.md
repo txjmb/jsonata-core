@@ -47,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     look-ahead (`/a(?=b)*/`) is accepted, and the `i` flag folds case JavaScript's way on the
     look-around path too.
   - Surrogate escapes work as they do in JavaScript for finding and stripping emoji:
-    `[\uD800-\uDFFF]`, `[\uD800-\uDBFF][\uDC00-\uDFFF]` and `\uD83D[\uDE00-\uDE4F]` match
+    `[\uD800-\uDFFF]`, `[\uD800-\uDBFF][\uDC00-\uDFFF]` and `\uD83D[\uDE00-\uDE4F]+` match
     emoji, and `[^\u0000-\uFFFF]` doesn't. A match takes the whole emoji where JavaScript
     would take half of it. A class range with an emoji at one end (`[😀-😏]`) is out of order,
     as in JavaScript, and a group name can hold `\u` escapes.

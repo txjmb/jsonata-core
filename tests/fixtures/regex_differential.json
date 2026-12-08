@@ -909,6 +909,48 @@
    "result": "true"
   },
   {
+   "expression": "$contains(\"x\", /\\uD83D?[\\uDE00]?/)",
+   "result": "true"
+  },
+  {
+   "expression": "$replace(\"ab\", /\\uD83D*[\\uDE00]*/, \"-\")",
+   "result": {
+    "error": true
+   }
+  },
+  {
+   "expression": "$contains(\"😃\", /\\uD83D{2}[\\uDE03]/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😃\", /\\uD83D[\\uDE03]{2}/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😃\", /\\uD83D[^\\D]/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😃\", /\\uD83D[^\\W]/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😃\", /[\\uDC00\\uDC02\\uDC04\\uDC06\\uDC08\\uDC0A\\uDC0C\\uDC0E\\uDC10]/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😃\", /[^\\uD800-\\uDBFF\\uDC00\\uDC02\\uDC04\\uDC06\\uDC08\\uDC0A\\uDC0C\\uDC0E\\uDC10]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$match(\"😃x\", /\\uD83D[\\uDE03]??(.)/).groups",
+   "result": "[\"\\ude03\"]"
+  },
+  {
+   "expression": "$match(\"😃x\", /\\uD83D[\\uDE03]+?x/).match",
+   "result": "\"😃x\""
+  },
+  {
    "expression": "$contains(\"aaa\", /a{0,1000000}/)",
    "result": "true"
   },

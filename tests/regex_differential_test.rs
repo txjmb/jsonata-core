@@ -56,6 +56,7 @@ const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
     (r#"$contains("😃", /\uD83D[\uDE00]?$/)"#, UTF16),
     (r#"$contains("😃", /(?:\uD83D)[\uDE00-\uDE4F]/)"#, UTF16),
     (r#"$contains("😃", /.[\uDC00-\uDFFF]/)"#, UTF16),
+    (r#"$match("😃x", /\uD83D[\uDE03]??(.)/).groups"#, UTF16),
     (r#"$match("😃", /[\ud83d]/).match"#, UTF16),
     (r#"$replace("😃", /[\ud83d]/, "x")"#, UTF16),
 ];
