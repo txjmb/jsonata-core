@@ -9,7 +9,7 @@ jsonatapy includes a comprehensive test adapter that runs the complete reference
 ### Reference Test Suite
 
 - **Total Tests**: 2013
-- **Passing**: 2006 (99.7%)
+- **Passing**: 2006 (all but the known divergences)
 - **Known divergences**: 7, all jsonata-js 2.3.2 cases built on an unpaired surrogate such as `'\uD800'`, which a Rust string (and so a jsonatapy expression or value) cannot hold; we reject the escape with S0104 at parse time (see also [Known differences outside the reference suite](#known-differences-outside-the-reference-suite) for closure shapes the suite does not cover). `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` is the registry; entries there are strict `xfail`, so one that starts passing fails the suite until it is removed
 - **Source**: Official jsonata-js repository (v2.3.2) at `tests/jsonata-js/`
 
@@ -76,9 +76,9 @@ character in both.
 uv run pytest tests/python/test_reference_suite.py
 ```
 
-Results show 2006/2013 (99.7%) of the suite passing against the reference JSONata implementation.
+Results show 2006/2013 of the suite passing against the reference JSONata implementation.
 
-Two of those 1686 pass only because *something* was raised, not because the error code was
+Two of those pass only because *something* was raised, not because the error code was
 compared — our message for them carries no code for the suite to check. `UNVERIFIED_ERROR_CEILING`
 in `tests/python/test_reference_suite.py` pins that count at 2 so it cannot quietly grow.
 

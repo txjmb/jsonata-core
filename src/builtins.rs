@@ -544,7 +544,7 @@ pub(crate) fn dispatch_pure_with(
                             .to_string(),
                     )),
                 };
-            Ok(functions::string::substring(s, start, length))
+            Ok(functions::string::substring_js(s, start, length))
         }
         "substringBefore" => {
             if args.len() != 2 {

@@ -144,7 +144,7 @@ CLAIMS: list[Claim] = [
     ),
     Claim(
         "docs/compatibility.md",
-        r"Results show (?P<passing>\d+)/(?P<total>\d+) \(",
+        r"Results show (?P<passing>\d+)/(?P<total>\d+) ",
         {"passing": "passing", "total": "total"},
     ),
     Claim(
@@ -164,7 +164,7 @@ CLAIMS: list[Claim] = [
     ),
     Claim(
         "docs/migration-from-jsonata-python.md",
-        r"passes \*\*(?P<passing>\d+)/(?P<total>\d+)\*\* \([\d.]+%\) of the official JSONata reference test suite",
+        r"passes \*\*(?P<passing>\d+)/(?P<total>\d+)\*\*(?: \([\d.]+%\))? of the official JSONata reference test suite",
         {"passing": "passing", "total": "total"},
     ),
     Claim(
@@ -179,7 +179,7 @@ CLAIMS: list[Claim] = [
     ),
     Claim(
         "docs/development/testing.md",
-        r"(?P<passing>\d+)/(?P<total>\d+) passing \(a known divergence would be listed",
+        r"(?P<passing>\d+)/(?P<total>\d+) passing \(each known divergence is listed",
         {"passing": "passing", "total": "total"},
     ),
     Claim(

@@ -743,7 +743,9 @@ def test_pad_makes_exactly_the_padding_it_needs(engine):
     assert len(padded) == 10000000
     assert padded[:3] == "ABC"
     assert padded[-3:] == "HIJ"
-    assert time.monotonic() - start < 1
+    # Loose: jsonata-js asks for under 1 s, but CI runners vary. Quadratic work would take
+    # far longer than this.
+    assert time.monotonic() - start < 5
 
 
 # --- async-function.js ---

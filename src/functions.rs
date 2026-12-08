@@ -797,6 +797,13 @@ pub mod string {
 
     /// $substring(str, start, length) - Extract substring
     ///
+    /// The integer form of [`substring_js`], kept for crate users who call it.
+    pub fn substring(s: &str, start: i64, length: Option<i64>) -> Result<JValue, FunctionError> {
+        Ok(substring_js(s, start as f64, length.map(|l| l as f64)))
+    }
+
+    /// $substring(str, start, length) with jsonata-js's own numbers
+    ///
     /// Counts Unicode characters (code points), as jsonata-js does. Since
     /// jsonata-js 2.3.2 (GHSA-5x6m-5jx3-q68p) the reference no longer builds
     /// an array of the string's characters, and neither does this: it walks
@@ -808,7 +815,7 @@ pub mod string {
     /// either, so `$substring('abcd', 1.5, 1.5)` ends at 3 and is `"bc"`. An
     /// undefined `start` is NaN here, as `strLength + undefined` is in
     /// jsonata-js, and gives `""`.
-    pub fn substring(s: &str, start: f64, length: Option<f64>) -> JValue {
+    pub fn substring_js(s: &str, start: f64, length: Option<f64>) -> JValue {
         let str_len = s.chars().count() as f64;
 
         // JS: if (strLength + start < 0) { start = 0; }
@@ -2931,31 +2938,31 @@ mod tests {
     fn test_substring() {
         // Basic substring
         assert_eq!(
-            string::substring("hello world", 0.0, Some(5.0)),
+            string::substring("hello world", 0, Some(5)).unwrap(),
             JValue::string("hello")
         );
 
         // From position to end
         assert_eq!(
-            string::substring("hello world", 6.0, None),
+            string::substring("hello world", 6, None).unwrap(),
             JValue::string("world")
         );
 
         // Negative start position
         assert_eq!(
-            string::substring("hello world", -5.0, Some(5.0)),
+            string::substring("hello world", -5, Some(5)).unwrap(),
             JValue::string("world")
         );
 
         // Unicode support
         assert_eq!(
-            string::substring("Hello \u{4e16}\u{754c}", 6.0, Some(2.0)),
+            string::substring("Hello \u{4e16}\u{754c}", 6, Some(2)).unwrap(),
             JValue::string("\u{4e16}\u{754c}")
         );
 
         // Negative length returns empty string
         assert_eq!(
-            string::substring("hello", 0.0, Some(-1.0)),
+            string::substring("hello", 0, Some(-1)).unwrap(),
             JValue::string("")
         );
     }
@@ -2981,13 +2988,13 @@ mod tests {
         ];
         for &(start, length, expected) in cases {
             assert_eq!(
-                string::substring("abcd", start, length),
+                string::substring_js("abcd", start, length),
                 JValue::string(expected),
                 "$substring('abcd', {start}, {length:?})"
             );
         }
         assert_eq!(
-            string::substring("a\u{1F600}bc", 1.0, Some(2.0)),
+            string::substring_js("a\u{1F600}bc", 1.0, Some(2.0)),
             JValue::string("\u{1F600}b")
         );
     }

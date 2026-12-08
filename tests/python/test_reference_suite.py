@@ -3,7 +3,7 @@ Test adapter for the JSONata reference test suite.
 
 This module loads and runs all 2013 test cases from the reference JavaScript JSONata
 implementation (jsonata-js v2.3.2). All 2006 pass of the cases a Rust string can represent; the
-other 7 need an unpaired surrogate. A case that diverges is listed below, with its reason, in
+others need an unpaired surrogate. A case that diverges is listed below, with its reason, in
 KNOWN_DIVERGENCES (strict xfail), and one that hangs in KNOWN_HANGS (skipped), which is empty. See
 docs/superpowers/specs/2026-07-05-reference-suite-coverage-gap-design.md and
 docs/superpowers/specs/2026-07-06-parent-and-focus-binding-operators-design.md for the

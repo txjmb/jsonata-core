@@ -386,7 +386,7 @@ jsonatapy implements the JSONata 2.3.2 specification (2006/2013 reference tests 
 
 ### Test Suite Compatibility
 
-jsonatapy passes **2006/2013** (99.7%) of the official JSONata reference test suite.
+jsonatapy passes **2006/2013** of the official JSONata reference test suite.
 
 ### No Breaking Changes to JSONata Syntax
 
