@@ -228,7 +228,17 @@ mod tests {
 }
 
 /// A JavaScript error for `message`, an unpaired surrogate in a quoted
-/// string shown as `\udXXX` rather than its stand-in.
+/// string shown as `\udXXX` rather than its stand-in (U+10F800 + unit -
+/// 0xD800; see `jsonata_core::surrogate`). Written out here rather than
+/// calling that module because the playground builds this crate against
+/// older jsonata-core releases too, which don't have it.
 fn js_error(message: &str) -> JsError {
-    JsError::new(&jsonata_core::surrogate::escape_lone_surrogates(message))
+    let mut shown = String::with_capacity(message.len());
+    for c in message.chars() {
+        match c as u32 {
+            cp @ 0x10F800.. => shown.push_str(&format!("\\u{:04x}", cp - 0x10F800 + 0xD800)),
+            _ => shown.push(c),
+        }
+    }
+    JsError::new(&shown)
 }
