@@ -9,6 +9,7 @@ All four entry points now share `functions::string::build_regex`.
 """
 
 import jsonatapy
+import pytest
 
 
 def ev(src):
@@ -62,3 +63,27 @@ def test_empty_classes_match_javascript():
     assert ev('$contains("a\nb", /a[^]b/)') is True
     assert ev('$replace("a\nb", /[^]/, "-")') == "---"
     assert ev('$split("a\nb", /[^]/)') == ["", "", "", ""]
+
+
+def test_javascript_regex_grammar():
+    # Expected values from jsonata-js 2.3.1
+    assert ev('$contains("a\\rbb", /a.bb/)') is False
+    assert ev('$match("a{,2}", /a{,2}/).match') == "a{,2}"
+    assert ev('$match("a-b.c@x", /[\\w-.]+(?=@)/).match') == "a-b.c"
+    assert ev('$contains("a", /\\h/)') is False
+    assert ev('$replace("ab", /(?<=\\Ka)b|a/, "X")') == "Xb"
+    assert ev('$match("b", /(a)?\\1b/).match') == "b"
+    assert ev('$split("a,b,,c", /,/, 2)') == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        '$contains("aab", /(?>a+)b/)',
+        '$contains("aa", /a++/)',
+        '$split("abc", /x*/)',
+    ],
+)
+def test_javascript_regex_errors(expr):
+    with pytest.raises(ValueError):
+        ev(expr)
