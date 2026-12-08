@@ -1234,6 +1234,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#regular-expressions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Regular expressions
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1933,6 +1944,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#regular-expressions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Regular expressions
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2141,19 +2163,19 @@
 <p>jsonatapy includes a comprehensive test adapter that runs the complete reference JSONata test suite from the official JavaScript implementation.</p>
 <h3 id="reference-test-suite">Reference Test Suite<a class="headerlink" href="#reference-test-suite" title="Permanent link">&para;</a></h3>
 <ul>
-<li><strong>Total Tests</strong>: 1987</li>
-<li><strong>Passing</strong>: 1987 (100%)</li>
-<li><strong>Known divergences</strong>: 0, none in the suite (see <a href="#known-differences-outside-the-reference-suite">Known differences outside the reference suite</a> for closure shapes it does not cover). <code>KNOWN_DIVERGENCES</code> in <code>tests/python/test_reference_suite.py</code> is the registry; entries there are strict <code>xfail</code>, so one that starts passing fails the suite until it is removed</li>
-<li><strong>Source</strong>: Official jsonata-js repository (v2.3.1) at <code>tests/jsonata-js/</code></li>
+<li><strong>Total Tests</strong>: 2013</li>
+<li><strong>Passing</strong>: 2013 (100%)</li>
+<li><strong>Known divergences</strong>: 0, none in the suite (see <a href="#known-differences-outside-the-reference-suite">Known differences outside the reference suite</a> for closure shapes the suite does not cover). <code>KNOWN_DIVERGENCES</code> in <code>tests/python/test_reference_suite.py</code> is the registry; entries there are strict <code>xfail</code>, so one that starts passing fails the suite until it is removed</li>
+<li><strong>Source</strong>: Official jsonata-js repository (v2.3.2) at <code>tests/jsonata-js/</code></li>
 </ul>
 <h3 id="checks-written-in-javascript">Checks written in JavaScript<a class="headerlink" href="#checks-written-in-javascript" title="Permanent link">&para;</a></h3>
 <p>jsonata-js also tests behavior in JavaScript files that no adapter can run:
 <code>implementation-tests.js</code>, <code>parser-recovery.js</code>, <code>async-function.js</code> and
-<code>parser-pluggable-regex.js</code>, 200 checks in 2.3.1. <code>tests/python/test_implementation_parity.py</code>
+<code>parser-pluggable-regex.js</code>, 201 checks in 2.3.2. <code>tests/python/test_implementation_parity.py</code>
 lists every one of them and records whether it is ported to a test here or does not apply (with
 the reason, such as a JavaScript runtime detail, the Promise API, or parser recovery mode, which
 jsonatapy does not have). Its test fails if the pinned submodule adds or renames a check that the
-registry does not name. For 2.3.1, 156 are ported (most to
+registry does not name. For 2.3.2, 157 are ported (most to
 <code>tests/python/test_jsonata_js_implementation_tests.py</code>) and 44 do not apply.</p>
 <p>Two ported checks behave differently here on purpose:</p>
 <ul>
@@ -2247,15 +2269,65 @@ leak in a long-lived Python process. See
 </table>
 <p>(Data for these rows: <code>{"x":[1,2],"acct":{"o":[{"id":1}]}}</code>.)</p>
 <p>A <code>\u</code> escape that is half of a surrogate pair, with no other half after it (<code>"\ud83d"</code>, or
-<code>«\ud83d»</code> in a template string), is S0104 here. jsonata-js keeps the lone half in its string,
-which a Rust string cannot hold. A pair written as two escapes (<code>"\ud83d\ude00"</code>) is one
-character in both.</p>
+<code>«\ud83d»</code> in a template string), is kept as one character, as in jsonata-js, so <code>$length</code>,
+<code>$substring</code> and <code>$pad</code> count it the same way. A Rust string cannot hold half a pair, so the
+engine holds a stand-in character for it (one of U+10F800 to U+10FFFF, at the top of plane 16
+private use) and turns it back into the surrogate in a Python <code>str</code> and in JSON output, where it
+is written as <code>\udXXX</code> as <code>JSON.stringify</code> writes it. What differs:</p>
+<ul>
+<li>Joining two halves (<code>'\ud83d' &amp; '\ude00'</code>) gives two characters inside the evaluation, where
+  jsonata-js gives one (<code>$length</code> is 2, not 1). The output is the same single character.</li>
+<li>A half sorts after every other character, where jsonata-js compares UTF-16 units.</li>
+<li>A character from U+10F800 to U+10FFFF already in the data or the expression is taken for a
+  stand-in, and comes out as a surrogate.</li>
+<li><code>$base64encode</code> encodes a half as U+FFFD in UTF-8, consistent with how it encodes all text here.</li>
+<li>Input data, bindings or a host function result holding half a pair (a Python <code>str</code> can) is
+  rejected with a <code>ValueError</code> naming it, and so is a Python <code>str</code> expression holding one
+  unescaped. Write it as a <code>\u</code> escape in the expression instead. The Rust and Python CLIs print
+  it as U+FFFD with <code>-r</code>.</li>
+<li>Rust callers see the stand-in in <code>JValue::String</code>; <code>jsonata_core::surrogate</code> has <code>to_utf16</code>,
+  <code>contains_lone_surrogate</code> and <code>replace_lone_surrogates</code> to handle it.</li>
+</ul>
+<h3 id="regular-expressions">Regular expressions<a class="headerlink" href="#regular-expressions" title="Permanent link">&para;</a></h3>
+<p>A jsonata-js regex literal is a JavaScript <code>RegExp</code> without the <code>u</code> flag, including the legacy
+syntax of ECMAScript Annex B (<code>a{,2}</code> and a lone <code>]</code> are literal text, <code>\q</code> is <code>q</code>, <code>\12</code> is an
+octal escape). Patterns are read by that grammar here and run on the <code>regex</code> crate, in linear
+time, or, when they use look-around or a backreference, on <code>fancy-regex</code>, which backtracks. A
+pattern JavaScript rejects is an error here too. <code>tests/fixtures/regex_differential.json</code>
+(generated by <code>scripts/gen_regex_corpus.js</code>) checks both engines against jsonata-js.</p>
+<p>Without <code>u</code>, JavaScript matches UTF-16 code units, and an emoji or other astral character is two
+of them. A string holding one is matched here by its code units too, so <code>/^.$/</code> does not match
+<code>"😀"</code>, <code>$match("a😀", /./)</code> gives three matches, and a match can hold half of an emoji, which
+comes back as an unpaired surrogate (see above). Two halves that make a pair are joined again in
+every string a regex function returns.</p>
+<p>Differences that remain, each listed in <code>tests/regex_differential_test.rs</code> or shown by
+the comparison against JavaScript's <code>RegExp</code> on 50,000 generated patterns (99.95% identical):</p>
+<ul>
+<li>A group with <code>?</code>, <code>*</code> or <code>{0,n}</code> after it that can match the empty string is set to <code>""</code>
+  where JavaScript leaves it unset, because JavaScript does not let an iteration beyond the
+  minimum match the empty string: in <code>$match("x", /x(a?)*/).groups</code> the group is <code>""</code> here
+  and undefined in jsonata-js. A group inside a repeated group also keeps its text from an earlier
+  iteration, where JavaScript clears it each time: <code>/((a)|b)+\2/</code> matches <code>"aba"</code> of <code>"aba"</code>
+  here and <code>"ab"</code> in JavaScript.</li>
+<li>A backreference inside a look-behind to a group to its right, as in <code>/(?&lt;=\1(a))b/</code>, sees the
+  group unset and matches the empty string. JavaScript reads a look-behind right to left, so
+  the group is set first.</li>
+<li>A pattern that uses look-around or a backreference can backtrack. Where JavaScript would run
+  for a very long time, a search that takes more than a million backtracking steps from one
+  start position stops with an error. So does one whose repetition keeps about a million
+  positions to backtrack to, such as <code>/^(?:(?!END).)*END/</code> on a string of 1.5 million
+  characters, which JavaScript answers.</li>
+<li>A pattern whose repetitions make it compile too large for the Rust crates, such as
+  <code>.{0,60000}</code>, is compiled again with each repetition maximum above 1,000 read as no maximum;
+  only a string with more repetitions than that can tell the difference. One that is still too
+  large, such as <code>a{1000000}</code>, is an error here.</li>
+</ul>
 <h2 id="current-compatibility-status">Current Compatibility Status<a class="headerlink" href="#current-compatibility-status" title="Permanent link">&para;</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Run full test suite</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests/python/test_reference_suite.py
 </span></code></pre></div>
-<p>Results show 1987/1987 (100%) of the suite passing against the reference JSONata implementation.</p>
-<p>Two of those 1686 pass only because <em>something</em> was raised, not because the error code was
+<p>Results show 2013/2013 of the suite passing against the reference JSONata implementation.</p>
+<p>Two of those pass only because <em>something</em> was raised, not because the error code was
 compared — our message for them carries no code for the suite to check. <code>UNVERIFIED_ERROR_CEILING</code>
 in <code>tests/python/test_reference_suite.py</code> pins that count at 2 so it cannot quietly grow.</p>
 <h2 id="test-groups">Test Groups<a class="headerlink" href="#test-groups" title="Permanent link">&para;</a></h2>
