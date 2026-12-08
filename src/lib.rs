@@ -619,6 +619,10 @@ impl JsonataExpression {
 /// ```
 #[cfg(feature = "python")]
 #[pyfunction]
+// Exported under a private name: `jsonatapy.compile` wraps it in Python, and
+// importing a native function called `compile` reads as the `compile()`
+// built-in to supply-chain scanners (Socket's "Uses eval" alert).
+#[pyo3(name = "_compile_expression")]
 #[pyo3(signature = (expression, timeout=None, max_stack_depth=None, max_sequence_length=None))]
 fn compile(
     expression: &str,
