@@ -31,34 +31,6 @@ const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
         "JavaScript reads a look-behind right to left, so a group to the right of its backreference is set first",
     ),
     (
-        r#"$match("😀", /./).match"#,
-        "JavaScript matches UTF-16 code units, so `.` takes half of an astral character",
-    ),
-    (
-        r#"$match("a😀b", /a.b/).match"#,
-        "JavaScript matches UTF-16 code units, so `.` takes half of an astral character",
-    ),
-    (
-        r#"$contains("😀", /^[\u0000-￿]$/)"#,
-        "JavaScript matches UTF-16 code units, so a class takes half of an astral character",
-    ),
-    (
-        r#"$contains("😀", /^[\s\S]$/)"#,
-        "JavaScript matches UTF-16 code units, so a class takes half of an astral character",
-    ),
-    (
-        "$contains(\"🈀\", /[😀-\u{ffff}]/)",
-        "JavaScript matches UTF-16 code units, so a class with a low surrogate matches the second half of an astral character",
-    ),
-    (
-        r#"$match("😃", /[\ud83d]/).match"#,
-        "JavaScript matches UTF-16 code units, so a high surrogate matches the first half of an astral character",
-    ),
-    (
-        r#"$replace("😃", /[\ud83d]/, "x")"#,
-        "JavaScript matches UTF-16 code units, so a high surrogate matches the first half of an astral character",
-    ),
-    (
         r#"$contains("aaa", /a{0,1000000}/)"#,
         "the Rust crates refuse a pattern that compiles too large",
     ),
@@ -66,11 +38,28 @@ const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
         r#"$contains("aaa", /a{0,4294967296}/)"#,
         "the Rust crates refuse a pattern that compiles too large",
     ),
-    (
-        r#"$contains("😀", /^..$/)"#,
-        "JavaScript matches UTF-16 code units, so `.` takes half of an astral character",
-    ),
+    // An astral character matches here only where both of its UTF-16 code
+    // units would match in JavaScript (see src/js_regex.rs).
+    (r#"$match("😀", /./).match"#, UTF16),
+    (r#"$match("a😀b", /a.b/).match"#, UTF16),
+    (r#"$contains("😀", /^[\u0000-￿]$/)"#, UTF16),
+    (r#"$contains("😀", /^[\s\S]$/)"#, UTF16),
+    (r#"$contains("😀", /^..$/)"#, UTF16),
+    ("$contains(\"🈀\", /[😀-\u{ffff}]/)", UTF16),
+    ("$contains(\"😃\", /[😀-\u{ffff}]/)", UTF16),
+    (r#"$contains("😃", /[a-😀]/)"#, UTF16),
+    (r#"$contains("😃", /[\ud83d]/)"#, UTF16),
+    (r#"$contains("😃", /[^\ud83d]/)"#, UTF16),
+    (r#"$contains("😃", /[\ud83d\ude00]/)"#, UTF16),
+    (r#"$contains("😃", /\ud83d/)"#, UTF16),
+    (r#"$contains("😀", /^[\ud800-\udfff]$/)"#, UTF16),
+    (r#"$contains("😀", /^[😀]$/)"#, UTF16),
+    (r#"$match("😃", /[\ud83d]/).match"#, UTF16),
+    (r#"$replace("😃", /[\ud83d]/, "x")"#, UTF16),
 ];
+
+const UTF16: &str =
+    "JavaScript matches UTF-16 code units, and can match half of an astral character";
 
 /// The result as the fixture records it: JSON text, "undefined", or an
 /// error.

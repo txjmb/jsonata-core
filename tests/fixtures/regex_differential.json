@@ -761,6 +761,42 @@
    "result": "\"x\\ude03\""
   },
   {
+   "expression": "$contains(\"😀\", /[^\\u0000-\\uFFFF]/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😀\", /^[^\\ud800-\\udfff]+$/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😃x\", /[😀]x/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😃x\", /\\ud83dx/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😃\", /^\\ud83d$/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😀\", /^[\\ud800-\\udfff]+$/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😀\", /^[\\ud800-\\udfff]$/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😀\", /^[😀]$/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😀\", /^[^😃]$/)",
+   "result": "false"
+  },
+  {
    "expression": "$contains(\"aaa\", /a{0,1000000}/)",
    "result": "true"
   },
