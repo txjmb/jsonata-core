@@ -5556,6 +5556,8 @@ impl Evaluator {
         if self.options.timeout_ms.is_some() {
             self.start_time = Some(Instant::now());
         }
+        let _regex_interrupt =
+            crate::functions::string::RegexInterruptScope::enter(&self.options, self.start_time);
 
         self.tuple_stream_created = false;
         let data = &data.clone().into_outer_wrapper();
