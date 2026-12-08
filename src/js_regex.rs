@@ -10,15 +10,16 @@
 //! rejected where JavaScript rejects it, and written back with every literal
 //! escaped and each construct spelled as the target crate reads it.
 //!
-//! Shortcut: a JavaScript pattern is matched by UTF-16 code units and these
-//! crates match by character, so where JavaScript would match one half of
-//! an astral character (such as an emoji), the whole character is matched
-//! here, or nothing: `.` and `[^a]` take it whole, a class with either of
-//! its units takes it whole (see `ClassSet::render`), and a quantifier
-//! after one repeats the whole character. Searching, stripping and
-//! counting emoji agree with JavaScript; a pattern that expects to stop
-//! between the two halves does not. Upgrade if a pattern needs the
-//! difference.
+//! A JavaScript pattern without `u` matches UTF-16 code units, and an
+//! astral character (such as an emoji) is two of them, which these crates,
+//! matching by character, cannot split. So the pattern is written for text
+//! in which every surrogate code unit is its own character: the stand-in
+//! that `crate::surrogate` uses for an unpaired surrogate. A surrogate in
+//! the pattern (`\uD83D`, or either half of an emoji written in it) is its
+//! stand-in, and the caller hands the crates text with each astral
+//! character split into the stand-ins of its two halves (see
+//! `crate::surrogate::to_code_units`), so `.` matches half an emoji, as in
+//! JavaScript.
 
 /// Which crate the translation is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub(crate) struct Translation {
     /// Whether the pattern has look-around or a backreference, which only
     /// the backtracking crate supports.
     pub backtracking: bool,
+    /// Whether the pattern has `^` or `$` under the `m` flag.
+    pub line_anchors: bool,
 }
 
 /// ECMAScript's LineTerminator code points, as members of a class.
@@ -46,6 +49,16 @@ const LINE_TERMINATORS: &str = r"\n\r\x{2028}\x{2029}";
 pub(crate) const JS_SPACE: &str = r"\t\n\x0B\x0C\r\x20\xA0\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
 
 const WORD: &str = "0-9A-Za-z_";
+
+/// The largest repetition count the crates parse, so a maximum past it is
+/// written as no maximum, which no string can tell apart.
+pub(crate) const MAX_REPEAT: u64 = u32::MAX as u64;
+
+/// A repetition minimum past which nothing matches: V8's longest string,
+/// in code units.
+/// shortcut: an atom that can match the empty string repeated that often
+/// fails here, where V8 runs out of stack.
+const NEVER_MIN: u64 = (1 << 29) - 24;
 
 /// A class that matches nothing; valid inside a class too, nested.
 const NOTHING: &str = r"[^\x00-\x{10FFFF}]";
@@ -63,11 +76,17 @@ const NOT_BOUNDARY: &str =
 /// `fold`, for the backtracking target under `i`, rewrites a literal or a
 /// bracketed class (given alone, as a pattern) to fold case JavaScript's
 /// way; the linear target has its whole pattern rewritten by the caller.
+///
+/// A repetition maximum above `repeat_cap` is written as no maximum, which
+/// only a string with more repetitions than that can tell apart. The caller
+/// passes `MAX_REPEAT`, and a lower cap if the pattern then compiles too
+/// large for the crates.
 pub(crate) fn translate(
     pattern: &str,
     multiline: bool,
     target: Target,
     fold: Option<fn(&str) -> String>,
+    repeat_cap: u64,
 ) -> Result<Translation, String> {
     let chars: Vec<char> = pattern.chars().collect();
     let names = group_names(&chars);
@@ -82,11 +101,17 @@ pub(crate) fn translate(
         target,
         fold,
         backtracking: false,
+        zero_width: false,
+        line_anchors: false,
+        groups_opened: 0,
+        open_groups: Vec::new(),
+        repeat_cap,
     };
     let pattern = parser.disjunction(0)?;
     Ok(Translation {
         pattern,
         backtracking: parser.backtracking,
+        line_anchors: parser.line_anchors,
     })
 }
 
@@ -146,6 +171,15 @@ struct Parser {
     target: Target,
     fold: Option<fn(&str) -> String>,
     backtracking: bool,
+    /// Whether the term, alternative or disjunction just read can only
+    /// match the empty string: it is made of assertions and empty groups.
+    zero_width: bool,
+    line_anchors: bool,
+    /// How many capturing groups have been opened so far.
+    groups_opened: usize,
+    /// The numbers of the capturing groups the parser is inside.
+    open_groups: Vec<usize>,
+    repeat_cap: u64,
 }
 
 impl Parser {
@@ -163,38 +197,51 @@ impl Parser {
             .all(|(i, c)| self.peek_at(i) == Some(c))
     }
 
+    /// Sets `zero_width` for the whole disjunction.
     fn disjunction(&mut self, depth: usize) -> Result<String, String> {
         let mut out = self.alternative(depth)?;
+        let mut zero_width = self.zero_width;
         while self.peek() == Some('|') {
             self.pos += 1;
             out.push('|');
             out.push_str(&self.alternative(depth)?);
+            zero_width &= self.zero_width;
         }
+        self.zero_width = zero_width;
         Ok(out)
     }
 
     fn alternative(&mut self, depth: usize) -> Result<String, String> {
         let mut out = String::new();
+        let mut zero_width = true;
         loop {
             match self.peek() {
                 None | Some('|') => break,
                 Some(')') if depth > 0 => break,
                 Some(')') => return Err("Unmatched ')'".to_string()),
-                Some(_) => out.push_str(&self.term(depth)?),
+                Some(_) => {
+                    out.push_str(&self.term(depth)?);
+                    zero_width &= self.zero_width;
+                }
             }
         }
+        self.zero_width = zero_width;
         Ok(out)
     }
 
+    /// Sets `zero_width` for the term.
     fn term(&mut self, depth: usize) -> Result<String, String> {
         let c = self.peek().expect("term called at a character");
+        self.zero_width = false;
         let atom = match c {
             '^' => {
                 self.pos += 1;
+                self.line_anchors |= self.multiline;
                 return self.assertion(self.start_anchor());
             }
             '$' => {
                 self.pos += 1;
+                self.line_anchors |= self.multiline;
                 return self.assertion(self.end_anchor());
             }
             '\\' if matches!(self.peek_at(1), Some('b' | 'B')) => {
@@ -215,26 +262,28 @@ impl Parser {
             }
             '[' => {
                 let set = self.class_set()?;
-                let pair = match &set {
-                    set if !set.negated && set.bmp.is_empty() && set.lows.is_empty() => {
-                        self.surrogate_pair(&set.highs)
-                    }
-                    _ => None,
-                };
-                match pair {
-                    Some(pair) => pair,
-                    None => self.folded(set.render()),
-                }
+                self.folded(set.render())
             }
             '.' => {
                 self.pos += 1;
                 format!("[^{}]", LINE_TERMINATORS)
             }
-            '\\' => self.atom_escape()?,
+            '\\' => {
+                let atom = self.atom_escape()?;
+                if self.zero_width {
+                    // A reference that always matches the empty string,
+                    // which a quantifier cannot change.
+                    self.quantifier()?;
+                    return Ok(atom);
+                }
+                atom
+            }
             _ => {
-                // Includes Annex B's lone `]`, `{` and `}`.
+                // Includes Annex B's lone `]`, `{` and `}`. An astral
+                // character is its two code units, so a quantifier after
+                // it repeats the second, as in JavaScript.
                 self.pos += 1;
-                self.folded(literal(c as u32))
+                self.folded(literal(unit_of(c)))
             }
         };
         let quantifier = self.quantifier()?;
@@ -260,6 +309,7 @@ impl Parser {
         if self.at_quantifier() {
             return Err("Nothing to repeat".to_string());
         }
+        self.zero_width = true;
         Ok(text)
     }
 
@@ -293,6 +343,7 @@ impl Parser {
 
     /// The quantifier after an atom, written out, or "" if there is none.
     fn quantifier(&mut self) -> Result<String, String> {
+        let mut never = false;
         let mut out = match self.peek() {
             Some(c @ ('*' | '+' | '?')) => {
                 self.pos += 1;
@@ -305,7 +356,14 @@ impl Parser {
                         Some(max) if max < min => {
                             return Err("numbers out of order in {} quantifier".to_string())
                         }
+                        _ if min > NEVER_MIN => {
+                            never = true;
+                            "{0}".to_string()
+                        }
                         Some(max) if max == min => format!("{{{}}}", min),
+                        // A maximum past `repeat_cap` is read as none (see
+                        // `translate`).
+                        Some(max) if max > self.repeat_cap => format!("{{{},}}", min),
                         Some(max) => format!("{{{},{}}}", min, max),
                         None => format!("{{{},}}", min),
                     }
@@ -321,6 +379,10 @@ impl Parser {
         if self.at_quantifier() {
             return Err("Nothing to repeat".to_string());
         }
+        if never {
+            // More repetitions than any string has characters.
+            out.push_str(NOTHING);
+        }
         Ok(out)
     }
 
@@ -331,6 +393,10 @@ impl Parser {
         let text = self.quantifier()?;
         if self.pos == start {
             return Ok(None);
+        }
+        if text.ends_with(NOTHING) {
+            // A minimum past `NEVER_MIN`.
+            return Ok(Some(u64::MAX));
         }
         let min = match text.chars().next() {
             Some('+') => 1,
@@ -365,6 +431,11 @@ impl Parser {
             ("(", false)
         };
         self.pos += open.chars().count();
+        let capturing = matches!(open, "(" | "(?<");
+        if capturing {
+            self.groups_opened += 1;
+            self.open_groups.push(self.groups_opened);
+        }
         let out_open = match open {
             "(?<" => {
                 self.group_name()?;
@@ -377,28 +448,26 @@ impl Parser {
             _ => open,
         };
         let body = self.disjunction(depth + 1)?;
+        let body_zero_width = self.zero_width;
+        if capturing {
+            self.open_groups.pop();
+        }
         if self.peek() != Some(')') {
             return Err("Unterminated group".to_string());
         }
         self.pos += 1;
         let group = format!("{}{})", out_open, body);
+        self.zero_width = lookahead || body_zero_width;
         match open {
             "(?<=" | "(?<!" => self.assertion(group),
-            _ if lookahead => {
-                // A quantified look-ahead: neither crate repeats a group
-                // that only asserts. In JavaScript an iteration that matches
-                // nothing ends the loop, so one with a minimum of zero never
-                // keeps its groups, and any other asserts once.
-                match self.quantifier_minimum()? {
-                    None => Ok(group),
-                    Some(0) => Ok(format!("(?:(?!){}|)", group)),
-                    Some(_) => Ok(group),
-                }
-            }
-            // An empty group matches no text either, and `fancy-regex`
-            // refuses to repeat it: the same rewrite, with a class that
-            // matches nothing, which both crates accept, in place of `(?!)`.
-            _ if body.is_empty() => match self.quantifier_minimum()? {
+            // A quantified look-ahead, or a group that holds nothing but
+            // assertions (or nothing at all): `fancy-regex` refuses to
+            // repeat a group that only asserts. In JavaScript an iteration
+            // that matches nothing ends the loop, so one with a minimum of
+            // zero never keeps its groups, and any other asserts once. A
+            // class that matches nothing, which both crates accept, keeps
+            // the group, and its numbering, in the first case.
+            _ if lookahead || body_zero_width => match self.quantifier_minimum()? {
                 Some(0) => Ok(format!("(?:{}{}|)", NOTHING, group)),
                 _ => Ok(group),
             },
@@ -485,12 +554,6 @@ impl Parser {
             }
             _ => {
                 let unit = self.char_escape()?;
-                let unit = self.join_surrogates(unit);
-                if (0xD800..0xDC00).contains(&unit) {
-                    if let Some(pair) = self.surrogate_pair(&[(unit, unit)]) {
-                        return Ok(pair);
-                    }
-                }
                 Ok(self.folded(literal(unit)))
             }
         }
@@ -505,7 +568,16 @@ impl Parser {
 
     /// A `\N` that refers to group `n`. JavaScript matches the empty string
     /// when the group has not taken part, which the conditional spells.
+    ///
+    /// Inside group `n` itself the group is always unset, since JavaScript
+    /// clears a group each time it is entered, so the reference matches
+    /// the empty string and is left out; the crates would match what the
+    /// group took in a previous iteration.
     fn backreference(&mut self, n: usize) -> String {
+        if self.open_groups.contains(&n) {
+            self.zero_width = true;
+            return String::new();
+        }
         self.backtracking = true;
         format!(r"(?({n})\{n})")
     }
@@ -536,19 +608,6 @@ impl Parser {
             (false, false) => format!("[{}]", members),
             (false, true) => format!("[^{}]", members),
         })
-    }
-
-    fn join_surrogates(&mut self, unit: u32) -> u32 {
-        if (0xD800..0xDC00).contains(&unit) && self.looking_at("\\u") {
-            let save = self.pos;
-            if let Some(low) = self.hex_escape('u', 4) {
-                if (0xDC00..0xE000).contains(&low) {
-                    return 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
-                }
-            }
-            self.pos = save;
-        }
-        unit
     }
 
     /// `\uXXXX` or `\xXX` at the `\`, consumed if it is one.
@@ -605,7 +664,7 @@ impl Parser {
                 return Ok(value);
             }
             // Identity escapes, `\8` and `\9` included.
-            c => c as u32,
+            c => unit_of(c),
         };
         self.pos += 2;
         Ok(unit)
@@ -664,109 +723,11 @@ impl Parser {
         Ok(set)
     }
 
-    /// After an atom that matches only high surrogates (`highs`): if an
-    /// atom that matches only low surrogates follows, the two read together
-    /// as the astral characters they encode (`\uD83D[\uDE00-\uDE4F]`,
-    /// `[\uD800-\uDBFF]+[\uDC00-\uDFFF]`), consumed with their quantifiers
-    /// and returned as one class. A string here holds no lone surrogates, so
-    /// either half repeated still spells one character; a half that can
-    /// match zero times leaves the other half matching on its own.
-    /// shortcut: halves split across a group, or after `.`, are not joined.
-    fn surrogate_pair(&mut self, highs: &[(u32, u32)]) -> Option<String> {
-        if highs.is_empty() {
-            return None;
-        }
-        let save = self.pos;
-        let pair = self.read_surrogate_pair(highs);
-        if pair.is_none() {
-            self.pos = save;
-        }
-        pair
-    }
-
-    fn read_surrogate_pair(&mut self, highs: &[(u32, u32)]) -> Option<String> {
-        let (high_min, high_max, high_lazy) = self.quantifier_bounds().ok()?;
-        let lows = if self.peek() == Some('[') {
-            let set = self.class_set().ok()?;
-            if set.negated && set.bmp.is_empty() {
-                complement_lows(&set.lows)
-            } else if set.bmp.is_empty() && set.highs.is_empty() {
-                set.lows
-            } else {
-                return None;
-            }
-        } else {
-            let unit = self.hex_escape('u', 4)?;
-            if !(0xDC00..0xE000).contains(&unit) {
-                return None;
-            }
-            vec![(unit, unit)]
-        };
-        let (low_min, low_max, low_lazy) = self.quantifier_bounds().ok()?;
-        // A string here has no lone surrogates, so a half that must repeat
-        // can never match, as in JavaScript; leave those, and a lazy half
-        // that may match nothing, which could stop between the halves, to
-        // the general rules.
-        if lows.is_empty()
-            || high_max == Some(0)
-            || low_max == Some(0)
-            || high_min > 1
-            || low_min > 1
-            || (high_lazy && high_min == 0)
-            || (low_lazy && low_min == 0)
-        {
-            return None;
-        }
-        let mut members = astral_pairs(highs, &lows);
-        if high_min == 0 {
-            members.push_str(&astral_pairs(&[(0xD800, 0xDBFF)], &lows));
-        }
-        if low_min == 0 {
-            members.push_str(&astral_pairs(highs, &[(0xDC00, 0xDFFF)]));
-        }
-        if members.is_empty() {
-            // Past `astral_pairs`'s size cap.
-            return None;
-        }
-        let optional = if high_min == 0 && low_min == 0 {
-            "?"
-        } else {
-            ""
-        };
-        Some(format!("[{}]{}", members, optional))
-    }
-
-    /// The bounds of the quantifier at the current position, consumed, or
-    /// one and one when there is none, and whether it is lazy.
-    fn quantifier_bounds(&mut self) -> Result<(u64, Option<u64>, bool), String> {
-        let text = self.quantifier()?;
-        let lazy = text.len() > 1 && text.ends_with('?');
-        let (min, max) = match text.chars().next() {
-            None => (1, Some(1)),
-            Some('*') => (0, None),
-            Some('+') => (1, None),
-            Some('?') => (0, Some(1)),
-            _ => {
-                let text = text.trim_end_matches('?');
-                let inner = &text[1..text.len() - 1];
-                let mut parts = inner.splitn(2, ',');
-                let min = parts.next().unwrap_or("").parse().unwrap_or(u64::MAX);
-                let max = match parts.next() {
-                    None => Some(min),
-                    Some("") => None,
-                    Some(max) => Some(max.parse().unwrap_or(u64::MAX)),
-                };
-                (min, max)
-            }
-        };
-        Ok((min, max, lazy))
-    }
-
     fn class_atom(&mut self) -> Result<ClassAtom, String> {
         let c = self.peek().expect("class_atom called at a character");
         if c != '\\' {
             self.pos += 1;
-            return Ok(ClassAtom::Char(c as u32));
+            return Ok(ClassAtom::Char(unit_of(c)));
         }
         let Some(next) = self.peek_at(1) else {
             return Err("\\ at end of pattern".to_string());
@@ -790,10 +751,7 @@ impl Parser {
                 self.pos += 1;
                 Ok(ClassAtom::Char('\\' as u32))
             }
-            _ => {
-                let unit = self.char_escape()?;
-                Ok(ClassAtom::Char(self.join_surrogates(unit)))
-            }
+            _ => Ok(ClassAtom::Char(self.char_escape()?)),
         }
     }
 }
@@ -869,10 +827,6 @@ fn is_name_char(c: char, first: bool) -> bool {
         }
 }
 
-fn is_surrogate(unit: u32) -> bool {
-    (0xD800..0xE000).contains(&unit)
-}
-
 /// The high surrogate of an astral character, or a code unit itself.
 fn high_unit(c: u32) -> u32 {
     if c > 0xFFFF {
@@ -891,118 +845,56 @@ fn low_unit(c: u32) -> u32 {
     }
 }
 
-fn astral(high: u32, low: u32) -> u32 {
-    0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)
-}
-
-fn class_range(from: u32, to: u32) -> String {
-    format!(r"\x{{{:X}}}-\x{{{:X}}}", from, to)
-}
-
-/// The astral characters `from..=to` as a class member, leaving out the
-/// stand-ins for unpaired surrogates (see `crate::surrogate`), which are not
-/// astral characters in jsonata-js. Empty when nothing is left.
-fn astral_range(from: u32, to: u32) -> String {
-    let last_astral = crate::surrogate::stand_in(0xD800) as u32 - 1;
-    let to = to.min(last_astral);
-    if from > to {
-        String::new()
-    } else {
-        class_range(from, to)
+/// A code unit as the character that stands for it in the text: itself,
+/// or a surrogate's stand-in.
+fn code_unit(unit: u32) -> char {
+    match unit {
+        0xD800..=0xDFFF => crate::surrogate::stand_in(unit),
+        _ => char::from_u32(unit).expect("a code unit that is not a surrogate"),
     }
 }
 
-/// The astral characters made of a high surrogate in `highs` and a low one
-/// in `lows`, as class members.
-fn astral_pairs(highs: &[(u32, u32)], lows: &[(u32, u32)]) -> String {
-    /// Past this many ranges the pairs are left out, so a class of many
-    /// scattered surrogates does not compile to a huge one.
-    /// shortcut: such a class then matches no astral character by its
-    /// surrogates (a negated one excludes none); upgrade if a pattern needs it.
-    const LIMIT: u32 = 8192;
-    let mut out = String::new();
-    if covers_all_lows(lows) {
-        for &(from, to) in highs {
-            out.push_str(&astral_range(astral(from, 0xDC00), astral(to, 0xDFFF)));
-        }
-        return out;
-    }
-    let high_count: u32 = highs.iter().map(|&(from, to)| to - from + 1).sum();
-    if high_count.saturating_mul(lows.len() as u32) > LIMIT {
-        return out;
-    }
-    for &(from, to) in highs {
-        for high in from..=to {
-            for &(low_from, low_to) in lows {
-                out.push_str(&astral_range(astral(high, low_from), astral(high, low_to)));
-            }
-        }
-    }
-    out
+/// A character of the pattern as the code unit it is, or, for an astral
+/// character, the code point. A stand-in (a character the text would read
+/// as one) is the surrogate it stands for.
+fn unit_of(c: char) -> u32 {
+    crate::surrogate::surrogate_unit(c).map_or(c as u32, u32::from)
 }
 
-/// The low surrogates that are not in `lows`.
-fn complement_lows(lows: &[(u32, u32)]) -> Vec<(u32, u32)> {
-    let mut sorted = lows.to_vec();
-    sorted.sort_unstable();
-    let mut out = Vec::new();
-    let mut next = 0xDC00;
-    for (from, to) in sorted {
-        if from > next {
-            out.push((next, from - 1));
-        }
-        next = next.max(to + 1);
-    }
-    if next <= 0xDFFF {
-        out.push((next, 0xDFFF));
-    }
-    out
-}
-
-fn covers_all_lows(lows: &[(u32, u32)]) -> bool {
-    let mut sorted = lows.to_vec();
-    sorted.sort_unstable();
-    let mut next = 0xDC00;
-    for (from, to) in sorted {
-        if from > next {
-            return false;
-        }
-        next = next.max(to + 1);
-    }
-    next > 0xDFFF
-}
-
-/// One code point as a literal for either crate: ASCII letters, digits and
-/// `_`, and printable non-ASCII characters as they are, anything else as a
-/// `\x{…}` escape, which neither crate gives another meaning. A lone
-/// surrogate is the class of just it (see `ClassSet`).
+/// One code unit (or an astral character, as its two) as a literal for
+/// either crate: ASCII letters, digits and `_`, and printable non-ASCII
+/// characters as they are, anything else, stand-ins included, as a
+/// `\x{…}` escape, which neither crate gives another meaning.
 fn literal(unit: u32) -> String {
-    if is_surrogate(unit) {
-        let mut set = ClassSet::default();
-        set.push_atom(ClassAtom::Char(unit));
-        return set.render();
+    if unit > 0xFFFF {
+        return literal(high_unit(unit)) + &literal(low_unit(unit));
     }
-    let c = char::from_u32(unit).expect("not a surrogate");
+    let c = code_unit(unit);
     if c.is_ascii_alphanumeric()
         || c == '_'
-        || (!c.is_ascii() && !c.is_control() && !c.is_whitespace())
+        || (!c.is_ascii()
+            && !(0xD800..=0xDFFF).contains(&unit)
+            && !c.is_control()
+            && !c.is_whitespace())
     {
         c.to_string()
     } else {
-        format!(r"\x{{{:X}}}", unit)
+        format!(r"\x{{{:X}}}", c as u32)
     }
 }
 
-/// The members of a bracketed class. JavaScript's class holds UTF-16 code
-/// units, and an astral character is two of them, so surrogates are kept
-/// apart and turned into astral characters when the class is written out.
+/// `from..=to` (characters) as a class member.
+fn class_range(from: char, to: char) -> String {
+    format!(r"\x{{{:X}}}-\x{{{:X}}}", from as u32, to as u32)
+}
+
+/// The members of a bracketed class: JavaScript's class holds UTF-16 code
+/// units, and each is a character here (see the module comment).
 #[derive(Default)]
 struct ClassSet {
     negated: bool,
-    /// Members that are characters, written out.
-    bmp: String,
-    highs: Vec<(u32, u32)>,
-    lows: Vec<(u32, u32)>,
+    /// The members, written out.
+    members: String,
 }
 
 impl ClassSet {
@@ -1013,68 +905,33 @@ impl ClassSet {
                 self.push_range(low_unit(unit), low_unit(unit));
             }
             ClassAtom::Char(unit) => self.push_range(unit, unit),
-            ClassAtom::Set(set) => self.bmp.push_str(&set),
+            ClassAtom::Set(set) => self.members.push_str(&set),
         }
     }
 
-    /// The code units `a..=b`.
+    /// The code units `a..=b`. The surrogates among them are stand-ins,
+    /// which are not next to the other units.
     fn push_range(&mut self, a: u32, b: u32) {
-        let part = |from: u32, to: u32| (from <= to).then_some((from, to));
-        if let Some((from, to)) = part(a, b.min(0xD7FF)) {
-            if from == to {
-                self.bmp.push_str(&literal(from));
-            } else {
-                self.bmp.push_str(&class_range(from, to));
+        if a == b {
+            self.members.push_str(&literal(a));
+            return;
+        }
+        for (from, to) in [(0, 0xD7FF), (0xD800, 0xDFFF), (0xE000, 0xFFFF)] {
+            let (from, to) = (a.max(from), b.min(to));
+            if from <= to {
+                self.members
+                    .push_str(&class_range(code_unit(from), code_unit(to)));
             }
         }
-        if let Some(range) = part(a.max(0xD800), b.min(0xDBFF)) {
-            self.highs.push(range);
-        }
-        if let Some(range) = part(a.max(0xDC00), b.min(0xDFFF)) {
-            self.lows.push(range);
-        }
-        if let Some(range) = part(a.max(0xE000), b) {
-            self.bmp.push_str(&class_range(range.0, range.1));
-        }
     }
 
-    /// The stand-ins of the surrogates in the class, as class members.
-    fn stand_ins(&self) -> String {
-        let stand_in = |unit: u32| crate::surrogate::stand_in(unit) as u32;
-        self.highs
-            .iter()
-            .chain(&self.lows)
-            .map(|&(from, to)| class_range(stand_in(from), stand_in(to)))
-            .collect()
-    }
-
-    /// The class as a pattern. An astral character is in the class when
-    /// JavaScript's would match either of its code units, so the class
-    /// still finds and replaces it (`[\uD800-\uDFFF]` strips emoji); a
-    /// negated class leaves it out only when both units are members. Here
-    /// the whole character is matched, not half of it.
-    ///
-    /// A string can also hold an unpaired surrogate, as its stand-in (see
-    /// `crate::surrogate`), which the class matches when JavaScript's would
-    /// match that surrogate.
+    /// The class as a pattern.
     fn render(&self) -> String {
-        let mut astral = self.stand_ins();
-        astral.push_str(&if self.negated {
-            astral_pairs(&self.highs, &self.lows)
-        } else if covers_all_lows(&self.lows) {
-            astral_range(0x10000, 0x10FFFF)
-        } else {
-            let mut members = astral_pairs(&self.highs, &[(0xDC00, 0xDFFF)]);
-            if !self.lows.is_empty() {
-                members.push_str(&astral_pairs(&[(0xD800, 0xDBFF)], &self.lows));
-            }
-            members
-        });
-        match (self.negated, self.bmp.is_empty() && astral.is_empty()) {
+        match (self.negated, self.members.is_empty()) {
             (false, true) => NOTHING.to_string(),
             (true, true) => r"[\x00-\x{10FFFF}]".to_string(),
             (negated, false) => {
-                format!("[{}{}{}]", if negated { "^" } else { "" }, self.bmp, astral)
+                format!("[{}{}]", if negated { "^" } else { "" }, self.members)
             }
         }
     }

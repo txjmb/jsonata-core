@@ -11063,9 +11063,9 @@ impl Evaluator {
                     self.replace_one(
                         out,
                         replacement,
-                        found.text,
+                        &found.text,
                         found.groups.len(),
-                        |i| Ok(found.groups[i].map(Cow::Borrowed)),
+                        |i| Ok(found.groups[i].as_deref().map(Cow::Borrowed)),
                         || found.to_object(),
                         data,
                     )
@@ -11128,7 +11128,9 @@ impl Evaluator {
         data: &JValue,
     ) -> Result<JValue, EvaluatorError> {
         if limit == Some(0) {
-            return Ok(JValue::string(s));
+            // Two halves of an astral character joined, as the regex path
+            // and the matches below do.
+            return Ok(JValue::string(crate::surrogate::from_code_units(s)));
         }
         // jsonata-js's UTF-16 units, an unpaired surrogate (a stand-in here)
         // as one.

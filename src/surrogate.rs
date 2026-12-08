@@ -23,7 +23,8 @@
 //!   stand-in, and comes out as a surrogate.
 //! - Two stand-ins that make a valid pair, built by joining strings (for
 //!   example `'\uD83D' & '\uDE00'`), stay two characters inside the engine,
-//!   where jsonata-js sees one. They become the one character on output.
+//!   where jsonata-js sees one. They become the one character on output,
+//!   and in any string a regex function returns.
 //! - Strings compare by code point, so a stand-in sorts after every other
 //!   character, where jsonata-js compares UTF-16 units.
 //!
@@ -103,6 +104,62 @@ pub(crate) fn from_utf16(units: &[u16]) -> String {
     char::decode_utf16(units.iter().copied())
         .map(|c| c.unwrap_or_else(|lone| stand_in(u32::from(lone.unpaired_surrogate()))))
         .collect()
+}
+
+/// Whether `s` holds a character outside the BMP (astral or a stand-in),
+/// which UTF-8 writes in four bytes, the only ones from `0xF0` up.
+#[inline]
+fn has_non_bmp(s: &str) -> bool {
+    s.bytes().any(|b| b >= 0xF0)
+}
+
+/// `s` with each astral character written as the stand-ins of its two
+/// UTF-16 code units, so that every code unit of the jsonata-js string is
+/// one character, for matching a regex by code units (see
+/// `crate::js_regex`). [`from_code_units`] undoes it.
+pub(crate) fn to_code_units(s: &str) -> Cow<'_, str> {
+    if !has_non_bmp(s)
+        || !s
+            .chars()
+            .any(|c| c > '\u{FFFF}' && surrogate_unit(c).is_none())
+    {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut buf = [0u16; 2];
+    for c in s.chars() {
+        if c > '\u{FFFF}' && surrogate_unit(c).is_none() {
+            for unit in c.encode_utf16(&mut buf) {
+                out.push(stand_in(u32::from(*unit)));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// `s` with each stand-in for a high surrogate that is followed by one for
+/// a low surrogate joined into the astral character the two encode, as
+/// JavaScript reads two such code units.
+pub(crate) fn from_code_units(s: &str) -> Cow<'_, str> {
+    if !contains_lone_surrogate(s) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        let high = surrogate_unit(c).filter(|u| (0xD800..0xDC00).contains(u));
+        let low = high.and_then(|_| chars.peek().and_then(|&n| surrogate_unit(n)));
+        match (high, low) {
+            (Some(high), Some(low)) if (0xDC00..0xE000).contains(&low) => {
+                chars.next();
+                out.extend(char::decode_utf16([high, low]).map(|c| c.expect("a pair")));
+            }
+            _ => out.push(c),
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// JSON text with every stand-in written as a `\udXXX` escape, as
@@ -193,6 +250,33 @@ mod tests {
         assert_eq!(utf16_len(&s), 4);
         assert_eq!(from_utf16(&to_utf16(&s)), s);
         assert_eq!(from_utf16(&[0xD83D, 0xDE00]), "\u{1F600}");
+    }
+
+    #[test]
+    fn code_units_split_and_join_astral_characters() {
+        let s = format!("a\u{1F600}{}b", stand_in(0xDC00));
+        let units = to_code_units(&s);
+        assert_eq!(
+            units,
+            format!(
+                "a{}{}{}b",
+                stand_in(0xD83D),
+                stand_in(0xDE00),
+                stand_in(0xDC00)
+            )
+        );
+        assert_eq!(from_code_units(&units), s);
+        // Two halves that make a pair are joined, wherever they came from.
+        assert_eq!(
+            from_code_units(&format!("{}{}", stand_in(0xD83D), stand_in(0xDE00))),
+            "\u{1F600}"
+        );
+        // A low half before a high one is not a pair.
+        let reversed = format!("{}{}", stand_in(0xDE00), stand_in(0xD83D));
+        assert_eq!(from_code_units(&reversed), reversed);
+        assert!(matches!(to_code_units("plain é"), Cow::Borrowed(_)));
+        assert!(matches!(from_code_units("plain é"), Cow::Borrowed(_)));
+        assert!(has_non_bmp("\u{1F600}") && !has_non_bmp("é\u{FFFF}"));
     }
 
     #[test]

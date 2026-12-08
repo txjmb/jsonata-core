@@ -144,3 +144,22 @@ def test_cli_raw_output_prints_replacement_character():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == "a�b\n"
+
+
+# A regex without `u` matches UTF-16 code units, so it can split an emoji from the input in
+# two, and each half comes back as a lone surrogate (#341). Expected values from jsonata-js
+# 2.3.2.
+@pytest.mark.parametrize(
+    "expr, expected",
+    [
+        ("$match(s, /./).match", ["a", "\ud83d", "\ude00"]),
+        ("$split(s, /\\uDE00/)", ["a\ud83d", ""]),
+        ("$replace(s, /[\\uD800-\\uDFFF]/, '')", "a"),
+        ("$replace(s, /\\uDE00/, '\\uDE01')", "a\U0001f601"),
+        ("$match(s, /\\uDE00/).index", 2),
+        ("$contains(s, /^.$/)", False),
+    ],
+)
+def test_regex_splits_an_astral_character(engine, expr, expected):
+    data = {"s": "a\U0001f600"}
+    assert jsonatapy.compile(expr).evaluate(data) == expected

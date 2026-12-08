@@ -35,6 +35,12 @@ Docs site: https://txjmb.github.io/jsonata-core/ (MkDocs Material, versioned wit
 - `src/functions.rs`, `src/builtins.rs`, `src/datetime.rs`, `src/signature.rs`:
   built-in functions, date/time pictures, signature validation (mirroring
   `functions.js`, `datetime.js`, `signature.js`).
+- `src/js_regex.rs`: reads a regex literal by JavaScript's `RegExp` grammar
+  (no `u` flag, Annex B) and writes it for the `regex` crate (linear time)
+  or, for look-around and backreferences, `fancy-regex` (backtracking).
+  Patterns match UTF-16 code units, as in JavaScript.
+- `src/surrogate.rs`: unpaired surrogates, held as stand-in characters
+  (U+10F800 to U+10FFFF), and the code-unit form regexes search.
 - `src/value.rs`: `JValue`, the value type (`Rc`-backed, O(1) clone). Use it,
   not `serde_json::Value`, except at I/O boundaries.
 - `src/lib.rs`, `src/pyhost.rs`, `src/pystack.rs`, `src/lazy.rs`: Python
