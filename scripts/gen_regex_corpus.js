@@ -252,6 +252,7 @@ const EXPRESSIONS = [
   "$contains(\"\ud83d\ude03\", /[^\\uD800-\\uDBFF\\uDC00\\uDC02\\uDC04\\uDC06\\uDC08\\uDC0A\\uDC0C\\uDC0E\\uDC10]/)",
   "$match(\"\ud83d\ude03x\", /\\uD83D[\\uDE03]??(.)/).groups",
   "$match(\"\ud83d\ude03x\", /\\uD83D[\\uDE03]+?x/).match",
+  "$contains(\"\ud83d\ude03\", /[\\uD800-\\uDBFF][\\uDC00\\uDC02\\uDC04\\uDC06\\uDC08\\uDC0A\\uDC0C\\uDC0E\\uDC10\\uDC12\\uDC14\\uDC16\\uDC18\\uDC1A\\uDC1C\\uDC1E\\uDC20\\uDC22\\uDC24\\uDC26]/)",
   "$contains(\"aaa\", /a{0,1000000}/)",
   "$contains(\"aaa\", /a{0,4294967296}/)",
   "$contains(\"aa\", /(?<\\u{+61}>a)\\k<a>/)",

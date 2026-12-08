@@ -717,6 +717,10 @@ impl Parser {
         if low_min == 0 {
             members.push_str(&astral_pairs(highs, &[(0xDC00, 0xDFFF)]));
         }
+        if members.is_empty() {
+            // Past `astral_pairs`'s size cap.
+            return None;
+        }
         let optional = if high_min == 0 && low_min == 0 {
             "?"
         } else {
