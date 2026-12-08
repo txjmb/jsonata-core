@@ -263,6 +263,9 @@ const EXPRESSIONS = [
   "$match(\"x\", /x(a?)*/).groups",
   "$match(\"aba\", /((a)|b)+\\2/).match",
   // Found in code review
+  "$length($replace(\"\\uD83Dx\", /x/, \"\\uDE00\"))",
+  "$length($split(\"\\uD83D\" & \"\\uDE00\" & \"a\", /a/)[0])",
+  "$replace(\"ab\", /b/, \"\\uD83D\")",
   "$contains(\"\u212a\", /(?=x)?\\113/i)",
   "$contains(\"\u212a\", /\\113/i)",
   "$contains(\"k\", /(?<n>a)|[\\k]/)",

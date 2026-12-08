@@ -76,10 +76,11 @@ pub mod string {
         /// only a match that can be empty or hold `\r` or `\n` can start or
         /// end between the two (see `can_meet_crlf`).
         LinearLines(Regex, fancy_regex::Regex, bool),
-        /// shortcut: a group in a quantified group keeps what it matched in
-        /// the previous iteration, where JavaScript clears it, so
-        /// `/(a\1)+b/` matches `"ab"` of `"aab"`, not all of it; upgrade
-        /// when a pattern needs the difference.
+        /// shortcut: on both crates a group in a quantified group keeps
+        /// what it matched in an earlier iteration, where JavaScript clears
+        /// it each time, so `/((a)|b)+\2/` matches all of `"aba"`, not
+        /// `"ab"`, and `/(?:(a)|b)+/` on `"ab"` sets the group; upgrade when
+        /// a pattern needs the difference.
         Backtracking(fancy_regex::Regex),
     }
 
@@ -1520,21 +1521,20 @@ pub mod string {
         /// halves of an astral character joined again.
         pub fn piece(&self, start: usize, end: usize) -> Cow<'s, str> {
             match &self.units {
-                None => Cow::Borrowed(&self.s[start..end]),
+                None => crate::surrogate::from_code_units(&self.s[start..end]),
                 Some(units) => {
                     Cow::Owned(crate::surrogate::from_code_units(&units[start..end]).into_owned())
                 }
             }
         }
 
-        /// `text` built from pieces of `text()`, as a string.
+        /// `text` built from pieces of `text()`, as a string, with two
+        /// halves of an astral character joined again, whether they come
+        /// from the text, a replacement or both.
         pub fn joined(&self, text: String) -> String {
-            match &self.units {
-                None => text,
-                Some(_) => match crate::surrogate::from_code_units(&text) {
-                    Cow::Borrowed(_) => text,
-                    Cow::Owned(joined) => joined,
-                },
+            match crate::surrogate::from_code_units(&text) {
+                Cow::Borrowed(_) => text,
+                Cow::Owned(joined) => joined,
             }
         }
 

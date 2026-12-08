@@ -967,6 +967,18 @@
    "result": "\"ab\""
   },
   {
+   "expression": "$length($replace(\"\\uD83Dx\", /x/, \"\\uDE00\"))",
+   "result": "1"
+  },
+  {
+   "expression": "$length($split(\"\\uD83D\" & \"\\uDE00\" & \"a\", /a/)[0])",
+   "result": "1"
+  },
+  {
+   "expression": "$replace(\"ab\", /b/, \"\\uD83D\")",
+   "result": "\"a\\ud83d\""
+  },
+  {
    "expression": "$contains(\"K\", /(?=x)?\\113/i)",
    "result": "false"
   },
