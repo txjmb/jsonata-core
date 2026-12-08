@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **`jsonatapy._jsonatapy.compile` is now `_compile_expression`**: the private native module
+  exports it under that name, so `jsonatapy/__init__.py` no longer imports a function named
+  like the `compile()` built-in (which Socket reports as "Uses eval"). The public
+  `jsonatapy.compile()` is unchanged; only code importing `jsonatapy._jsonatapy.compile`
+  directly needs the new name.
+
 ### Fixed
 
 - **`[]` and `[^]` in a regex mean what they mean in jsonata-js**: `[]` is a class that
@@ -24,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#338)
 
 ### Security
+
+- **jsonatapy no longer reads freed memory when a list changes while it is converted**: an
+  element that isn't a built-in `int`, `float` or `str` is converted through its `__index__`
+  or `__float__` method. If that method cleared, extended or replaced the list being passed in,
+  conversion read past the list's end or read a freed list, which could crash Python with a
+  segfault. Conversion now keeps each list alive while reading it and stops at its current
+  length, the way Python's own list iteration does.
 
 ## [2.3.1] "Full jsonata-js 2.3.1 conformance" - 2026-12-03
 

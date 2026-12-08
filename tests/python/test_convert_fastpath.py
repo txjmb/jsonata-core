@@ -114,3 +114,70 @@ def test_refcounts_stable_after_failed_conversion():
         with pytest.raises((TypeError, UnicodeEncodeError)):
             X_EXPR.evaluate(data)
     assert sys.getrefcount(item) == rc_before
+
+
+# A list element that isn't an exact built-in type takes the slow path, whose
+# `__index__` call runs user code. That code can mutate the list being read,
+# or drop it from its parent. The list loop used to read borrowed items with a
+# length captured up front, so these read freed memory or segfaulted. Each case
+# runs in a subprocess so a regression fails the test instead of killing pytest.
+_MUTATION_PRELUDE = """
+import gc, json, jsonatapy
+
+class Hook:
+    def __init__(self, action):
+        self.action = action
+    def __index__(self):
+        self.action()
+        return 1
+"""
+
+_MUTATION_CASES = {
+    "list_cleared_while_read": """
+data = []
+data.extend([Hook(data.clear)] + [{"a": i} for i in range(1000)])
+print(json.dumps([
+    jsonatapy.compile("$").evaluate(data),
+    jsonatapy.JsonataData(data) is not None,
+]))
+""",
+    "inner_list_dropped_by_parent": """
+outer = []
+def drop():
+    outer[0] = None
+    gc.collect()
+    [list(range(50)) for _ in range(2000)]  # reuse the freed memory
+outer.append([Hook(drop)] + [[j for j in range(8)] for _ in range(500)])
+r = jsonatapy.compile("$count($[0])").evaluate(outer)
+print(json.dumps([r]))
+""",
+    "list_grown_while_read": """
+data = []
+data.extend([Hook(lambda: data.append(7)), 2])
+print(json.dumps([jsonatapy.compile("$").evaluate(data)]))
+""",
+}
+
+_MUTATION_EXPECTED = {
+    # Conversion stops at the list's current length, like pyo3's iterator.
+    "list_cleared_while_read": [[1], True],
+    # The inner list stays alive for its own conversion: 1 + 500 elements.
+    "inner_list_dropped_by_parent": [501],
+    # Elements appended during conversion are read too.
+    "list_grown_while_read": [[1, 2, 7]],
+}
+
+
+@pytest.mark.parametrize("case", sorted(_MUTATION_CASES))
+def test_list_mutated_by_conversion_hook_is_memory_safe(case):
+    import json
+    import subprocess
+
+    proc = subprocess.run(
+        [sys.executable, "-c", _MUTATION_PRELUDE + _MUTATION_CASES[case]],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, f"exit {proc.returncode}: {proc.stderr[-2000:]}"
+    assert json.loads(proc.stdout) == _MUTATION_EXPECTED[case]
