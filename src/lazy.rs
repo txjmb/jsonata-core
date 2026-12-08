@@ -256,10 +256,11 @@ pub fn convert(obj: &Bound<'_, PyAny>, lazy: bool) -> PyResult<JValue> {
 ///
 /// SAFETY: caller must guarantee `ptr` is a valid, non-null object pointer
 /// that stays alive for the duration of the call, and that the GIL is held
-/// (witnessed by `py`). No Python user code runs inside the fast paths, so
-/// borrowed list elements cannot be invalidated mid-loop; the slow-path
-/// fallback re-binds (increfs) before doing anything that could execute
-/// arbitrary code (`__index__`/`__float__`/...).
+/// (witnessed by `py`). No Python user code runs inside the fast paths
+/// themselves; the slow-path fallback re-binds (increfs) before doing
+/// anything that could execute arbitrary code (`__index__`/`__float__`/...).
+/// That code can still mutate an enclosing list, so the list loop holds its
+/// list and re-checks the length on every step.
 unsafe fn convert_ptr(
     py: Python<'_>,
     ptr: *mut pyo3::ffi::PyObject,
@@ -294,15 +295,24 @@ unsafe fn convert_ptr(
         // A Python list can nest arbitrarily deep; recurse on a grown stack
         // segment when the current one runs low (see `value::with_stack`).
         return crate::value::with_stack(|| {
-            let len = ffi::PyList_GET_SIZE(ptr);
-            let mut result = Vec::with_capacity(len as usize);
+            // An element can reach `convert_slow`, whose `__index__` /
+            // `__float__` calls run user code. That code may mutate this list
+            // or drop it from its owner (a parent list slot), so hold a strong
+            // reference for the loop and re-read the length on every step,
+            // as pyo3's own list iterator does. Reading an item and handing it
+            // to `convert_ptr` runs no user code, and everything that does run
+            // user code holds its own reference first.
+            let _keep_alive = Bound::from_borrowed_ptr(py, ptr);
+            let mut result = Vec::with_capacity(ffi::PyList_GET_SIZE(ptr) as usize);
             // A converted list is never `cons`: the list is flat for a `$`
             // step when it holds no list (#196).
             let mut flat = true;
-            for i in 0..len {
-                // Borrowed reference; safe because nothing in convert_ptr can
-                // trigger user code that mutates the list while we iterate.
+            let mut i = 0;
+            while i < ffi::PyList_GET_SIZE(ptr) {
+                // Borrowed reference, in bounds and alive: the list is held
+                // and the length was just re-read.
                 let item = ffi::PyList_GET_ITEM(ptr, i);
+                i += 1;
                 let value = convert_ptr(py, item, lazy)?;
                 flat &= !value.is_array();
                 result.push(value);

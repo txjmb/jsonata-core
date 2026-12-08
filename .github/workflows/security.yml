@@ -57,8 +57,16 @@ jobs:
         if: always()
         run: |
           if [ -f audit-results.json ]; then
-            # Check for vulnerabilities
-            VULN_COUNT=$(jq '.vulnerabilities.found | length' audit-results.json 2>/dev/null || echo "0")
+            # Check for vulnerabilities. In cargo-audit's JSON report
+            # `.vulnerabilities.found` is a boolean and `.count` the number;
+            # `.found | length` was a jq error that the fallback read as 0, so
+            # this job passed even when advisories matched. A report jq can't
+            # read now fails the job instead of passing it.
+            if ! VULN_COUNT=$(jq -e '.vulnerabilities.count' audit-results.json); then
+              echo "Could not read the vulnerability count from audit-results.json"
+              cat audit-report.txt
+              exit 1
+            fi
             echo "Found $VULN_COUNT vulnerabilities"
 
             if [ "$VULN_COUNT" -gt "0" ]; then

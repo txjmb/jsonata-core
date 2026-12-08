@@ -53,3 +53,12 @@ def test_look_around_and_backreferences_match_javascript():
     assert ev('$match("foobar foobaz", /foo(?!bar)\\w+/).match') == "foobaz"
     assert ev('$contains("ab", /(?<=a)b/)') is True
     assert ev('$replace("aa bb cd", /(\\w)\\1/, "<$1>")') == "<a> <b> cd"
+
+
+def test_empty_classes_match_javascript():
+    # `[]` matches nothing and `[^]` matches any character, as in jsonata-js 2.2.2
+    assert ev('$contains("Over 2.5", /^[]*-[]/)') is False
+    assert ev('$contains("x", /x[]*/)') is True
+    assert ev('$contains("a\nb", /a[^]b/)') is True
+    assert ev('$replace("a\nb", /[^]/, "-")') == "---"
+    assert ev('$split("a\nb", /[^]/)') == ["", "", "", ""]

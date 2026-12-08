@@ -28,15 +28,13 @@ from ._jsonatapy import (
 from ._jsonatapy import (
     __jsonata_version__,
     __version__,
+    _compile_expression,
 )
 
 # Private test hooks (not public API): runtime toggle forcing the
 # tree-walking evaluator; seeded from JSONATAPY_FORCE_TREE_WALKER at import.
 from ._jsonatapy import _get_force_tree_walker as _get_force_tree_walker
 from ._jsonatapy import _set_force_tree_walker as _set_force_tree_walker
-from ._jsonatapy import (
-    compile as _compile,
-)
 from ._jsonatapy import (
     evaluate as _evaluate,
 )
@@ -473,7 +471,7 @@ class JsonataExpression:
             >>> expr = JsonataExpression.compile("$.name")
             >>> expr = JsonataExpression.compile("$.name", timeout=5000)
         """
-        return cls(_compile(expression, timeout, max_stack_depth, max_sequence_length))
+        return cls(_compile_expression(expression, timeout, max_stack_depth, max_sequence_length))
 
 
 def compile(
@@ -512,7 +510,7 @@ def compile(
     """
     try:
         return JsonataExpression(
-            _compile(expression, timeout, max_stack_depth, max_sequence_length)
+            _compile_expression(expression, timeout, max_stack_depth, max_sequence_length)
         )
     except UnicodeEncodeError as exc:
         # A Python str may hold an unpaired surrogate; a Rust String may not,

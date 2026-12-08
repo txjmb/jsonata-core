@@ -51,11 +51,32 @@ jobs:
 
       - name: Get latest JSONata release
         id: latest
+        env:
+          # Authenticated requests: an anonymous call shares the runner IP's
+          # 60/hour rate limit, and a rejected call used to yield "null".
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_VERSION: ${{ inputs.target_version }}
         run: |
-          if [ -n "${{ inputs.target_version }}" ]; then
-            LATEST_TAG="${{ inputs.target_version }}"
+          set -euo pipefail
+          if [ -n "$TARGET_VERSION" ]; then
+            LATEST_TAG="$TARGET_VERSION"
           else
-            LATEST_TAG=$(curl -s https://api.github.com/repos/jsonata-js/jsonata/releases/latest | jq -r .tag_name)
+            LATEST_TAG=""
+            for attempt in 1 2 3; do
+              LATEST_TAG=$(gh api repos/jsonata-js/jsonata/releases/latest --jq '.tag_name // empty' 2>/dev/null || true)
+              [ -n "$LATEST_TAG" ] && break
+              echo "::warning::GitHub API lookup failed (attempt $attempt), retrying"
+              sleep $((attempt * 10))
+            done
+            if [ -z "$LATEST_TAG" ]; then
+              # Fall back to the highest stable vX.Y.Z tag; no API call needed.
+              LATEST_TAG=$(git ls-remote --tags --refs https://github.com/jsonata-js/jsonata.git 'v*' \
+                | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+            fi
+          fi
+          if ! [[ "$LATEST_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            echo "::error::Could not determine the latest jsonata-js release (got '${LATEST_TAG}')"
+            exit 1
           fi
           LATEST_VERSION=${LATEST_TAG#v}
           echo "tag=$LATEST_TAG" >> $GITHUB_OUTPUT
