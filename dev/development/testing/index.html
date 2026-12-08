@@ -2830,7 +2830,7 @@
 </li>
 <li>Official JSONata compatibility tests</li>
 <li>Comprehensive language feature coverage</li>
-<li>2006/2013 passing (each known divergence is listed with its reason; those there cannot be represented in a Rust string)</li>
+<li>2013/2013 passing (each known divergence is listed with its reason)</li>
 <li>Imported from jsonata-js repository</li>
 </ol>
 <h2 id="running-tests">Running Tests<a class="headerlink" href="#running-tests" title="Permanent link">&para;</a></h2>
@@ -3038,7 +3038,7 @@
 </span></code></pre></div></p>
 <h2 id="reference-test-suite">Reference Test Suite<a class="headerlink" href="#reference-test-suite" title="Permanent link">&para;</a></h2>
 <h3 id="overview">Overview<a class="headerlink" href="#overview" title="Permanent link">&para;</a></h3>
-<p>The reference test suite contains 2013 tests from the official jsonata-js repository (v2.3.2). 2006 pass. Each known divergence is listed in <code>KNOWN_DIVERGENCES</code> in <code>tests/python/test_reference_suite.py</code> with its reason, as a strict xfail, so the list cannot silently grow or go stale. They are all jsonata-js 2.3.2 cases built on an unpaired surrogate (such as <code>'\uD800'</code>), which a Rust string cannot hold.</p>
+<p>The reference test suite contains 2013 tests from the official jsonata-js repository (v2.3.2). All 2013 pass. A known divergence would be listed in <code>KNOWN_DIVERGENCES</code> in <code>tests/python/test_reference_suite.py</code> as a strict xfail, so the list cannot silently grow or go stale; it is empty.</p>
 <h3 id="location_2">Location<a class="headerlink" href="#location_2" title="Permanent link">&para;</a></h3>
 <p>Tests are in the <code>tests/jsonata-js</code> git submodule:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="c1"># Initialize submodule</span>
