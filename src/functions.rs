@@ -138,6 +138,7 @@ pub mod string {
                     }
                 })),
                 JsRegex::Backtracking(re) => {
+                    check_regex_interrupt()?;
                     let found = match re.captures_from_pos(s, start) {
                         Ok(caps) => caps.map(found),
                         // The backtracking limit counts a whole search, so a
@@ -171,7 +172,14 @@ pub mod string {
                 .char_indices()
                 .map(|(i, _)| start + i)
                 .chain(std::iter::once(s.len()));
-            for position in positions {
+            for (n, position) in positions.enumerate() {
+                // The positions together can take a long time on a long
+                // string (as in JavaScript), and no evaluator node runs in
+                // between, so check the evaluation's timeout and cancel token
+                // here.
+                if n % 8 == 0 {
+                    check_regex_interrupt()?;
+                }
                 let input = fancy_regex::RegexInput::new(s)
                     .from_pos(position)
                     .anchored(true);
@@ -181,6 +189,75 @@ pub mod string {
             }
             Ok(None)
         }
+    }
+
+    /// What can stop a backtracking search part way: the running
+    /// evaluation's cancel token and timeout deadline. A regex builtin has no
+    /// evaluator options in reach, so an evaluation installs them for its
+    /// length with `RegexInterruptScope`.
+    struct RegexInterrupt {
+        cancel: Option<crate::evaluator::CancelToken>,
+        deadline: Option<(std::time::Instant, u64)>,
+    }
+
+    thread_local! {
+        static REGEX_INTERRUPT: std::cell::RefCell<Option<RegexInterrupt>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Makes an evaluation's cancel token and timeout reach the regex
+    /// fallback until dropped, when those of an enclosing evaluation (a host
+    /// function evaluating an expression) come back.
+    pub(crate) struct RegexInterruptScope(Option<RegexInterrupt>);
+
+    impl RegexInterruptScope {
+        pub(crate) fn enter(
+            options: &crate::evaluator::EvaluatorOptions,
+            start_time: Option<std::time::Instant>,
+        ) -> Option<Self> {
+            let interrupt = (options.cancel.is_some() || options.timeout_ms.is_some()).then(|| {
+                RegexInterrupt {
+                    cancel: options.cancel.clone(),
+                    deadline: start_time.zip(options.timeout_ms),
+                }
+            });
+            // Replaced even with none, so a nested evaluation sees only its
+            // own limits.
+            let previous = REGEX_INTERRUPT.with(|i| i.replace(interrupt));
+            if previous.is_none() && REGEX_INTERRUPT.with(|i| i.borrow().is_none()) {
+                return None;
+            }
+            Some(RegexInterruptScope(previous))
+        }
+    }
+
+    impl Drop for RegexInterruptScope {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            REGEX_INTERRUPT.with(|i| *i.borrow_mut() = previous);
+        }
+    }
+
+    /// U1003 or D1012 when the running evaluation was cancelled or ran out
+    /// of time, with the evaluator's messages.
+    fn check_regex_interrupt() -> Result<(), FunctionError> {
+        REGEX_INTERRUPT.with(|i| match &*i.borrow() {
+            Some(RegexInterrupt {
+                cancel: Some(token),
+                ..
+            }) if token.is_cancelled() => Err(FunctionError::RuntimeError(
+                "U1003: Evaluation cancelled".to_string(),
+            )),
+            Some(RegexInterrupt {
+                deadline: Some((start, timeout_ms)),
+                ..
+            }) if start.elapsed().as_millis() as u64 > *timeout_ms => {
+                Err(FunctionError::RuntimeError(format!(
+                    "D1012: Evaluation timeout after {timeout_ms} milliseconds. Check for infinite loop"
+                )))
+            }
+            _ => Ok(()),
+        })
     }
 
     /// Helper to build a Regex from pattern and flags

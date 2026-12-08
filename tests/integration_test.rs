@@ -4869,6 +4869,54 @@ fn test_regex_invalid_pattern_is_still_an_error() {
     assert!(tree_walker.starts_with("Err("), "{tree_walker}");
 }
 
+/// A quantified empty group, which `fancy-regex` refuses to repeat, works
+/// on both paths: with a minimum of zero its group stays unset, as in
+/// JavaScript. Each expected value is jsonata-js 2.2.2's.
+#[test]
+fn test_regex_quantified_empty_group() {
+    for (expr, expected) in [
+        (r#"$contains("x", /(?=x)(?:)*/)"#, "Ok(true)"),
+        (r#"$contains("x", /(?:)*(?=)/)"#, "Ok(true)"),
+        (
+            r#"$match("x", /()*(?=x)x/)"#,
+            r#"Ok({"match":"x","index":0,"groups":[null]})"#,
+        ),
+        (
+            r#"$match("x", /()+(?=x)x/)"#,
+            r#"Ok({"match":"x","index":0,"groups":[""]})"#,
+        ),
+        (
+            r#"$match("x", /(){0,2}x/)"#,
+            r#"Ok({"match":"x","index":0,"groups":[null]})"#,
+        ),
+        (
+            r#"$match("x", /(){2}x/)"#,
+            r#"Ok({"match":"x","index":0,"groups":[""]})"#,
+        ),
+    ] {
+        let (tree_walker, default) = eval_both_engines(expr, EvaluatorOptions::default());
+        assert_eq!(tree_walker, expected, "tree-walker: {expr}");
+        assert_eq!(default, expected, "default: {expr}");
+    }
+}
+
+/// Trying a look-around pattern at each start position can take a long time
+/// on a long string, as in JavaScript, with no evaluator node in between;
+/// `timeout_ms` still stops it.
+#[test]
+fn test_regex_fallback_search_honours_timeout() {
+    let options = EvaluatorOptions {
+        timeout_ms: Some(100),
+        ..Default::default()
+    };
+    let expr = r#"$contains($pad("", 200000, "a"), /(?:(?!END).)*END/)"#;
+    let started = std::time::Instant::now();
+    let (tree_walker, default) = eval_both_engines(expr, options);
+    assert!(tree_walker.contains("D1012"), "tree-walker: {tree_walker}");
+    assert!(default.contains("D1012"), "default: {default}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
+
 /// `\d`, `\w`, `\s` and `\b` keep the meaning a jsonata-js regex gives them,
 /// which is a JavaScript `RegExp` without the `u` flag: ASCII digits and word
 /// characters, and ECMAScript's whitespace. Each expected value is

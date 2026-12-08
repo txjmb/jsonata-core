@@ -395,6 +395,13 @@ impl Parser {
                     Some(_) => Ok(group),
                 }
             }
+            // An empty group matches no text either, and `fancy-regex`
+            // refuses to repeat it: the same rewrite, with a class that
+            // matches nothing, which both crates accept, in place of `(?!)`.
+            _ if body.is_empty() => match self.quantifier_minimum()? {
+                Some(0) => Ok(format!("(?:{}{}|)", NOTHING, group)),
+                _ => Ok(group),
+            },
             _ => Ok(group + &self.quantifier()?),
         }
     }

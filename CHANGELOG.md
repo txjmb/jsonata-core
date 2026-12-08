@@ -38,6 +38,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`timeout_ms` and a `CancelToken` stop a long regex search.** A look-around or
+  backreference pattern that runs out of backtracking budget is retried at each start
+  position. On a long string that can take seconds, as it does in JavaScript, and nothing
+  checked the timeout or cancel token in between. It now stops with D1012 or U1003.
+- **A quantified empty group** in a regex (`()*`, `(?:)*`, `(){0,2}`) now works on the
+  look-around path and on the linear one. With a minimum of zero, its group stays unset,
+  as in jsonata-js. Before, it failed with "Invalid regex".
+
 - **Regexes are read as JavaScript reads them** (#341): jsonata-js hands a regex literal to
   JavaScript's `RegExp`, and this engine now parses it by the same grammar, legacy syntax
   included, before handing it to the Rust crates, which read many patterns differently.

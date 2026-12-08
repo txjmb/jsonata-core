@@ -206,6 +206,8 @@ impl<'prog> Vm<'prog> {
         } else {
             None
         };
+        let _regex_interrupt =
+            crate::functions::string::RegexInterruptScope::enter(&self.options, start_time);
         run_inner(
             self.prog,
             data,
