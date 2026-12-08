@@ -1097,7 +1097,7 @@ pub mod string {
         let mut chars = text
             .chars()
             .take_while(|c| {
-                units += c.len_utf16();
+                units += crate::surrogate::len_utf16(*c);
                 units <= max_len
             })
             .skip_while(|c| is_js_whitespace(*c))
@@ -1208,7 +1208,7 @@ pub mod string {
                     byte = i;
                     break;
                 }
-                units += c.len_utf16();
+                units += crate::surrogate::len_utf16(c);
             }
             if units < from {
                 return None;
@@ -1254,11 +1254,12 @@ pub mod string {
             }
             self.from = Some(found.end());
             let utf16_span = self.count_utf16.then(|| {
-                self.utf16_index += self.s[self.counted_to..found.start()]
-                    .encode_utf16()
-                    .count();
+                // A stand-in for an unpaired surrogate is one unit, as the
+                // surrogate is in jsonata-js.
+                self.utf16_index +=
+                    crate::surrogate::utf16_len(&self.s[self.counted_to..found.start()]);
                 self.counted_to = found.start();
-                let end = self.utf16_index + found.as_str().encode_utf16().count();
+                let end = self.utf16_index + crate::surrogate::utf16_len(found.as_str());
                 (self.utf16_index, end)
             });
             Ok(Some(RegexMatch {
@@ -2783,7 +2784,7 @@ pub mod encoding {
             return Err(FunctionError::RuntimeError(format!(
                 "D3140: Malformed URL passed to ${}(): \"{}\"",
                 function,
-                crate::surrogate::display(s)
+                crate::surrogate::escape_lone_surrogates(s)
             )));
         }
         Ok(())

@@ -60,6 +60,44 @@ fn json_output_escapes_it_as_json_stringify_does() {
 }
 
 #[test]
+fn regex_positions_count_it_as_one_unit() {
+    assert_eq!(json(r"$match('\uD800ab', /b/).index"), "2");
+    assert_eq!(json(r"$replace('x\uD800ya', /a/, '-')"), r#""x\ud800y-""#);
+    assert_eq!(
+        json(r"$split('\uD800a\uDC00a', /a/)"),
+        r#"["\ud800","\udc00",""]"#
+    );
+}
+
+#[test]
+fn custom_matchers_slice_by_utf16_unit() {
+    let matcher = "function($s){ {'match':'a','start':1,'end':2,'groups':[],\
+                   'next':function(){undefined}} }";
+    assert_eq!(
+        json(&format!(r"$split('\uD800ab', {matcher})")),
+        r#"["\ud800","b"]"#
+    );
+    assert_eq!(
+        json(&format!(r"$replace('\uD800ab', {matcher}, 'X')")),
+        r#""\ud800Xb""#
+    );
+    // Splitting a real pair leaves two halves, as in jsonata-js.
+    let empty = "function($s){ {'match':'','start':1,'end':1,'groups':[],\
+                 'next':function(){undefined}} }";
+    assert_eq!(
+        json(&format!("$replace('😀', {empty}, '|')")),
+        r#""\ud83d|\ude00""#
+    );
+}
+
+#[test]
+fn error_messages_show_the_surrogate() {
+    let err = eval(r"$error('x\uD800')").unwrap_err();
+    let shown = jsonata_core::surrogate::escape_lone_surrogates(&err);
+    assert!(shown.contains(r"x\ud800"), "{shown}");
+}
+
+#[test]
 fn template_strings_keep_it_too() {
     assert_eq!(json(r"$length(«a\uD800b»)"), "3");
 }
@@ -70,7 +108,7 @@ fn url_encoding_raises_d3140() {
         let err = eval(expr).unwrap_err();
         assert!(err.contains("D3140"), "{expr}: {err}");
         // The message shows the surrogate, not its stand-in.
-        assert!(err.contains(r"\uD800") || err.contains(r"\uDC00"), "{err}");
+        assert!(err.contains(r"\ud800") || err.contains(r"\udc00"), "{err}");
     }
 }
 

@@ -800,7 +800,7 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
 /// Python `str` can hold.
 #[cfg(feature = "python")]
 #[inline]
-fn str_to_python<'py>(py: Python<'py>, s: &str) -> PyResult<Bound<'py, PyString>> {
+pub(crate) fn str_to_python<'py>(py: Python<'py>, s: &str) -> PyResult<Bound<'py, PyString>> {
     if !surrogate::contains_lone_surrogate(s) {
         return Ok(PyString::new(py, s));
     }
@@ -877,14 +877,18 @@ fn evaluator_error_to_py(e: evaluator::EvaluatorError) -> PyErr {
             PyValueError::new_err(m)
         }
         evaluator::EvaluatorError::PyConversionError(m) => PyTypeError::new_err(m),
-        other => PyValueError::new_err(other.message().to_string()),
+        // A message can quote a string holding an unpaired surrogate's
+        // stand-in; show it as `\udXXX` instead of a private use character.
+        other => {
+            PyValueError::new_err(surrogate::escape_lone_surrogates(other.message()).into_owned())
+        }
     }
 }
 
 /// Convert a ParserError to a PyErr
 #[cfg(feature = "python")]
 fn parser_error_to_py(e: parser::ParserError) -> PyErr {
-    PyValueError::new_err(e.display_message())
+    PyValueError::new_err(surrogate::escape_lone_surrogates(&e.display_message()).into_owned())
 }
 
 /// JSONata Python module

@@ -51,6 +51,20 @@ def test_expression_results(engine, expr, expected):
     assert jsonatapy.compile(expr).evaluate(None) == expected
 
 
+def test_host_function_gets_the_surrogate_in_keys_next_to_a_function(engine):
+    seen = []
+    expr = jsonatapy.compile("$f({'k\\uD800': function(){1}})").register(
+        "f", lambda d: seen.append(list(d)) or 1
+    )
+    assert expr.evaluate({}) == 1
+    assert seen == [["k\ud800"]]
+
+
+def test_error_message_shows_the_surrogate_as_an_escape(engine):
+    with pytest.raises(ValueError, match=r"D3137: x\\ud800"):
+        jsonatapy.compile("$error('x\\uD800')").evaluate(None)
+
+
 def test_json_output_escapes_it(engine):
     assert jsonatapy.compile("['\\uD800']").evaluate_json("null") == '["\\ud800"]'
     assert jsonatapy.compile("'\\uD800'").evaluate_json_or_none(None) == '"\\ud800"'

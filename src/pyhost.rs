@@ -26,7 +26,7 @@
 
 use crate::evaluator::{self, Evaluator, EvaluatorError, HostCtx};
 use crate::value::JValue;
-use crate::{json_to_python, lazy, pystack};
+use crate::{json_to_python, lazy, pystack, str_to_python};
 use indexmap::IndexMap;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -265,7 +265,10 @@ fn to_python(
         JValue::Object(map) => {
             let dict = PyDict::new(py);
             for (key, item) in map.iter() {
-                dict.set_item(key, to_python(py, item, evaluator_id, entry)?)?;
+                dict.set_item(
+                    str_to_python(py, key)?,
+                    to_python(py, item, evaluator_id, entry)?,
+                )?;
             }
             Ok(dict.into_any().unbind())
         }

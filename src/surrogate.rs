@@ -81,6 +81,30 @@ pub fn to_utf16(s: &str) -> Vec<u16> {
     out
 }
 
+/// How many UTF-16 units `c` is in jsonata-js: one for a stand-in.
+#[inline]
+pub(crate) fn len_utf16(c: char) -> usize {
+    if surrogate_unit(c).is_some() {
+        1
+    } else {
+        c.len_utf16()
+    }
+}
+
+/// How many UTF-16 units `s` is in jsonata-js (its `length`).
+pub(crate) fn utf16_len(s: &str) -> usize {
+    s.chars().map(len_utf16).sum()
+}
+
+/// The string for UTF-16 units, each unpaired surrogate as its stand-in
+/// (the inverse of [`to_utf16`], apart from joining two halves that make a
+/// pair, as JavaScript does).
+pub(crate) fn from_utf16(units: &[u16]) -> String {
+    char::decode_utf16(units.iter().copied())
+        .map(|c| c.unwrap_or_else(|lone| stand_in(u32::from(lone.unpaired_surrogate()))))
+        .collect()
+}
+
 /// JSON text with every stand-in written as a `\udXXX` escape, as
 /// `JSON.stringify` writes a lone surrogate. A stand-in only ever occurs
 /// inside a JSON string literal, so it can be replaced wherever it is.
@@ -118,16 +142,16 @@ pub fn replace_lone_surrogates(s: &str) -> Cow<'_, str> {
     )
 }
 
-/// `s` with every stand-in written as `\uDXXX`, for error messages, where
+/// `s` with every stand-in written as `\udXXX`, for error messages, where
 /// it would otherwise show as a private use character.
-pub(crate) fn display(s: &str) -> Cow<'_, str> {
+pub fn escape_lone_surrogates(s: &str) -> Cow<'_, str> {
     if !contains_lone_surrogate(s) {
         return Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len() + 8);
     for c in s.chars() {
         match surrogate_unit(c) {
-            Some(unit) => out.push_str(&format!("\\u{unit:04X}")),
+            Some(unit) => out.push_str(&format!("\\u{unit:04x}")),
             None => out.push(c),
         }
     }
@@ -164,11 +188,19 @@ mod tests {
     }
 
     #[test]
+    fn utf16_lengths_count_a_stand_in_as_one_unit() {
+        let s = format!("a{}\u{1F600}", stand_in(0xDBFF));
+        assert_eq!(utf16_len(&s), 4);
+        assert_eq!(from_utf16(&to_utf16(&s)), s);
+        assert_eq!(from_utf16(&[0xD83D, 0xDE00]), "\u{1F600}");
+    }
+
+    #[test]
     fn json_escape_and_replacement() {
         let s = format!("\"x{}\"", stand_in(0xDC00));
         assert_eq!(escape_in_json(s.clone()), "\"x\\udc00\"");
         assert_eq!(replace_lone_surrogates(&s), "\"x\u{FFFD}\"");
-        assert_eq!(display(&s), "\"x\\uDC00\"");
+        assert_eq!(escape_lone_surrogates(&s), "\"x\\udc00\"");
         assert!(matches!(replace_lone_surrogates("plain"), Cow::Borrowed(_)));
     }
 }

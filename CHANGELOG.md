@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `UnicodeEncodeError`, depending on where it was. It now raises a `ValueError` that names the
   character and its position (the codec error is its cause).
 - **Conformance target is jsonata-js 2.3.2**: the reference suite moves to jsonata-js 2.3.2,
-  and `jsonatapy.__jsonata_version__` is now `"2.3.2"`. All 2013 of its cases pass.
+  and `jsonatapy.__jsonata_version__` is now `"2.3.2"`. All of its cases pass.
 - **`$substring` with an undefined start returns `""`**, as it does in jsonata-js 2.3.2:
   `$substring('abc', $missing)` used to return `"abc"`.
 

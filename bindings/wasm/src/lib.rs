@@ -76,7 +76,7 @@ impl Expression {
     pub fn new(source: &str) -> Result<Expression, JsError> {
         Inner::compile(source)
             .map(|inner| Expression { inner })
-            .map_err(|e| JsError::new(&e.to_string()))
+            .map_err(|e| js_error(&e.to_string()))
     }
 
     /// Evaluate against `input` and return the result as JSON text, or
@@ -87,7 +87,7 @@ impl Expression {
         let result = self
             .inner
             .evaluate(&input.value)
-            .map_err(|e| JsError::new(&e.to_string()))?;
+            .map_err(|e| js_error(&e.to_string()))?;
         to_json(&result, pretty).map_err(|e| JsError::new(&e))
     }
 
@@ -99,7 +99,7 @@ impl Expression {
         for _ in 0..iterations {
             self.inner
                 .evaluate(&input.value)
-                .map_err(|e| JsError::new(&e.to_string()))?;
+                .map_err(|e| js_error(&e.to_string()))?;
         }
         Ok(iterations)
     }
@@ -225,4 +225,10 @@ mod tests {
     fn functions_serialise_as_empty_string() {
         assert_eq!(eval("function($x){$x}", "{}").as_deref(), Some("\"\""));
     }
+}
+
+/// A JavaScript error for `message`, an unpaired surrogate in a quoted
+/// string shown as `\udXXX` rather than its stand-in.
+fn js_error(message: &str) -> JsError {
+    JsError::new(&jsonata_core::surrogate::escape_lone_surrogates(message))
 }
