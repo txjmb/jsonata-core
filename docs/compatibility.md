@@ -80,8 +80,9 @@ pattern JavaScript rejects is an error here too. `tests/fixtures/regex_different
 
 Differences that remain, each listed in `tests/regex_differential_test.rs`:
 
-- JavaScript matches UTF-16 code units, so `.` or `[^a]` can match half of an emoji. Here they
-  match the whole character, and a lone surrogate (`\uD800`) matches nothing.
+- JavaScript matches UTF-16 code units, so `.`, `[^a]` or a high surrogate (`\uD83D`, the first
+  half of `😀`) can match half of an emoji. Here they match the whole character, and a low
+  surrogate (`\uDE00`) matches nothing.
 - With the `m` flag and no look-around, `^` and `$` treat `\r` as a line break, but not U+2028
   or U+2029, and don't match between `\r` and `\n`.
 - A group inside a repeated group keeps its text from the previous iteration, where
@@ -94,8 +95,8 @@ Differences that remain, each listed in `tests/regex_differential_test.rs`:
   start position stops with an error. So does one whose repetition keeps about a million
   positions to backtrack to, such as `/^(?:(?!END).)*END/` on a string of 1.5 million
   characters, which JavaScript answers.
-- A pattern whose repetition counts make it compile too large, such as `a{0,1000000}`, is an
-  error here.
+- A pattern whose repetition counts make it compile too large, such as `a{0,1000000}` or
+  `a{0,4294967296}`, is an error here.
 
 ## Current Compatibility Status
 

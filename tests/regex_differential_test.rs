@@ -51,6 +51,22 @@ const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
         "JavaScript matches UTF-16 code units, so a class with a low surrogate matches the second half of an astral character",
     ),
     (
+        r#"$match("😃", /[\ud83d]/).match"#,
+        "JavaScript matches UTF-16 code units, so a high surrogate matches the first half of an astral character",
+    ),
+    (
+        r#"$replace("😃", /[\ud83d]/, "x")"#,
+        "JavaScript matches UTF-16 code units, so a high surrogate matches the first half of an astral character",
+    ),
+    (
+        r#"$contains("aaa", /a{0,1000000}/)"#,
+        "the Rust crates refuse a pattern that compiles too large",
+    ),
+    (
+        r#"$contains("aaa", /a{0,4294967296}/)"#,
+        "the Rust crates refuse a pattern that compiles too large",
+    ),
+    (
         r#"$contains("😀", /^..$/)"#,
         "JavaScript matches UTF-16 code units, so `.` takes half of an astral character",
     ),

@@ -11,10 +11,11 @@
 //! escaped and each construct spelled as the target crate reads it.
 //!
 //! Shortcut: a JavaScript pattern is matched by UTF-16 code units and these
-//! crates match by character, so a lone surrogate (`\uD800`) matches nothing
-//! here, a quantifier after an astral character repeats the whole character,
-//! and `.` or `[^a]` match an astral character whole, where JavaScript takes
-//! one of its two code units. Upgrade if a pattern needs the difference.
+//! crates match by character. So `.`, `[^a]` or a high surrogate (`\uD83D`,
+//! the first half of `😀`) match a whole astral character where JavaScript
+//! takes one of its two code units, a low surrogate matches nothing, and a
+//! quantifier after an astral character repeats the whole character. Upgrade
+//! if a pattern needs the difference.
 
 use std::fmt::Write;
 
@@ -617,7 +618,7 @@ impl Parser {
             };
             let is_range = self.peek() == Some('-') && !matches!(self.peek_at(1), None | Some(']'));
             if !is_range {
-                push_class_atom(&mut members, first);
+                push_class_atom(&mut members, first, negated);
                 continue;
             }
             self.pos += 1;
@@ -642,25 +643,26 @@ impl Parser {
                     if a > 0xFFFF {
                         // Its first code unit is a member on its own.
                         let high = 0xD800 + ((a - 0x10000) >> 10);
-                        push_range(&mut members, high, high);
+                        push_range(&mut members, high, high, negated);
                     }
-                    push_range(&mut members, from, to);
+                    push_range(&mut members, from, to, negated);
                     if b > 0xFFFF {
-                        push_class_atom(&mut members, ClassAtom::Char(b));
+                        push_class_atom(&mut members, ClassAtom::Char(b), negated);
                     }
                 }
                 // Annex B: a range with a class at either end is the two
                 // ends and a `-`.
                 (first, second) => {
-                    push_class_atom(&mut members, first);
-                    members.push_str(&class_literal('-' as u32));
-                    push_class_atom(&mut members, second);
+                    push_class_atom(&mut members, first, negated);
+                    members.push_str(&literal('-' as u32));
+                    push_class_atom(&mut members, second, negated);
                 }
             }
         }
         self.pos += 1;
         if members.is_empty() {
-            // Only lone surrogates, which match nothing here.
+            // Only low surrogates (or high ones in a negated class), which
+            // add nothing here.
             members.push_str(NOTHING);
         }
         Ok(format!("[{}{}]", if negated { "^" } else { "" }, members))
@@ -777,10 +779,22 @@ fn is_surrogate(unit: u32) -> bool {
     (0xD800..0xE000).contains(&unit)
 }
 
+/// The astral characters whose first UTF-16 code unit is the high
+/// surrogate `high`, as a class range.
+fn astral_block(high: u32) -> String {
+    let first = 0x10000 + ((high - 0xD800) << 10);
+    format!(r"\x{{{:X}}}-\x{{{:X}}}", first, first + 0x3FF)
+}
+
 /// One code point as a literal for either crate: ASCII letters, digits and
 /// `_`, and printable non-ASCII characters as they are, anything else as a
-/// `\x{…}` escape, which neither crate gives another meaning.
+/// `\x{…}` escape, which neither crate gives another meaning. A lone high
+/// surrogate stands for the astral characters it starts (where JavaScript
+/// matches their first code unit); a lone low surrogate matches nothing.
 fn literal(unit: u32) -> String {
+    if (0xD800..0xDC00).contains(&unit) {
+        return format!("[{}]", astral_block(unit));
+    }
     if is_surrogate(unit) {
         return NOTHING.to_string();
     }
@@ -795,24 +809,29 @@ fn literal(unit: u32) -> String {
     }
 }
 
-/// A literal as a class member.
-fn class_literal(unit: u32) -> String {
-    literal(unit)
-}
-
-fn push_class_atom(members: &mut String, atom: ClassAtom) {
+/// A class member. JavaScript's class holds code units, so an astral
+/// character is two members, and its first one matches every astral
+/// character that starts the same way. That is only added to a class that
+/// is not negated: in a negated one, JavaScript can still match at the
+/// second code unit, which here means matching the whole character.
+fn push_class_atom(members: &mut String, atom: ClassAtom, negated: bool) {
     match atom {
-        ClassAtom::Char(unit) if is_surrogate(unit) => push_range(members, unit, unit),
-        ClassAtom::Char(unit) => members.push_str(&class_literal(unit)),
+        ClassAtom::Char(unit) if is_surrogate(unit) => push_range(members, unit, unit, negated),
+        ClassAtom::Char(unit) if unit > 0xFFFF => {
+            members.push_str(&literal(unit));
+            let high = 0xD800 + ((unit - 0x10000) >> 10);
+            push_range(members, high, high, negated);
+        }
+        ClassAtom::Char(unit) => members.push_str(&literal(unit)),
         ClassAtom::Set(set) => members.push_str(&set),
     }
 }
 
 /// The range `a-b` of code units as class members. Surrogates are not
-/// characters: a high surrogate in the range takes the astral characters
-/// that start with it, as JavaScript's class would match their first code
-/// unit, and a low surrogate is left out.
-fn push_range(members: &mut String, a: u32, b: u32) {
+/// characters: high surrogates take the astral characters they start (in a
+/// class that is not negated, see `push_class_atom`), and low surrogates
+/// are left out.
+fn push_range(members: &mut String, a: u32, b: u32, negated: bool) {
     let mut write = |lo: u32, hi: u32| {
         if lo <= hi {
             let _ = write!(members, r"\x{{{:X}}}-\x{{{:X}}}", lo, hi);
@@ -820,7 +839,7 @@ fn push_range(members: &mut String, a: u32, b: u32) {
     };
     write(a, b.min(0xD7FF));
     let (high_from, high_to) = (a.max(0xD800), b.min(0xDBFF));
-    if high_from <= high_to {
+    if high_from <= high_to && !negated {
         write(
             0x10000 + ((high_from - 0xD800) << 10),
             0x10000 + ((high_to - 0xD800) << 10) + 0x3FF,
