@@ -845,6 +845,70 @@
    "result": "false"
   },
   {
+   "expression": "$contains(\"x\", /[]\\uDC00/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"x\", /[][\\uDC00-\\uDFFF]x/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😃\", /[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]+/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]{1}/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /\\uD83D[\\uDE00-\\uDE4F]{1,2}/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /[\\uD800-\\uDBFF]+[\\uDC00-\\uDFFF]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"🈀\", /[\\uD83D]*[\\uDE00]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /\\uD83D[\\uDE00]?/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /\\uD83D[\\uDE00]?$/)",
+   "result": "false"
+  },
+  {
+   "expression": "$match(\"a😃😀b\", /(?:\\uD83D[\\uDE00-\\uDE4F])+/).match",
+   "result": "\"😃😀\""
+  },
+  {
+   "expression": "$contains(\"😃\", /[\\uDE00-\\uDE4F]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /[\\uDC00-\\uDFFE]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /\\uD83D[^\\uDE03]/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"😀\", /\\uD83D[^\\uDE03]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /(?:\\uD83D)[\\uDE00-\\uDE4F]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /.[\\uDC00-\\uDFFF]/)",
+   "result": "true"
+  },
+  {
    "expression": "$contains(\"aaa\", /a{0,1000000}/)",
    "result": "true"
   },

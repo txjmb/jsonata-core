@@ -45,7 +45,6 @@ const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
     (r#"$contains("😀", /^[\u0000-￿]$/)"#, UTF16),
     (r#"$contains("😀", /^[\s\S]$/)"#, UTF16),
     (r#"$contains("😀", /^..$/)"#, UTF16),
-    ("$contains(\"🈀\", /[😀-\u{ffff}]/)", UTF16),
     (r#"$contains("😀", /^[\ud800-\udfff]$/)"#, UTF16),
     (r#"$contains("😀", /^[😀]$/)"#, UTF16),
     (r#"$contains("😃x", /[😀]x/)"#, UTF16),
@@ -54,6 +53,9 @@ const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
     (r#"$contains("😀", /^[^😃]$/)"#, UTF16),
     (r#"$replace("a😃b", /[^😀]/, "x")"#, UTF16),
     (r#"$contains("😃", /^[^\ude03]$/)"#, UTF16),
+    (r#"$contains("😃", /\uD83D[\uDE00]?$/)"#, UTF16),
+    (r#"$contains("😃", /(?:\uD83D)[\uDE00-\uDE4F]/)"#, UTF16),
+    (r#"$contains("😃", /.[\uDC00-\uDFFF]/)"#, UTF16),
     (r#"$match("😃", /[\ud83d]/).match"#, UTF16),
     (r#"$replace("😃", /[\ud83d]/, "x")"#, UTF16),
 ];

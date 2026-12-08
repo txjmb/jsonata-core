@@ -86,7 +86,9 @@ Differences that remain, each listed in `tests/regex_differential_test.rs`:
   jsonata-js, and `\uD83D[\uDE00-\uDE4F]` matches the emoji it spells. But `/^.$/` matches
   `"😀"` here (JavaScript needs `/^..$/`), `$match` gives the whole emoji where JavaScript
   gives half, and a lone surrogate followed by more pattern (`/\uD83Dx/`) can match here
-  where it can't in JavaScript.
+  where it can't in JavaScript. The two halves of a surrogate pair are joined when they sit
+  side by side (`\uD83D[\uDE00-\uDE4F]+`), but not across a group (`(?:\uD83D)[\uDE00-\uDE4F]`)
+  or after `.`.
 - With the `m` flag and no look-around, `^` and `$` treat `\r` as a line break, but not U+2028
   or U+2029, and don't match between `\r` and `\n`.
 - A group inside a repeated group keeps its text from the previous iteration, where

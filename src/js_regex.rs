@@ -657,37 +657,80 @@ impl Parser {
         Ok(set)
     }
 
-    /// After an atom that matches only high surrogates (`highs`), with no
-    /// quantifier: if an atom that matches only low surrogates follows,
-    /// also without a quantifier, the two read together as the astral
-    /// characters they encode (`\uD83D[\uDE00-\uDE4F]`,
-    /// `[\uD800-\uDBFF][\uDC00-\uDFFF]`), consumed and returned as a class.
+    /// After an atom that matches only high surrogates (`highs`): if an
+    /// atom that matches only low surrogates follows, the two read together
+    /// as the astral characters they encode (`\uD83D[\uDE00-\uDE4F]`,
+    /// `[\uD800-\uDBFF]+[\uDC00-\uDFFF]`), consumed with their quantifiers
+    /// and returned as one class. A string here holds no lone surrogates, so
+    /// either half repeated still spells one character; a half that can
+    /// match zero times leaves the other half matching on its own.
+    /// shortcut: halves split across a group, or after `.`, are not joined.
     fn surrogate_pair(&mut self, highs: &[(u32, u32)]) -> Option<String> {
-        if self.at_quantifier() {
+        if highs.is_empty() {
             return None;
         }
         let save = self.pos;
+        let pair = self.read_surrogate_pair(highs);
+        if pair.is_none() {
+            self.pos = save;
+        }
+        pair
+    }
+
+    fn read_surrogate_pair(&mut self, highs: &[(u32, u32)]) -> Option<String> {
+        let (high_min, high_max) = self.quantifier_bounds().ok()?;
         let lows = if self.peek() == Some('[') {
-            match self.class_set() {
-                Ok(set) if !set.negated && set.bmp.is_empty() && set.highs.is_empty() => {
-                    Some(set.lows)
-                }
-                _ => None,
+            let set = self.class_set().ok()?;
+            if set.negated {
+                complement_lows(&set.lows)
+            } else if set.bmp.is_empty() && set.highs.is_empty() {
+                set.lows
+            } else {
+                return None;
             }
         } else {
-            self.hex_escape('u', 4)
-                .filter(|unit| (0xDC00..0xE000).contains(unit))
-                .map(|unit| vec![(unit, unit)])
+            let unit = self.hex_escape('u', 4)?;
+            if !(0xDC00..0xE000).contains(&unit) {
+                return None;
+            }
+            vec![(unit, unit)]
         };
-        match lows {
-            Some(lows) if !lows.is_empty() && !self.at_quantifier() => {
-                Some(format!("[{}]", astral_pairs(highs, &lows)))
-            }
-            _ => {
-                self.pos = save;
-                None
-            }
+        let (low_min, low_max) = self.quantifier_bounds().ok()?;
+        if lows.is_empty() || high_max == Some(0) || low_max == Some(0) {
+            return None;
         }
+        let mut members = astral_pairs(highs, &lows);
+        if high_min == 0 {
+            members.push_str(&astral_pairs(&[(0xD800, 0xDBFF)], &lows));
+        }
+        if low_min == 0 {
+            members.push_str(&astral_pairs(highs, &[(0xDC00, 0xDFFF)]));
+        }
+        Some(format!("[{}]", members))
+    }
+
+    /// The bounds of the quantifier at the current position, consumed, or
+    /// one and one when there is none.
+    fn quantifier_bounds(&mut self) -> Result<(u64, Option<u64>), String> {
+        let text = self.quantifier()?;
+        Ok(match text.chars().next() {
+            None => (1, Some(1)),
+            Some('*') => (0, None),
+            Some('+') => (1, None),
+            Some('?') => (0, Some(1)),
+            _ => {
+                let text = text.trim_end_matches('?');
+                let inner = &text[1..text.len() - 1];
+                let mut parts = inner.splitn(2, ',');
+                let min = parts.next().unwrap_or("").parse().unwrap_or(u64::MAX);
+                let max = match parts.next() {
+                    None => Some(min),
+                    Some("") => None,
+                    Some(max) => Some(max.parse().unwrap_or(u64::MAX)),
+                };
+                (min, max)
+            }
+        })
     }
 
     fn class_atom(&mut self) -> Result<ClassAtom, String> {
@@ -830,8 +873,12 @@ fn class_range(from: u32, to: u32) -> String {
 /// The astral characters made of a high surrogate in `highs` and a low one
 /// in `lows`, as class members.
 fn astral_pairs(highs: &[(u32, u32)], lows: &[(u32, u32)]) -> String {
+    /// Past this many ranges, every low surrogate is taken instead, so a
+    /// class of many scattered surrogates does not compile to a huge one.
+    const LIMIT: u32 = 8192;
     let mut out = String::new();
-    if covers_all_lows(lows) {
+    let high_count: u32 = highs.iter().map(|&(from, to)| to - from + 1).sum();
+    if covers_all_lows(lows) || high_count.saturating_mul(lows.len() as u32) > LIMIT {
         for &(from, to) in highs {
             out.push_str(&class_range(astral(from, 0xDC00), astral(to, 0xDFFF)));
         }
@@ -843,6 +890,24 @@ fn astral_pairs(highs: &[(u32, u32)], lows: &[(u32, u32)]) -> String {
                 out.push_str(&class_range(astral(high, low_from), astral(high, low_to)));
             }
         }
+    }
+    out
+}
+
+/// The low surrogates that are not in `lows`.
+fn complement_lows(lows: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let mut sorted = lows.to_vec();
+    sorted.sort_unstable();
+    let mut out = Vec::new();
+    let mut next = 0xDC00;
+    for (from, to) in sorted {
+        if from > next {
+            out.push((next, from - 1));
+        }
+        next = next.max(to + 1);
+    }
+    if next <= 0xDFFF {
+        out.push((next, 0xDFFF));
     }
     out
 }
@@ -930,18 +995,18 @@ impl ClassSet {
     /// JavaScript's would match either of its code units, so the class
     /// still finds and replaces it (`[\uD800-\uDFFF]` strips emoji); a
     /// negated class leaves it out only when both units are members. Here
-    /// the whole character is matched, not half of it. A low surrogate
-    /// alone in a class that is not negated matches nothing here.
+    /// the whole character is matched, not half of it.
     fn render(&self) -> String {
         let astral = if self.negated {
             astral_pairs(&self.highs, &self.lows)
         } else if covers_all_lows(&self.lows) {
             class_range(0x10000, 0x10FFFF)
         } else {
-            self.highs
-                .iter()
-                .map(|&(from, to)| class_range(astral(from, 0xDC00), astral(to, 0xDFFF)))
-                .collect()
+            let mut members = astral_pairs(&self.highs, &[(0xDC00, 0xDFFF)]);
+            if !self.lows.is_empty() {
+                members.push_str(&astral_pairs(&[(0xD800, 0xDBFF)], &self.lows));
+            }
+            members
         };
         match (self.negated, self.bmp.is_empty() && astral.is_empty()) {
             (false, true) => NOTHING.to_string(),
