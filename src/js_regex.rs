@@ -114,8 +114,8 @@ fn group_names(chars: &[char]) -> Vec<Option<String>> {
             '(' if chars.get(i + 2) == Some(&'<')
                 && !matches!(chars.get(i + 3), Some('=' | '!')) =>
             {
-                let name: String = chars[i + 3..].iter().take_while(|&&c| c != '>').collect();
-                names.push(Some(name));
+                let raw: String = chars[i + 3..].iter().take_while(|&&c| c != '>').collect();
+                names.push(Some(decode_name(&raw).unwrap_or(raw)));
             }
             _ => {}
         }
@@ -388,23 +388,32 @@ impl Parser {
         }
     }
 
+    /// A group name, after the `<`, up to and past `>`, with any `\uXXXX`
+    /// or `\u{X}` escape in it decoded.
+    fn read_name(&mut self) -> Result<String, String> {
+        let invalid = || "Invalid capture group name".to_string();
+        let raw: String = self.chars[self.pos..]
+            .iter()
+            .take_while(|&&c| c != '>')
+            .collect();
+        let len = raw.chars().count();
+        if self.peek_at(len) != Some('>') {
+            return Err(invalid());
+        }
+        let name = decode_name(&raw).ok_or_else(invalid)?;
+        let mut chars = name.chars();
+        let valid = chars.next().is_some_and(|c| is_name_char(c, true))
+            && chars.all(|c| is_name_char(c, false));
+        if !valid {
+            return Err(invalid());
+        }
+        self.pos += len + 1;
+        Ok(name)
+    }
+
     /// The name of a `(?<name>` group, after the `<`, up to and past `>`.
     fn group_name(&mut self) -> Result<(), String> {
-        let mut name = String::new();
-        loop {
-            match self.peek() {
-                Some('>') => break,
-                Some(c) if is_name_char(c, name.is_empty()) => {
-                    name.push(c);
-                    self.pos += 1;
-                }
-                _ => return Err("Invalid capture group name".to_string()),
-            }
-        }
-        self.pos += 1;
-        if name.is_empty() {
-            return Err("Invalid capture group name".to_string());
-        }
+        let name = self.read_name()?;
         if self.seen_names.contains(&name) {
             return Err("Duplicate capture group name".to_string());
         }
@@ -432,7 +441,8 @@ impl Parser {
                     self.pos += 1 + digits.len();
                     return Ok(self.backreference(n));
                 }
-                Ok(literal(self.char_escape()?))
+                let literal = literal(self.char_escape()?);
+                Ok(self.folded(literal))
             }
             'k' if self.has_named_groups => {
                 self.pos += 2;
@@ -440,15 +450,9 @@ impl Parser {
                     return Err("Invalid named reference".to_string());
                 }
                 self.pos += 1;
-                let name: String = self.chars[self.pos..]
-                    .iter()
-                    .take_while(|&&c| c != '>')
-                    .collect();
-                self.pos += name.chars().count();
-                if self.peek() != Some('>') {
-                    return Err("Invalid named reference".to_string());
-                }
-                self.pos += 1;
+                let name = self
+                    .read_name()
+                    .map_err(|_| "Invalid named reference".to_string())?;
                 let index = self
                     .names
                     .iter()
@@ -620,10 +624,28 @@ impl Parser {
             let second = self.class_atom()?;
             match (first, second) {
                 (ClassAtom::Char(a), ClassAtom::Char(b)) => {
-                    if a > b {
+                    // An astral character is two code units in JavaScript,
+                    // and only the one next to the `-` is in the range.
+                    let from = if a > 0xFFFF {
+                        0xDC00 + ((a - 0x10000) & 0x3FF)
+                    } else {
+                        a
+                    };
+                    let to = if b > 0xFFFF {
+                        0xD800 + ((b - 0x10000) >> 10)
+                    } else {
+                        b
+                    };
+                    if from > to {
                         return Err("Range out of order in character class".to_string());
                     }
-                    push_range(&mut members, a, b);
+                    if a > 0xFFFF {
+                        push_class_atom(&mut members, ClassAtom::Char(a));
+                    }
+                    push_range(&mut members, from, to);
+                    if b > 0xFFFF {
+                        push_class_atom(&mut members, ClassAtom::Char(b));
+                    }
                 }
                 // Annex B: a range with a class at either end is the two
                 // ends and a `-`.
@@ -660,6 +682,8 @@ impl Parser {
                 self.pos += 2;
                 Ok(ClassAtom::Char(0x08))
             }
+            // With named groups JavaScript reserves `\k`, in a class too.
+            'k' if self.has_named_groups => Err("Invalid escape".to_string()),
             'c' if !self
                 .peek_at(2)
                 .is_some_and(|l| l.is_ascii_alphanumeric() || l == '_') =>
@@ -674,6 +698,59 @@ impl Parser {
             }
         }
     }
+}
+
+/// A group name with its `\uXXXX` (a surrogate pair joined) and `\u{X}`
+/// escapes decoded, or `None` if an escape is malformed.
+fn decode_name(raw: &str) -> Option<String> {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut units: Vec<u32> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '\\' {
+            units.push(chars[i] as u32);
+            i += 1;
+            continue;
+        }
+        if chars.get(i + 1) != Some(&'u') {
+            return None;
+        }
+        if chars.get(i + 2) == Some(&'{') {
+            let hex: String = chars[i + 3..].iter().take_while(|&&c| c != '}').collect();
+            if chars.get(i + 3 + hex.chars().count()) != Some(&'}') {
+                return None;
+            }
+            units.push(
+                u32::from_str_radix(&hex, 16)
+                    .ok()
+                    .filter(|&u| u <= 0x10FFFF)?,
+            );
+            i += 3 + hex.chars().count() + 1;
+        } else {
+            let hex: String = chars.get(i + 2..i + 6)?.iter().collect();
+            if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            units.push(u32::from_str_radix(&hex, 16).ok()?);
+            i += 6;
+        }
+    }
+    let mut name = String::new();
+    let mut i = 0;
+    while i < units.len() {
+        let unit = units[i];
+        let next = units.get(i + 1).copied().unwrap_or(0);
+        if (0xD800..0xDC00).contains(&unit) && (0xDC00..0xE000).contains(&next) {
+            name.push(char::from_u32(
+                0x10000 + ((unit - 0xD800) << 10) + (next - 0xDC00),
+            )?);
+            i += 2;
+        } else {
+            name.push(char::from_u32(unit)?);
+            i += 1;
+        }
+    }
+    Some(name)
 }
 
 /// Whether `c` can be in a group name (at its start if `first`).

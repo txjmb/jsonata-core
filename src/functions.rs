@@ -116,18 +116,20 @@ pub mod string {
         pub fn is_match(&self, s: &str) -> Result<bool, FunctionError> {
             match self {
                 JsRegex::Linear(re) => Ok(re.is_match(s)),
-                JsRegex::Backtracking(_) => Ok(self.find_at(s, 0)?.is_some()),
+                JsRegex::Backtracking(_) => Ok(self.find_at(s, 0, true)?.is_some()),
             }
         }
 
-        /// The first match at or after byte `start`, with its groups.
+        /// The first match at or after byte `start`, with its groups unless
+        /// `bounds_only`, which leaves `groups` empty on the linear path.
         pub fn find_at<'s>(
             &self,
             s: &'s str,
             start: usize,
+            bounds_only: bool,
         ) -> Result<Option<Found<'s>>, FunctionError> {
             match self {
-                JsRegex::Linear(re) if re.captures_len() == 1 => {
+                JsRegex::Linear(re) if bounds_only || re.captures_len() == 1 => {
                     // Without groups only the bounds are needed, which the
                     // regex finds faster than its captures.
                     Ok(re.find_at(s, start).map(|m| Found {
@@ -996,7 +998,7 @@ pub mod string {
             // piece within `limit` is still looked for.
             let mut parts = Vec::new();
             if limit != Some(0) {
-                let mut matches = RegexMatches::new(&re, s);
+                let mut matches = RegexMatches::new(&re, s).bounds_only();
                 let mut current = matches.next_match()?;
                 let mut start = 0;
                 let mut count = 0;
@@ -1251,6 +1253,8 @@ pub mod string {
         first_from: usize,
         /// Whether to fill in each match's `utf16_span`.
         count_utf16: bool,
+        /// Whether only each match's bounds are needed, not its groups.
+        bounds_only: bool,
         /// The UTF-16 offset of byte `counted_to`, kept as the search moves on.
         counted_to: usize,
         utf16_index: usize,
@@ -1264,6 +1268,7 @@ pub mod string {
                 from: None,
                 first_from: 0,
                 count_utf16: false,
+                bounds_only: false,
                 counted_to: 0,
                 utf16_index: 0,
             }
@@ -1273,6 +1278,13 @@ pub mod string {
         /// string; only what is visible to an expression needs it.
         pub fn counting_utf16(mut self) -> Self {
             self.count_utf16 = true;
+            self
+        }
+
+        /// Leave each match's `groups` empty, which the linear regex finds
+        /// faster; for callers that only use the bounds.
+        pub fn bounds_only(mut self) -> Self {
+            self.bounds_only = true;
             self
         }
 
@@ -1309,7 +1321,7 @@ pub mod string {
                 Some(from) if from >= self.s.len() => return Ok(None),
                 Some(from) => from,
             };
-            let Some(found) = self.re.find_at(self.s, start)? else {
+            let Some(found) = self.re.find_at(self.s, start, self.bounds_only)? else {
                 return self.end();
             };
             if self.from.is_some() && found.start == found.end {

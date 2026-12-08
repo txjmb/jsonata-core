@@ -673,6 +673,56 @@
   {
    "expression": "$match(\"abcabc\", /(?<x>b)c/).index",
    "result": "[1,4]"
+  },
+  {
+   "expression": "$contains(\"K\", /(?=x)?\\113/i)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"K\", /\\113/i)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"k\", /(?<n>a)|[\\k]/)",
+   "result": {
+    "error": true
+   }
+  },
+  {
+   "expression": "$contains(\"aa\", /(?<\\u0061>a)\\k<a>/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"aa\", /(?<\\u{61}>a)\\k<a>/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"aa\", /(?<\\u{61>a)/)",
+   "result": {
+    "error": true
+   }
+  },
+  {
+   "expression": "$match(\"ab\", /(?<=\\1(a))b/).match",
+   "result": "undefined"
+  },
+  {
+   "expression": "$contains(\"😃\", /[😀-😏]/)",
+   "result": {
+    "error": true
+   }
+  },
+  {
+   "expression": "$split(\"a,b,c\", /(,)/)",
+   "result": "[\"a\",\"b\",\"c\"]"
+  },
+  {
+   "expression": "$contains(\"￿\", /[😀-￿]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"b\", /[a-😀]/)",
+   "result": "true"
   }
  ]
 }

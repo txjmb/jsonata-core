@@ -184,6 +184,18 @@ const EXPRESSIONS = [
   "$replace(\"2024-05-06\", /(\\d+)-(\\d+)-(\\d+)/, \"$3/$2/$1\")",
   "$replace(\"aXbX\", /X(?!$)/, \"-\")",
   "$match(\"abcabc\", /(?<x>b)c/).index",
+  // Found in code review
+  "$contains(\"\u212a\", /(?=x)?\\113/i)",
+  "$contains(\"\u212a\", /\\113/i)",
+  "$contains(\"k\", /(?<n>a)|[\\k]/)",
+  "$contains(\"aa\", /(?<\\u0061>a)\\k<a>/)",
+  "$contains(\"aa\", /(?<\\u{61}>a)\\k<a>/)",
+  "$contains(\"aa\", /(?<\\u{61>a)/)",
+  "$match(\"ab\", /(?<=\\1(a))b/).match",
+  "$contains(\"\ud83d\ude03\", /[\ud83d\ude00-\ud83d\ude0f]/)",
+  "$split(\"a,b,c\", /(,)/)",
+  "$contains(\"\uffff\", /[\ud83d\ude00-\uffff]/)",
+  "$contains(\"b\", /[a-\ud83d\ude00]/)",
 ];
 
 async function main() {

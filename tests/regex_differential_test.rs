@@ -27,6 +27,10 @@ const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
         "a group in a repeated group keeps its previous iteration's text, where JavaScript clears it",
     ),
     (
+        r#"$match("ab", /(?<=\1(a))b/).match"#,
+        "JavaScript reads a look-behind right to left, so a group to the right of its backreference is set first",
+    ),
+    (
         r#"$match("😀", /./).match"#,
         "JavaScript matches UTF-16 code units, so `.` takes half of an astral character",
     ),
@@ -148,6 +152,17 @@ fn backtracking_limit_does_not_trip_on_long_input() {
 fn runaway_pattern_is_an_error() {
     let data = JValue::from(serde_json::json!({ "x": "x".repeat(30) }));
     let src = r#"$contains(x, /(?=(x+x+)+y)\1/)"#;
+    let result = Expression::compile(src).unwrap().evaluate(&data);
+    assert!(result.is_err(), "{result:?}");
+}
+
+/// fancy-regex keeps at most a million positions to backtrack to, so a
+/// repetition that long through look-around is an error, not a crash.
+/// jsonata-js returns `true` (see docs/compatibility.md).
+#[test]
+fn very_long_backtracking_repetition_is_an_error() {
+    let data = JValue::from(serde_json::json!({ "s": "a".repeat(1_500_000) + "END" }));
+    let src = r#"$contains(s, /^(?:(?!END).)*END/)"#;
     let result = Expression::compile(src).unwrap().evaluate(&data);
     assert!(result.is_err(), "{result:?}");
 }
