@@ -172,14 +172,12 @@ pub mod string {
                 .char_indices()
                 .map(|(i, _)| start + i)
                 .chain(std::iter::once(s.len()));
-            for (n, position) in positions.enumerate() {
+            for position in positions {
                 // The positions together can take a long time on a long
                 // string (as in JavaScript), and no evaluator node runs in
                 // between, so check the evaluation's timeout and cancel token
                 // here.
-                if n % 8 == 0 {
-                    check_regex_interrupt()?;
-                }
+                check_regex_interrupt()?;
                 let input = fancy_regex::RegexInput::new(s)
                     .from_pos(position)
                     .anchored(true);
@@ -195,8 +193,13 @@ pub mod string {
     /// evaluation's cancel token and timeout deadline. A regex builtin has no
     /// evaluator options in reach, so an evaluation installs them for its
     /// length with `RegexInterruptScope`.
+    #[derive(Clone, Default)]
     struct RegexInterrupt {
-        cancel: Option<crate::evaluator::CancelToken>,
+        /// The token of each evaluation in progress on this thread (an
+        /// outer one and any nested in a host function), all of which stop
+        /// the search.
+        cancel: Vec<crate::evaluator::CancelToken>,
+        /// The earliest deadline among them, with its `timeout_ms`.
         deadline: Option<(std::time::Instant, u64)>,
     }
 
@@ -206,8 +209,9 @@ pub mod string {
     }
 
     /// Makes an evaluation's cancel token and timeout reach the regex
-    /// fallback until dropped, when those of an enclosing evaluation (a host
-    /// function evaluating an expression) come back.
+    /// fallback until dropped. An evaluation nested in another (a host
+    /// function evaluating an expression) adds its own to the enclosing
+    /// one's, which is still running.
     pub(crate) struct RegexInterruptScope(Option<RegexInterrupt>);
 
     impl RegexInterruptScope {
@@ -215,18 +219,25 @@ pub mod string {
             options: &crate::evaluator::EvaluatorOptions,
             start_time: Option<std::time::Instant>,
         ) -> Option<Self> {
-            let interrupt = (options.cancel.is_some() || options.timeout_ms.is_some()).then(|| {
-                RegexInterrupt {
-                    cancel: options.cancel.clone(),
-                    deadline: start_time.zip(options.timeout_ms),
-                }
-            });
-            // Replaced even with none, so a nested evaluation sees only its
-            // own limits.
-            let previous = REGEX_INTERRUPT.with(|i| i.replace(interrupt));
-            if previous.is_none() && REGEX_INTERRUPT.with(|i| i.borrow().is_none()) {
+            let deadline = start_time
+                .zip(options.timeout_ms)
+                .map(|(start, timeout_ms)| {
+                    (
+                        start + std::time::Duration::from_millis(timeout_ms),
+                        timeout_ms,
+                    )
+                });
+            if options.cancel.is_none() && deadline.is_none() {
                 return None;
             }
+            let previous = REGEX_INTERRUPT.with(|i| i.borrow().clone());
+            let mut interrupt = previous.clone().unwrap_or_default();
+            interrupt.cancel.extend(options.cancel.clone());
+            interrupt.deadline = match (interrupt.deadline, deadline) {
+                (Some(outer), Some(own)) => Some(if own.0 < outer.0 { own } else { outer }),
+                (outer, own) => outer.or(own),
+            };
+            REGEX_INTERRUPT.with(|i| *i.borrow_mut() = Some(interrupt));
             Some(RegexInterruptScope(previous))
         }
     }
@@ -242,16 +253,13 @@ pub mod string {
     /// of time, with the evaluator's messages.
     fn check_regex_interrupt() -> Result<(), FunctionError> {
         REGEX_INTERRUPT.with(|i| match &*i.borrow() {
+            Some(RegexInterrupt { cancel, .. }) if cancel.iter().any(|t| t.is_cancelled()) => Err(
+                FunctionError::RuntimeError("U1003: Evaluation cancelled".to_string()),
+            ),
             Some(RegexInterrupt {
-                cancel: Some(token),
+                deadline: Some((deadline, timeout_ms)),
                 ..
-            }) if token.is_cancelled() => Err(FunctionError::RuntimeError(
-                "U1003: Evaluation cancelled".to_string(),
-            )),
-            Some(RegexInterrupt {
-                deadline: Some((start, timeout_ms)),
-                ..
-            }) if start.elapsed().as_millis() as u64 > *timeout_ms => {
+            }) if std::time::Instant::now() > *deadline => {
                 Err(FunctionError::RuntimeError(format!(
                     "D1012: Evaluation timeout after {timeout_ms} milliseconds. Check for infinite loop"
                 )))
