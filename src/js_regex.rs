@@ -11,12 +11,14 @@
 //! escaped and each construct spelled as the target crate reads it.
 //!
 //! Shortcut: a JavaScript pattern is matched by UTF-16 code units and these
-//! crates match by character. Here a pattern matches an astral character
-//! (such as an emoji) only where JavaScript's would match both of its code
-//! units: `.` and `[^a]` match it whole, where JavaScript can stop after the
-//! first unit, and a lone surrogate (`\uD83D`), which can match half of one
-//! in JavaScript, matches nothing. A quantifier after an astral character
-//! repeats the whole character. Upgrade if a pattern needs the difference.
+//! crates match by character, so where JavaScript would match one half of
+//! an astral character (such as an emoji), the whole character is matched
+//! here, or nothing: `.` and `[^a]` take it whole, a class with either of
+//! its units takes it whole (see `ClassSet::render`), and a quantifier
+//! after one repeats the whole character. Searching, stripping and
+//! counting emoji agree with JavaScript; a pattern that expects to stop
+//! between the two halves does not. Upgrade if a pattern needs the
+//! difference.
 
 /// Which crate the translation is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -212,8 +214,17 @@ impl Parser {
                 return Err("Nothing to repeat".to_string())
             }
             '[' => {
-                let class = self.class()?;
-                self.folded(class)
+                let set = self.class_set()?;
+                let pair = match &set {
+                    set if !set.negated && set.bmp.is_empty() && set.lows.is_empty() => {
+                        self.surrogate_pair(&set.highs)
+                    }
+                    _ => None,
+                };
+                match pair {
+                    Some(pair) => pair,
+                    None => self.folded(set.render()),
+                }
             }
             '.' => {
                 self.pos += 1;
@@ -466,8 +477,14 @@ impl Parser {
                 Ok(literal('\\' as u32))
             }
             _ => {
-                let literal = self.code_unit_literal()?;
-                Ok(self.folded(literal))
+                let unit = self.char_escape()?;
+                let unit = self.join_surrogates(unit);
+                if (0xD800..0xDC00).contains(&unit) {
+                    if let Some(pair) = self.surrogate_pair(&[(unit, unit)]) {
+                        return Ok(pair);
+                    }
+                }
+                Ok(self.folded(literal(unit)))
             }
         }
     }
@@ -512,13 +529,6 @@ impl Parser {
             (false, false) => format!("[{}]", members),
             (false, true) => format!("[^{}]", members),
         })
-    }
-
-    /// A character escape at the `\`, outside a class, written as a
-    /// literal, joining a `\uD83D\uDE00` surrogate pair into its character.
-    fn code_unit_literal(&mut self) -> Result<String, String> {
-        let unit = self.char_escape()?;
-        Ok(literal(self.join_surrogates(unit)))
     }
 
     fn join_surrogates(&mut self, unit: u32) -> u32 {
@@ -594,21 +604,16 @@ impl Parser {
         Ok(unit)
     }
 
-    fn class(&mut self) -> Result<String, String> {
+    /// A bracketed class at the `[`, read into its members.
+    fn class_set(&mut self) -> Result<ClassSet, String> {
         self.pos += 1;
-        let negated = self.peek() == Some('^');
-        if negated {
+        let mut set = ClassSet {
+            negated: self.peek() == Some('^'),
+            ..ClassSet::default()
+        };
+        if set.negated {
             self.pos += 1;
         }
-        if self.peek() == Some(']') {
-            self.pos += 1;
-            return Ok(if negated {
-                r"[\x00-\x{10FFFF}]".to_string()
-            } else {
-                NOTHING.to_string()
-            });
-        }
-        let mut members = String::new();
         loop {
             let first = match self.peek() {
                 None => return Err("Unterminated character class".to_string()),
@@ -617,7 +622,7 @@ impl Parser {
             };
             let is_range = self.peek() == Some('-') && !matches!(self.peek_at(1), None | Some(']'));
             if !is_range {
-                push_class_atom(&mut members, first, negated);
+                set.push_atom(first);
                 continue;
             }
             self.pos += 1;
@@ -625,46 +630,64 @@ impl Parser {
             match (first, second) {
                 (ClassAtom::Char(a), ClassAtom::Char(b)) => {
                     // An astral character is two code units in JavaScript,
-                    // and only the one next to the `-` is in the range.
-                    let from = if a > 0xFFFF {
-                        0xDC00 + ((a - 0x10000) & 0x3FF)
-                    } else {
-                        a
-                    };
-                    let to = if b > 0xFFFF {
-                        0xD800 + ((b - 0x10000) >> 10)
-                    } else {
-                        b
-                    };
+                    // and only the one next to the `-` ends the range; the
+                    // other is a member on its own.
+                    let (from, to) = (low_unit(a), high_unit(b));
                     if from > to {
                         return Err("Range out of order in character class".to_string());
                     }
-                    // The units on either side of the range are members
-                    // too, so an astral end is matched whole.
                     if a > 0xFFFF {
-                        push_class_atom(&mut members, ClassAtom::Char(a), negated);
+                        set.push_atom(ClassAtom::Char(high_unit(a)));
                     }
-                    push_range(&mut members, from, to, negated);
+                    set.push_range(from, to);
                     if b > 0xFFFF {
-                        push_class_atom(&mut members, ClassAtom::Char(b), negated);
+                        set.push_atom(ClassAtom::Char(low_unit(b)));
                     }
                 }
                 // Annex B: a range with a class at either end is the two
                 // ends and a `-`.
                 (first, second) => {
-                    push_class_atom(&mut members, first, negated);
-                    members.push_str(&literal('-' as u32));
-                    push_class_atom(&mut members, second, negated);
+                    set.push_atom(first);
+                    set.push_atom(ClassAtom::Char('-' as u32));
+                    set.push_atom(second);
                 }
             }
         }
         self.pos += 1;
-        if members.is_empty() {
-            // Only low surrogates (or high ones in a negated class), which
-            // add nothing here.
-            members.push_str(NOTHING);
+        Ok(set)
+    }
+
+    /// After an atom that matches only high surrogates (`highs`), with no
+    /// quantifier: if an atom that matches only low surrogates follows,
+    /// also without a quantifier, the two read together as the astral
+    /// characters they encode (`\uD83D[\uDE00-\uDE4F]`,
+    /// `[\uD800-\uDBFF][\uDC00-\uDFFF]`), consumed and returned as a class.
+    fn surrogate_pair(&mut self, highs: &[(u32, u32)]) -> Option<String> {
+        if self.at_quantifier() {
+            return None;
         }
-        Ok(format!("[{}{}]", if negated { "^" } else { "" }, members))
+        let save = self.pos;
+        let lows = if self.peek() == Some('[') {
+            match self.class_set() {
+                Ok(set) if !set.negated && set.bmp.is_empty() && set.highs.is_empty() => {
+                    Some(set.lows)
+                }
+                _ => None,
+            }
+        } else {
+            self.hex_escape('u', 4)
+                .filter(|unit| (0xDC00..0xE000).contains(unit))
+                .map(|unit| vec![(unit, unit)])
+        };
+        match lows {
+            Some(lows) if !lows.is_empty() && !self.at_quantifier() => {
+                Some(format!("[{}]", astral_pairs(highs, &lows)))
+            }
+            _ => {
+                self.pos = save;
+                None
+            }
+        }
     }
 
     fn class_atom(&mut self) -> Result<ClassAtom, String> {
@@ -778,23 +801,74 @@ fn is_surrogate(unit: u32) -> bool {
     (0xD800..0xE000).contains(&unit)
 }
 
-/// The astral characters whose high surrogates are `from..=to`, as a class
-/// range.
-fn astral_block(from: u32, to: u32) -> String {
-    format!(
-        r"\x{{{:X}}}-\x{{{:X}}}",
-        0x10000 + ((from - 0xD800) << 10),
-        0x10000 + ((to - 0xD800) << 10) + 0x3FF
-    )
+/// The high surrogate of an astral character, or a code unit itself.
+fn high_unit(c: u32) -> u32 {
+    if c > 0xFFFF {
+        0xD800 + ((c - 0x10000) >> 10)
+    } else {
+        c
+    }
+}
+
+/// The low surrogate of an astral character, or a code unit itself.
+fn low_unit(c: u32) -> u32 {
+    if c > 0xFFFF {
+        0xDC00 + ((c - 0x10000) & 0x3FF)
+    } else {
+        c
+    }
+}
+
+fn astral(high: u32, low: u32) -> u32 {
+    0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)
+}
+
+fn class_range(from: u32, to: u32) -> String {
+    format!(r"\x{{{:X}}}-\x{{{:X}}}", from, to)
+}
+
+/// The astral characters made of a high surrogate in `highs` and a low one
+/// in `lows`, as class members.
+fn astral_pairs(highs: &[(u32, u32)], lows: &[(u32, u32)]) -> String {
+    let mut out = String::new();
+    if covers_all_lows(lows) {
+        for &(from, to) in highs {
+            out.push_str(&class_range(astral(from, 0xDC00), astral(to, 0xDFFF)));
+        }
+        return out;
+    }
+    for &(from, to) in highs {
+        for high in from..=to {
+            for &(low_from, low_to) in lows {
+                out.push_str(&class_range(astral(high, low_from), astral(high, low_to)));
+            }
+        }
+    }
+    out
+}
+
+fn covers_all_lows(lows: &[(u32, u32)]) -> bool {
+    let mut sorted = lows.to_vec();
+    sorted.sort_unstable();
+    let mut next = 0xDC00;
+    for (from, to) in sorted {
+        if from > next {
+            return false;
+        }
+        next = next.max(to + 1);
+    }
+    next > 0xDFFF
 }
 
 /// One code point as a literal for either crate: ASCII letters, digits and
 /// `_`, and printable non-ASCII characters as they are, anything else as a
 /// `\x{…}` escape, which neither crate gives another meaning. A lone
-/// surrogate matches nothing (see `push_range`).
+/// surrogate is the class of just it (see `ClassSet`).
 fn literal(unit: u32) -> String {
     if is_surrogate(unit) {
-        return NOTHING.to_string();
+        let mut set = ClassSet::default();
+        set.push_atom(ClassAtom::Char(unit));
+        return set.render();
     }
     let c = char::from_u32(unit).expect("not a surrogate");
     if c.is_ascii_alphanumeric()
@@ -807,44 +881,74 @@ fn literal(unit: u32) -> String {
     }
 }
 
-/// A class member. JavaScript's class holds code units, and an astral
-/// character is two of them. Here a class matches an astral character
-/// only where JavaScript's would match both of its code units: so a
-/// negated class leaves out every astral character that has either unit
-/// among the members (see `push_range`).
-fn push_class_atom(members: &mut String, atom: ClassAtom, negated: bool) {
-    match atom {
-        ClassAtom::Char(unit) if is_surrogate(unit) => push_range(members, unit, unit, negated),
-        ClassAtom::Char(unit) if unit > 0xFFFF => {
-            members.push_str(&literal(unit));
-            if negated {
-                let high = 0xD800 + ((unit - 0x10000) >> 10);
-                members.push_str(&astral_block(high, high));
-            }
-        }
-        ClassAtom::Char(unit) => members.push_str(&literal(unit)),
-        ClassAtom::Set(set) => members.push_str(&set),
-    }
+/// The members of a bracketed class. JavaScript's class holds UTF-16 code
+/// units, and an astral character is two of them, so surrogates are kept
+/// apart and turned into astral characters when the class is written out.
+#[derive(Default)]
+struct ClassSet {
+    negated: bool,
+    /// Members that are characters, written out.
+    bmp: String,
+    highs: Vec<(u32, u32)>,
+    lows: Vec<(u32, u32)>,
 }
 
-/// The range `a-b` of code units as class members. Surrogates are not
-/// characters, so they stand for the astral characters they encode: in a
-/// class that is not negated, those with both units in the range (so the
-/// range must hold every low surrogate); in a negated class, those with
-/// either unit in it.
-fn push_range(members: &mut String, a: u32, b: u32, negated: bool) {
-    let mut write = |range: String| members.push_str(&range);
-    if a <= b.min(0xD7FF) {
-        write(format!(r"\x{{{:X}}}-\x{{{:X}}}", a, b.min(0xD7FF)));
+impl ClassSet {
+    fn push_atom(&mut self, atom: ClassAtom) {
+        match atom {
+            ClassAtom::Char(unit) if unit > 0xFFFF => {
+                self.push_range(high_unit(unit), high_unit(unit));
+                self.push_range(low_unit(unit), low_unit(unit));
+            }
+            ClassAtom::Char(unit) => self.push_range(unit, unit),
+            ClassAtom::Set(set) => self.bmp.push_str(&set),
+        }
     }
-    let all_lows = a <= 0xDC00 && b >= 0xDFFF;
-    let (high_from, high_to) = (a.max(0xD800), b.min(0xDBFF));
-    if negated && all_lows {
-        write(astral_block(0xD800, 0xDBFF));
-    } else if high_from <= high_to && (negated || all_lows) {
-        write(astral_block(high_from, high_to));
+
+    /// The code units `a..=b`.
+    fn push_range(&mut self, a: u32, b: u32) {
+        let part = |from: u32, to: u32| (from <= to).then_some((from, to));
+        if let Some((from, to)) = part(a, b.min(0xD7FF)) {
+            if from == to {
+                self.bmp.push_str(&literal(from));
+            } else {
+                self.bmp.push_str(&class_range(from, to));
+            }
+        }
+        if let Some(range) = part(a.max(0xD800), b.min(0xDBFF)) {
+            self.highs.push(range);
+        }
+        if let Some(range) = part(a.max(0xDC00), b.min(0xDFFF)) {
+            self.lows.push(range);
+        }
+        if let Some(range) = part(a.max(0xE000), b) {
+            self.bmp.push_str(&class_range(range.0, range.1));
+        }
     }
-    if a.max(0xE000) <= b {
-        write(format!(r"\x{{{:X}}}-\x{{{:X}}}", a.max(0xE000), b));
+
+    /// The class as a pattern. An astral character is in the class when
+    /// JavaScript's would match either of its code units, so the class
+    /// still finds and replaces it (`[\uD800-\uDFFF]` strips emoji); a
+    /// negated class leaves it out only when both units are members. Here
+    /// the whole character is matched, not half of it. A low surrogate
+    /// alone in a class that is not negated matches nothing here.
+    fn render(&self) -> String {
+        let astral = if self.negated {
+            astral_pairs(&self.highs, &self.lows)
+        } else if covers_all_lows(&self.lows) {
+            class_range(0x10000, 0x10FFFF)
+        } else {
+            self.highs
+                .iter()
+                .map(|&(from, to)| class_range(astral(from, 0xDC00), astral(to, 0xDFFF)))
+                .collect()
+        };
+        match (self.negated, self.bmp.is_empty() && astral.is_empty()) {
+            (false, true) => NOTHING.to_string(),
+            (true, true) => r"[\x00-\x{10FFFF}]".to_string(),
+            (negated, false) => {
+                format!("[{}{}{}]", if negated { "^" } else { "" }, self.bmp, astral)
+            }
+        }
     }
 }

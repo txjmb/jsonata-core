@@ -81,9 +81,12 @@ pattern JavaScript rejects is an error here too. `tests/fixtures/regex_different
 Differences that remain, each listed in `tests/regex_differential_test.rs`:
 
 - JavaScript matches UTF-16 code units, and an emoji or other astral character is two of them.
-  Here a pattern matches an astral character only where JavaScript's would match both of its
-  units. So `/^.$/` matches `"😀"` here (JavaScript needs `/^..$/`), and a lone surrogate
-  such as `\uD83D`, which JavaScript can match against half of an emoji, matches nothing.
+  Here a match takes the whole character where JavaScript would take one half. So `.`,
+  `[^a]` and a class holding a surrogate (`[\uD800-\uDFFF]`) find, strip and count emoji as in
+  jsonata-js, and `\uD83D[\uDE00-\uDE4F]` matches the emoji it spells. But `/^.$/` matches
+  `"😀"` here (JavaScript needs `/^..$/`), `$match` gives the whole emoji where JavaScript
+  gives half, and a lone surrogate followed by more pattern (`/\uD83Dx/`) can match here
+  where it can't in JavaScript.
 - With the `m` flag and no look-around, `^` and `$` treat `\r` as a line break, but not U+2028
   or U+2029, and don't match between `\r` and `\n`.
 - A group inside a repeated group keeps its text from the previous iteration, where

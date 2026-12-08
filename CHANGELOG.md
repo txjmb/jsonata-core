@@ -46,9 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A backreference to a group that didn't take part matches the empty string, a quantified
     look-ahead (`/a(?=b)*/`) is accepted, and the `i` flag folds case JavaScript's way on the
     look-around path too.
-  - A class range with an emoji at one end (`[😀-😏]`) is checked by UTF-16 code units, so it
-    is out of order as in JavaScript, and `[^\u0000-\uFFFF]` no longer matches an emoji. A
-    group name can hold `\u` escapes.
+  - Surrogate escapes work as they do in JavaScript for finding and stripping emoji:
+    `[\uD800-\uDFFF]`, `[\uD800-\uDBFF][\uDC00-\uDFFF]` and `\uD83D[\uDE00-\uDE4F]` match
+    emoji, and `[^\u0000-\uFFFF]` doesn't. A match takes the whole emoji where JavaScript
+    would take half of it. A class range with an emoji at one end (`[😀-😏]`) is out of order,
+    as in JavaScript, and a group name can hold `\u` escapes.
   - The remaining differences are listed in [Compatibility](docs/compatibility.md#regular-expressions).
 
 - **`[]` and `[^]` in a regex mean what they mean in jsonata-js**: `[]` is a class that
