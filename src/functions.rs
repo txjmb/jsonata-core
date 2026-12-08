@@ -854,8 +854,10 @@ pub mod string {
 
     /// Append the JSON string literal (quotes and escapes included) for `s`.
     fn write_json_escaped(s: &str, out: &mut String) {
-        // serde_json's string escaping is JSON.stringify's.
-        out.push_str(&serde_json::to_string(s).expect("string serialization is infallible"));
+        // serde_json's string escaping is JSON.stringify's, apart from an
+        // unpaired surrogate, which JSON.stringify writes as `\udXXX`.
+        let json = serde_json::to_string(s).expect("string serialization is infallible");
+        out.push_str(&crate::surrogate::escape_in_json(json));
     }
 
     /// $length() - Get string length with proper Unicode support
@@ -1186,7 +1188,7 @@ pub mod string {
         let mut chars = text
             .chars()
             .take_while(|c| {
-                units += c.len_utf16();
+                units += crate::surrogate::len_utf16(*c);
                 units <= max_len
             })
             .skip_while(|c| is_js_whitespace(*c))
@@ -1307,7 +1309,7 @@ pub mod string {
                     byte = i;
                     break;
                 }
-                units += c.len_utf16();
+                units += crate::surrogate::len_utf16(c);
             }
             if units < from {
                 return None;
@@ -1339,9 +1341,12 @@ pub mod string {
             let text = &self.s[found.start..found.end];
             self.from = Some(found.end);
             let utf16_span = self.count_utf16.then(|| {
-                self.utf16_index += self.s[self.counted_to..found.start].encode_utf16().count();
+                // A stand-in for an unpaired surrogate is one unit, as the
+                // surrogate is in jsonata-js.
+                self.utf16_index +=
+                    crate::surrogate::utf16_len(&self.s[self.counted_to..found.start]);
                 self.counted_to = found.start;
-                let end = self.utf16_index + text.encode_utf16().count();
+                let end = self.utf16_index + crate::surrogate::utf16_len(text);
                 (self.utf16_index, end)
             });
             Ok(Some(RegexMatch {
@@ -2804,7 +2809,10 @@ pub mod encoding {
     }
 
     pub fn base64encode(s: &str) -> Result<JValue, FunctionError> {
-        let encoded = general_purpose::STANDARD.encode(s.as_bytes());
+        // An unpaired surrogate has no UTF-8 form; encode it as U+FFFD, as a
+        // JavaScript UTF-8 encoder does.
+        let text = crate::surrogate::replace_lone_surrogates(s);
+        let encoded = general_purpose::STANDARD.encode(text.as_bytes());
         Ok(JValue::string(encoded))
     }
 
@@ -2855,8 +2863,22 @@ pub mod encoding {
     /// $encodeUrlComponent(string) - Encode URL component, as jsonata-js
     /// does with `encodeURIComponent`
     pub fn encode_url_component(s: &str) -> Result<JValue, FunctionError> {
+        unpaired_surrogate_is_malformed_url(s, "encodeUrlComponent")?;
         let encoded = percent_encoding::utf8_percent_encode(s, URI_COMPONENT).to_string();
         Ok(JValue::string(encoded))
+    }
+
+    /// JavaScript's `encodeURI` and `encodeURIComponent` throw on an unpaired
+    /// surrogate, which jsonata-js reports as D3140.
+    fn unpaired_surrogate_is_malformed_url(s: &str, function: &str) -> Result<(), FunctionError> {
+        if crate::surrogate::contains_lone_surrogate(s) {
+            return Err(FunctionError::RuntimeError(format!(
+                "D3140: Malformed URL passed to ${}(): \"{}\"",
+                function,
+                crate::surrogate::escape_lone_surrogates(s)
+            )));
+        }
+        Ok(())
     }
 
     /// $decodeUrlComponent(string) - Decode URL component
@@ -2875,6 +2897,7 @@ pub mod encoding {
     /// $encodeUrl(string) - Encode a full URL, as jsonata-js does with
     /// `encodeURI`, keeping the characters of its structure
     pub fn encode_url(s: &str) -> Result<JValue, FunctionError> {
+        unpaired_surrogate_is_malformed_url(s, "encodeUrl")?;
         let encoded = percent_encoding::utf8_percent_encode(s, URI).to_string();
         Ok(JValue::string(encoded))
     }

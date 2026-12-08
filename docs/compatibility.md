@@ -9,8 +9,8 @@ jsonatapy includes a comprehensive test adapter that runs the complete reference
 ### Reference Test Suite
 
 - **Total Tests**: 2013
-- **Passing**: 2006 (all but the known divergences)
-- **Known divergences**: 7, all jsonata-js 2.3.2 cases built on an unpaired surrogate such as `'\uD800'`, which a Rust string (and so a jsonatapy expression or value) cannot hold; we reject the escape with S0104 at parse time (see also [Known differences outside the reference suite](#known-differences-outside-the-reference-suite) for closure shapes the suite does not cover). `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` is the registry; entries there are strict `xfail`, so one that starts passing fails the suite until it is removed
+- **Passing**: 2013 (100%)
+- **Known divergences**: 0, none in the suite (see [Known differences outside the reference suite](#known-differences-outside-the-reference-suite) for closure shapes the suite does not cover). `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` is the registry; entries there are strict `xfail`, so one that starts passing fails the suite until it is removed
 - **Source**: Official jsonata-js repository (v2.3.2) at `tests/jsonata-js/`
 
 ### Checks written in JavaScript
@@ -65,9 +65,24 @@ Some path and evaluation-order shapes differ too:
 (Data for these rows: `{"x":[1,2],"acct":{"o":[{"id":1}]}}`.)
 
 A `\u` escape that is half of a surrogate pair, with no other half after it (`"\ud83d"`, or
-`«\ud83d»` in a template string), is S0104 here. jsonata-js keeps the lone half in its string,
-which a Rust string cannot hold. A pair written as two escapes (`"\ud83d\ude00"`) is one
-character in both.
+`«\ud83d»` in a template string), is kept as one character, as in jsonata-js, so `$length`,
+`$substring` and `$pad` count it the same way. A Rust string cannot hold half a pair, so the
+engine holds a stand-in character for it (one of U+10F800 to U+10FFFF, at the top of plane 16
+private use) and turns it back into the surrogate in a Python `str` and in JSON output, where it
+is written as `\udXXX` as `JSON.stringify` writes it. What differs:
+
+- Joining two halves (`'\ud83d' & '\ude00'`) gives two characters inside the evaluation, where
+  jsonata-js gives one (`$length` is 2, not 1). The output is the same single character.
+- A half sorts after every other character, where jsonata-js compares UTF-16 units.
+- A character from U+10F800 to U+10FFFF already in the data or the expression is taken for a
+  stand-in, and comes out as a surrogate.
+- `$base64encode` encodes a half as U+FFFD in UTF-8, consistent with how it encodes all text here.
+- Input data, bindings or a host function result holding half a pair (a Python `str` can) is
+  rejected with a `ValueError` naming it, and so is a Python `str` expression holding one
+  unescaped. Write it as a `\u` escape in the expression instead. The Rust and Python CLIs print
+  it as U+FFFD with `-r`.
+- Rust callers see the stand-in in `JValue::String`; `jsonata_core::surrogate` has `to_utf16`,
+  `contains_lone_surrogate` and `replace_lone_surrogates` to handle it.
 
 ### Regular expressions
 
@@ -111,7 +126,7 @@ Differences that remain, each listed in `tests/regex_differential_test.rs`:
 uv run pytest tests/python/test_reference_suite.py
 ```
 
-Results show 2006/2013 of the suite passing against the reference JSONata implementation.
+Results show 2013/2013 of the suite passing against the reference JSONata implementation.
 
 Two of those pass only because *something* was raised, not because the error code was
 compared — our message for them carries no code for the suite to check. `UNVERIFIED_ERROR_CEILING`

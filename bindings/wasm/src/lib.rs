@@ -76,7 +76,7 @@ impl Expression {
     pub fn new(source: &str) -> Result<Expression, JsError> {
         Inner::compile(source)
             .map(|inner| Expression { inner })
-            .map_err(|e| JsError::new(&e.to_string()))
+            .map_err(|e| js_error(&e.to_string()))
     }
 
     /// Evaluate against `input` and return the result as JSON text, or
@@ -87,7 +87,7 @@ impl Expression {
         let result = self
             .inner
             .evaluate(&input.value)
-            .map_err(|e| JsError::new(&e.to_string()))?;
+            .map_err(|e| js_error(&e.to_string()))?;
         to_json(&result, pretty).map_err(|e| JsError::new(&e))
     }
 
@@ -99,7 +99,7 @@ impl Expression {
         for _ in 0..iterations {
             self.inner
                 .evaluate(&input.value)
-                .map_err(|e| JsError::new(&e.to_string()))?;
+                .map_err(|e| js_error(&e.to_string()))?;
         }
         Ok(iterations)
     }
@@ -225,4 +225,20 @@ mod tests {
     fn functions_serialise_as_empty_string() {
         assert_eq!(eval("function($x){$x}", "{}").as_deref(), Some("\"\""));
     }
+}
+
+/// A JavaScript error for `message`, an unpaired surrogate in a quoted
+/// string shown as `\udXXX` rather than its stand-in (U+10F800 + unit -
+/// 0xD800; see `jsonata_core::surrogate`). Written out here rather than
+/// calling that module because the playground builds this crate against
+/// older jsonata-core releases too, which don't have it.
+fn js_error(message: &str) -> JsError {
+    let mut shown = String::with_capacity(message.len());
+    for c in message.chars() {
+        match c as u32 {
+            cp @ 0x10F800.. => shown.push_str(&format!("\\u{:04x}", cp - 0x10F800 + 0xD800)),
+            _ => shown.push(c),
+        }
+    }
+    JsError::new(&shown)
 }

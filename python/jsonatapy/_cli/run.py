@@ -195,7 +195,9 @@ def print_result(result_json: str, compact: bool, raw_output: bool) -> None:
     value = json.loads(result_json)
 
     if raw_output and isinstance(value, str):
-        print(value)
+        # An unpaired surrogate has no UTF-8 form: print it as U+FFFD, as
+        # Node (and the Rust CLI) do, instead of failing to encode it.
+        print(value.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace"))
         return
 
     if compact:

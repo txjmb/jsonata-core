@@ -77,7 +77,7 @@ See [CLI reference](cli.md) for the full flag/exit-code contract.
 
 ## Performance highlights
 
-- **2006/2013** JSONata reference tests passing
+- **2013/2013** JSONata reference tests passing
 - **~6x faster on average** than the JavaScript reference implementation — up to ~16x for pure
   expression workloads (strings, conditionals)
 - **~40x faster** than jsonata-rs on pure-Rust Criterion benchmarks (no Python overhead)

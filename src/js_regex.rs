@@ -892,6 +892,19 @@ fn class_range(from: u32, to: u32) -> String {
     format!(r"\x{{{:X}}}-\x{{{:X}}}", from, to)
 }
 
+/// The astral characters `from..=to` as a class member, leaving out the
+/// stand-ins for unpaired surrogates (see `crate::surrogate`), which are not
+/// astral characters in jsonata-js. Empty when nothing is left.
+fn astral_range(from: u32, to: u32) -> String {
+    let last_astral = crate::surrogate::stand_in(0xD800) as u32 - 1;
+    let to = to.min(last_astral);
+    if from > to {
+        String::new()
+    } else {
+        class_range(from, to)
+    }
+}
+
 /// The astral characters made of a high surrogate in `highs` and a low one
 /// in `lows`, as class members.
 fn astral_pairs(highs: &[(u32, u32)], lows: &[(u32, u32)]) -> String {
@@ -903,7 +916,7 @@ fn astral_pairs(highs: &[(u32, u32)], lows: &[(u32, u32)]) -> String {
     let mut out = String::new();
     if covers_all_lows(lows) {
         for &(from, to) in highs {
-            out.push_str(&class_range(astral(from, 0xDC00), astral(to, 0xDFFF)));
+            out.push_str(&astral_range(astral(from, 0xDC00), astral(to, 0xDFFF)));
         }
         return out;
     }
@@ -914,7 +927,7 @@ fn astral_pairs(highs: &[(u32, u32)], lows: &[(u32, u32)]) -> String {
     for &(from, to) in highs {
         for high in from..=to {
             for &(low_from, low_to) in lows {
-                out.push_str(&class_range(astral(high, low_from), astral(high, low_to)));
+                out.push_str(&astral_range(astral(high, low_from), astral(high, low_to)));
             }
         }
     }
@@ -1018,23 +1031,38 @@ impl ClassSet {
         }
     }
 
+    /// The stand-ins of the surrogates in the class, as class members.
+    fn stand_ins(&self) -> String {
+        let stand_in = |unit: u32| crate::surrogate::stand_in(unit) as u32;
+        self.highs
+            .iter()
+            .chain(&self.lows)
+            .map(|&(from, to)| class_range(stand_in(from), stand_in(to)))
+            .collect()
+    }
+
     /// The class as a pattern. An astral character is in the class when
     /// JavaScript's would match either of its code units, so the class
     /// still finds and replaces it (`[\uD800-\uDFFF]` strips emoji); a
     /// negated class leaves it out only when both units are members. Here
     /// the whole character is matched, not half of it.
+    ///
+    /// A string can also hold an unpaired surrogate, as its stand-in (see
+    /// `crate::surrogate`), which the class matches when JavaScript's would
+    /// match that surrogate.
     fn render(&self) -> String {
-        let astral = if self.negated {
+        let mut astral = self.stand_ins();
+        astral.push_str(&if self.negated {
             astral_pairs(&self.highs, &self.lows)
         } else if covers_all_lows(&self.lows) {
-            class_range(0x10000, 0x10FFFF)
+            astral_range(0x10000, 0x10FFFF)
         } else {
             let mut members = astral_pairs(&self.highs, &[(0xDC00, 0xDFFF)]);
             if !self.lows.is_empty() {
                 members.push_str(&astral_pairs(&[(0xD800, 0xDBFF)], &self.lows));
             }
             members
-        };
+        });
         match (self.negated, self.bmp.is_empty() && astral.is_empty()) {
             (false, true) => NOTHING.to_string(),
             (true, true) => r"[\x00-\x{10FFFF}]".to_string(),

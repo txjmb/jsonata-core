@@ -128,7 +128,12 @@ fn run(cli: Cli) -> ExitCode {
     let result = match eval_result {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("{}", error_format::format_evaluator_error(&e));
+            // A quoted string's unpaired surrogate shows as `\udXXX`.
+            let message = error_format::format_evaluator_error(&e);
+            eprintln!(
+                "{}",
+                jsonata_core::surrogate::escape_lone_surrogates(&message)
+            );
             return ExitCode::from(1);
         }
     };
@@ -143,7 +148,9 @@ fn run(cli: Cli) -> ExitCode {
 fn print_result(result: &JValue, compact: bool, raw_output: bool) -> ExitCode {
     if raw_output {
         if let JValue::String(s) = result {
-            println!("{}", s);
+            // An unpaired surrogate has no UTF-8 form: print it as U+FFFD,
+            // as Node does.
+            println!("{}", jsonata_core::surrogate::replace_lone_surrogates(s));
             return ExitCode::SUCCESS;
         }
     }

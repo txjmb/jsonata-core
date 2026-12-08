@@ -240,6 +240,6 @@ cargo bench --no-default-features --features simd
 ## Compatibility
 
 - Rust stable 1.70+
-- Passes 2006/2013 JSONata 2.3.2 reference tests
+- Passes 2013/2013 JSONata 2.3.2 reference tests
 - `!Send` — uses `Rc` internally; not safe to send across threads.
   For parallel workloads, create one `Evaluator` per thread.

@@ -11128,7 +11128,9 @@ impl Evaluator {
         if limit == Some(0) {
             return Ok(JValue::string(s));
         }
-        let units: Vec<u16> = s.encode_utf16().collect();
+        // jsonata-js's UTF-16 units, an unpaired surrogate (a stand-in here)
+        // as one.
+        let units: Vec<u16> = crate::surrogate::to_utf16(s);
         let str_val = JValue::string(s);
         let mut current = normalize_lazy(
             &self.as_callback(|ev| ev.call_function_value(matcher, &[str_val], data))?,
@@ -11170,10 +11172,10 @@ impl Evaluator {
                 || current.clone(),
                 data,
             )?;
-            result.extend(replaced.encode_utf16());
+            result.extend(crate::surrogate::to_utf16(&replaced));
             // `matches.start + matches.match.length`, which concatenates
             // when `start` converts to a string first.
-            let match_len = text.encode_utf16().count() as f64;
+            let match_len = crate::surrogate::utf16_len(&text) as f64;
             position = match start {
                 JValue::String(_) | JValue::Array(_) => {
                     let primitive = js_to_string(start)?;
@@ -11189,7 +11191,7 @@ impl Evaluator {
             check_matcher_result(&current, "replace")?;
         }
         result.extend_from_slice(js_substring(&units, position, None));
-        Ok(JValue::string(String::from_utf16_lossy(&result)))
+        Ok(JValue::string(crate::surrogate::from_utf16(&result)))
     }
 
     /// The match after `found`, from its `next` function, or `None` when it
@@ -11281,9 +11283,11 @@ impl Evaluator {
             let no_match = current.is_undefined() || (host_matcher && current.is_null());
             return Ok(Some(JValue::Bool(!no_match)));
         }
-        let units: Vec<u16> = s.encode_utf16().collect();
+        let units: Vec<u16> = crate::surrogate::to_utf16(&s);
         let piece = |start: f64, end: Option<f64>| {
-            JValue::string(String::from_utf16_lossy(js_substring(&units, start, end)))
+            JValue::string(crate::surrogate::from_utf16(js_substring(
+                &units, start, end,
+            )))
         };
         let mut result = Vec::new();
         if !matches!(current, JValue::Object(_)) {

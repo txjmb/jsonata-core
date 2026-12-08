@@ -483,7 +483,7 @@ fn evaluate_conditional(ctx: &mut Context, cond: &AstNode,
 
 3. **Reference Test Suite** (2013 tests)
    - Official JSONata compatibility tests
-   - 2006/2013 pass rate
+   - 2013/2013 pass rate
 
 ### Test Coverage
 
