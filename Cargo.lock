@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "jsonata-core"
-version = "2.3.1"
+version = "2.3.2"
 dependencies = [
  "assert_cmd",
  "base64",

@@ -25,6 +25,20 @@ backtrack limit, all fixed in this release.
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [2.3.2] "/^Conformant$/" - 2026-12-08
+
+### Added
+
 - **Unpaired surrogates in expressions**: a `\u` escape for half of a surrogate pair, such as
   `'\uD800'`, is now kept as one character, as in jsonata-js, instead of failing with S0104.
   `$length`, `$substring` and `$pad` count it as jsonata-js does, it comes back as the surrogate
