@@ -967,6 +967,22 @@
    "result": "\"ab\""
   },
   {
+   "expression": "$contains(\"bbb\", /(?=a){4294967296}/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"aaa\", /a{3000000000}/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"aaa\", /(?:\\b){2147483648,}/)",
+   "result": "true"
+  },
+  {
+   "expression": "$length($replace(\"a\" & \"\\uD83D\" & \"\\uDE00\", function($s){undefined}, \"y\", 0))",
+   "result": "2"
+  },
+  {
    "expression": "$contains(\"aaa\", /.{0,60000}/)",
    "result": "true"
   },

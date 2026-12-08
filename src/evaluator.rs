@@ -11128,7 +11128,8 @@ impl Evaluator {
         data: &JValue,
     ) -> Result<JValue, EvaluatorError> {
         if limit == Some(0) {
-            return Ok(JValue::string(s));
+            // Two halves of an astral character joined, as on every path.
+            return Ok(JValue::string(crate::surrogate::from_code_units(s)));
         }
         // jsonata-js's UTF-16 units, an unpaired surrogate (a stand-in here)
         // as one.

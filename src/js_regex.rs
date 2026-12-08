@@ -50,9 +50,13 @@ pub(crate) const JS_SPACE: &str = r"\t\n\x0B\x0C\r\x20\xA0\x{1680}\x{2000}-\x{20
 
 const WORD: &str = "0-9A-Za-z_";
 
-/// The largest repetition count the crates parse. A string is shorter, so a
-/// minimum past it never matches and a maximum past it is no limit.
+/// The largest repetition count the crates parse, so a maximum past it is
+/// written as no maximum, which no string can tell apart.
 pub(crate) const MAX_REPEAT: u64 = u32::MAX as u64;
+
+/// A repetition minimum past which nothing matches: no JavaScript string is
+/// that long (V8's limit is just under 2^29 code units).
+const NEVER_MIN: u64 = 1 << 30;
 
 /// A class that matches nothing; valid inside a class too, nested.
 const NOTHING: &str = r"[^\x00-\x{10FFFF}]";
@@ -350,7 +354,7 @@ impl Parser {
                         Some(max) if max < min => {
                             return Err("numbers out of order in {} quantifier".to_string())
                         }
-                        _ if min > MAX_REPEAT => {
+                        _ if min > NEVER_MIN => {
                             never = true;
                             "{0}".to_string()
                         }
@@ -387,6 +391,10 @@ impl Parser {
         let text = self.quantifier()?;
         if self.pos == start {
             return Ok(None);
+        }
+        if text.ends_with(NOTHING) {
+            // A minimum past `NEVER_MIN`.
+            return Ok(Some(u64::MAX));
         }
         let min = match text.chars().next() {
             Some('+') => 1,

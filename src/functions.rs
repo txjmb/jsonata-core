@@ -358,15 +358,21 @@ pub mod string {
     }
 
     /// The repetition maximum past which a pattern that compiles too large
-    /// is tried again with no maximum (see `js_regex::translate`).
-    /// shortcut: so a string with more repetitions than this can match
-    /// more of them here than in JavaScript, where the pattern would not
-    /// compile at all otherwise.
+    /// is compiled again with no maximum (see `js_regex::translate`).
+    ///
+    /// shortcut: a string with more repetitions than this can then match
+    /// more of them here than in JavaScript; without it the pattern would
+    /// not compile at all.
     const LARGE_REPEAT: u64 = 1000;
 
     fn compile_regex(pattern: &str, flags: &str) -> Result<JsRegex, FunctionError> {
-        compile_regex_capped(pattern, flags, crate::js_regex::MAX_REPEAT)
-            .or_else(|e| compile_regex_capped(pattern, flags, LARGE_REPEAT).map_err(|_| e))
+        compile_regex_capped(pattern, flags, crate::js_regex::MAX_REPEAT).or_else(|e| {
+            if e.to_string().contains("size limit") {
+                compile_regex_capped(pattern, flags, LARGE_REPEAT).map_err(|_| e)
+            } else {
+                Err(e)
+            }
+        })
     }
 
     fn compile_regex_capped(
