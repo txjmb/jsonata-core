@@ -263,6 +263,8 @@ const EXPRESSIONS = [
   "$match(\"x\", /x(a?)*/).groups",
   "$match(\"aba\", /((a)|b)+\\2/).match",
   // Found in code review
+  "$contains(\"aaa\", /(?=a)a{0,4294967295}/)",
+  "$contains(\"aaa\", /a{600000000}/)",
   "$contains(\"bbb\", /(?=a){4294967296}/)",
   "$contains(\"aaa\", /a{3000000000}/)",
   "$contains(\"aaa\", /(?:\\b){2147483648,}/)",

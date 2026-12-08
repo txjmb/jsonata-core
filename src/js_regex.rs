@@ -54,9 +54,11 @@ const WORD: &str = "0-9A-Za-z_";
 /// written as no maximum, which no string can tell apart.
 pub(crate) const MAX_REPEAT: u64 = u32::MAX as u64;
 
-/// A repetition minimum past which nothing matches: no JavaScript string is
-/// that long (V8's limit is just under 2^29 code units).
-const NEVER_MIN: u64 = 1 << 30;
+/// A repetition minimum past which nothing matches: V8's longest string,
+/// in code units.
+/// shortcut: an atom that can match the empty string repeated that often
+/// fails here, where V8 runs out of stack.
+const NEVER_MIN: u64 = (1 << 29) - 24;
 
 /// A class that matches nothing; valid inside a class too, nested.
 const NOTHING: &str = r"[^\x00-\x{10FFFF}]";

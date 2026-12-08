@@ -366,8 +366,10 @@ pub mod string {
     const LARGE_REPEAT: u64 = 1000;
 
     fn compile_regex(pattern: &str, flags: &str) -> Result<JsRegex, FunctionError> {
+        // The crates word a pattern that is too large differently, so any
+        // failure of a pattern that can hold a repetition count is retried.
         compile_regex_capped(pattern, flags, crate::js_regex::MAX_REPEAT).or_else(|e| {
-            if e.to_string().contains("size limit") {
+            if pattern.contains('{') {
                 compile_regex_capped(pattern, flags, LARGE_REPEAT).map_err(|_| e)
             } else {
                 Err(e)
