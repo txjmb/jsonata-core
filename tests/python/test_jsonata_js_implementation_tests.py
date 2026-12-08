@@ -731,6 +731,23 @@ def test_transform_rejects_a_function_as_the_update(engine, expr):
     assert error_code(lambda: evaluate(expr, {})) == "T2011"
 
 
+# --- Tests of the memory that $pad uses ---
+
+
+def test_pad_makes_exactly_the_padding_it_needs(engine):
+    # jsonata-js 2.3.2 (GHSA-5x6m-5jx3-q68p): a pad string of several characters used to
+    # be repeated once per padding character, then cut down, so memory grew with the pad
+    # string's length times the width. Both implementations now build only the padding.
+    start = time.monotonic()
+    padded = evaluate("$pad('', 10000000, 'ABCDEFGHIJKLMNO')", {})
+    assert len(padded) == 10000000
+    assert padded[:3] == "ABC"
+    assert padded[-3:] == "HIJ"
+    # Loose: jsonata-js asks for under 1 s, but CI runners vary. Quadratic work would take
+    # far longer than this.
+    assert time.monotonic() - start < 5
+
+
 # --- async-function.js ---
 
 DOWNLOADS = {

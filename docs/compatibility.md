@@ -8,20 +8,20 @@ jsonatapy includes a comprehensive test adapter that runs the complete reference
 
 ### Reference Test Suite
 
-- **Total Tests**: 1987
-- **Passing**: 1987 (100%)
-- **Known divergences**: 0, none in the suite (see [Known differences outside the reference suite](#known-differences-outside-the-reference-suite) for closure shapes it does not cover). `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` is the registry; entries there are strict `xfail`, so one that starts passing fails the suite until it is removed
-- **Source**: Official jsonata-js repository (v2.3.1) at `tests/jsonata-js/`
+- **Total Tests**: 2013
+- **Passing**: 2006 (all but the known divergences)
+- **Known divergences**: 7, all jsonata-js 2.3.2 cases built on an unpaired surrogate such as `'\uD800'`, which a Rust string (and so a jsonatapy expression or value) cannot hold; we reject the escape with S0104 at parse time (see also [Known differences outside the reference suite](#known-differences-outside-the-reference-suite) for closure shapes the suite does not cover). `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` is the registry; entries there are strict `xfail`, so one that starts passing fails the suite until it is removed
+- **Source**: Official jsonata-js repository (v2.3.2) at `tests/jsonata-js/`
 
 ### Checks written in JavaScript
 
 jsonata-js also tests behavior in JavaScript files that no adapter can run:
 `implementation-tests.js`, `parser-recovery.js`, `async-function.js` and
-`parser-pluggable-regex.js`, 200 checks in 2.3.1. `tests/python/test_implementation_parity.py`
+`parser-pluggable-regex.js`, 201 checks in 2.3.2. `tests/python/test_implementation_parity.py`
 lists every one of them and records whether it is ported to a test here or does not apply (with
 the reason, such as a JavaScript runtime detail, the Promise API, or parser recovery mode, which
 jsonatapy does not have). Its test fails if the pinned submodule adds or renames a check that the
-registry does not name. For 2.3.1, 156 are ported (most to
+registry does not name. For 2.3.2, 157 are ported (most to
 `tests/python/test_jsonata_js_implementation_tests.py`) and 44 do not apply.
 
 Two ported checks behave differently here on purpose:
@@ -111,9 +111,9 @@ Differences that remain, each listed in `tests/regex_differential_test.rs`:
 uv run pytest tests/python/test_reference_suite.py
 ```
 
-Results show 1987/1987 (100%) of the suite passing against the reference JSONata implementation.
+Results show 2006/2013 of the suite passing against the reference JSONata implementation.
 
-Two of those 1686 pass only because *something* was raised, not because the error code was
+Two of those pass only because *something* was raised, not because the error code was
 compared — our message for them carries no code for the suite to check. `UNVERIFIED_ERROR_CEILING`
 in `tests/python/test_reference_suite.py` pins that count at 2 so it cannot quietly grow.
 

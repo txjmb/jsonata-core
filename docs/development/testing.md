@@ -9,7 +9,7 @@ jsonatapy has three layers of testing:
 ```
 tests/
 ├── python/                      # Python integration tests
-│   ├── test_reference_suite.py  # Reference suite runner (1987 tests)
+│   ├── test_reference_suite.py  # Reference suite runner (2013 tests)
 │   ├── test_basic.py            # Basic functionality
 │   ├── test_functions.py        # Built-in functions
 │   ├── test_lambda.py           # Lambda functions
@@ -34,10 +34,10 @@ tests/
    - Error handling validation
    - Located in `tests/python/`
 
-3. **Reference Test Suite** (1987 tests)
+3. **Reference Test Suite** (2013 tests)
    - Official JSONata compatibility tests
    - Comprehensive language feature coverage
-   - 1987/1987 passing (a known divergence would be listed with its reason)
+   - 2006/2013 passing (each known divergence is listed with its reason; those there cannot be represented in a Rust string)
    - Imported from jsonata-js repository
 
 ## Running Tests
@@ -292,7 +292,7 @@ def test_with_fixture(sample_data):
 
 ### Overview
 
-The reference test suite contains 1987 tests from the official jsonata-js repository (v2.3.1). All 1987 pass. A known divergence would be listed in `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` as a strict xfail, so the list cannot silently grow or go stale; it is empty.
+The reference test suite contains 2013 tests from the official jsonata-js repository (v2.3.2). 2006 pass. Each known divergence is listed in `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` with its reason, as a strict xfail, so the list cannot silently grow or go stale. They are all jsonata-js 2.3.2 cases built on an unpaired surrogate (such as `'\uD800'`), which a Rust string cannot hold.
 
 ### Location
 
@@ -309,7 +309,7 @@ git submodule update --remote tests/jsonata-js
 ### Running Reference Tests
 
 ```bash
-# All reference tests (1987 tests)
+# All reference tests (2013 tests)
 uv run pytest tests/python/test_reference_suite.py
 
 # Verbose output

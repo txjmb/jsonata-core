@@ -1,10 +1,10 @@
 """
 Test adapter for the JSONata reference test suite.
 
-This module loads and runs all 1987 test cases from the reference JavaScript JSONata
-implementation (jsonata-js v2.3.1). All 1987 pass. A case that diverges is listed below, with
-its reason, in KNOWN_DIVERGENCES (strict xfail), and one that hangs in KNOWN_HANGS (skipped);
-both are empty. See
+This module loads and runs all 2013 test cases from the reference JavaScript JSONata
+implementation (jsonata-js v2.3.2). All 2006 pass of the cases a Rust string can represent; the
+others need an unpaired surrogate. A case that diverges is listed below, with its reason, in
+KNOWN_DIVERGENCES (strict xfail), and one that hangs in KNOWN_HANGS (skipped), which is empty. See
 docs/superpowers/specs/2026-07-05-reference-suite-coverage-gap-design.md and
 docs/superpowers/specs/2026-07-06-parent-and-focus-binding-operators-design.md for the
 history of how the gap (widened test discovery, datetime picture-strings,
@@ -96,18 +96,28 @@ def extract_error_code(error_msg: str) -> str | None:
     return match.group(1) if match else None
 
 
-# Reasons for the jsonata-js 2.3.0 cases that still diverge, one per upstream change. Each
-# names the jsonata-js pull request and the plan item that removes its entries; see the 2.3.0
-# implementation plan.
-
 # Reference cases that are known to diverge, each with the reason. Marked
 # xfail(strict), so one that starts passing fails the suite and has to be
-# removed from here. Empty is the goal; the 2.3.0 release gets there.
+# removed from here. The only entries are the jsonata-js 2.3.2 cases built on an
+# unpaired surrogate, which a Rust string cannot represent.
 #
 # Note what does NOT belong here: a case we satisfy only because our error
 # carries no code for the suite to compare. That is not a known divergence, it
 # is an unverified case -- counted by UNVERIFIED_ERROR_CEILING below.
-KNOWN_DIVERGENCES: dict[str, str] = {}
+_LONE_SURROGATE = (
+    "jsonata-js 2.3.2 (GHSA-5x6m-5jx3-q68p) counts an unpaired surrogate as a character. A Rust "
+    "string (and so a jsonatapy expression or value) cannot hold one, so the `\\u` escape is "
+    "rejected with S0104 at parse time; see Lexer::scan_escape in src/parser.rs"
+)
+KNOWN_DIVERGENCES: dict[str, str] = {
+    "function-length/characters[0]": _LONE_SURROGATE,
+    "function-length/characters[1]": _LONE_SURROGATE,
+    "function-length/characters[3]": _LONE_SURROGATE,
+    "function-pad/pad-characters[7]": _LONE_SURROGATE,
+    "function-substring/characters[1]": _LONE_SURROGATE,
+    "function-substring/characters[2]": _LONE_SURROGATE,
+    "function-substring/characters[3]": _LONE_SURROGATE,
+}
 
 # Reference cases that diverge and also run for minutes, so they are skipped
 # rather than xfailed: an xfail still runs the case, and these would hold the
