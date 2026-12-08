@@ -70,6 +70,31 @@ fn regex_positions_count_it_as_one_unit() {
 }
 
 #[test]
+fn regex_patterns_match_it() {
+    // A `\uD800` in a pattern, alone, in a class or in a look-around,
+    // matches the unpaired surrogate, as in jsonata-js.
+    assert_eq!(json(r"$replace('a\uD800b', /\uD800/, 'X')"), r#""aXb""#);
+    assert_eq!(json(r"$contains('x\uD800', /\uD800/)"), "true");
+    assert_eq!(json(r"$match('\uD800a\uD800b', /(?<=\uD800)b/).index"), "3");
+    assert_eq!(json(r"$match('\uD800\uD800', /\uD800{2}/).index"), "0");
+    assert_eq!(json(r"$replace('a\uD800b', /[\s\uD800]/, '_')"), r#""a_b""#);
+    assert_eq!(
+        json(r"$replace('a\uD800b\uDC00', /[^\uD800]/, '-')"),
+        r#""-\ud800--""#
+    );
+    assert_eq!(
+        json(r"$split('a\uD800b', /[\uD800-\uDBFF]/)"),
+        r#"["a","b"]"#
+    );
+    // A class of low halves does not match an unpaired high one.
+    assert_eq!(
+        json(r"$split('a\uD800b\uDC00c', /[\uDC00-\uDFFF]/)"),
+        r#"["a\ud800b","c"]"#
+    );
+    assert_eq!(json(r"$match('😀\uD800', /\uD800/).index"), "2");
+}
+
+#[test]
 fn custom_matchers_slice_by_utf16_unit() {
     let matcher = "function($s){ {'match':'a','start':1,'end':2,'groups':[],\
                    'next':function(){undefined}} }";

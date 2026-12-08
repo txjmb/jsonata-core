@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   character in the string; the new `jsonata_core::surrogate` module converts it. See
   [Compatibility](https://txjmb.github.io/jsonata-core/compatibility/) for the edge cases that
   still differ.
+- **Regex look-ahead, look-behind and backreferences** (`(?=`, `(?!`, `(?<=`, `(?<!`, `\1`,
+  `\k<name>`), which jsonata-js accepts and the `regex` crate rejects: `$match(s, /\d+(?= USD)/)`
+  used to fail with "Invalid regex" (#337). Such patterns run on `fancy-regex`, which
+  backtracks; every other pattern stays on the linear-time `regex` crate. A search that takes
+  more than a million backtracking steps from one start position, or that has to keep about a
+  million positions to backtrack to, stops with an error, where JavaScript could hang. Thanks to @NirRosh, who reported this and wrote the fallback (#340).
 
 ### Changed
 
@@ -41,6 +47,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Regexes are read as JavaScript reads them** (#341): jsonata-js hands a regex literal to
+  JavaScript's `RegExp`, and this engine now parses it by the same grammar, legacy syntax
+  included, before handing it to the Rust crates, which read many patterns differently.
+  - `.` no longer matches `\r`, U+2028 or U+2029, and `^`/`$` with the `m` flag treat `\r` as a
+    line break: `$contains("a\rbb", /a.bb/)` is now `false`, as in jsonata-js.
+  - `$split` with a regex walks the matches as `$match` does, so a separator that matches an
+    empty string after the first match (`/x*/`, `/(?<=\d)/`) is D1004, as in jsonata-js.
+  - JavaScript's legacy syntax works: `a{,2}`, a lone `]` or `}`, `\cA`, octal escapes (`\0`,
+    `\12`), `\8`, and identity escapes like `\q` or `\K`. `[a&&b]`, `[a~~b]` and `[[]` are
+    plain classes, and a `-` next to `\w`, `\d` or `\s` in a class is a hyphen
+    (`/[\w-.]+/`).
+  - Patterns JavaScript rejects are errors here too: `a++`, `(?i)a`, `(?>a)`, `(?P<n>a)`, `a**`.
+    `\h` and `\p{L}` no longer have their Rust meaning.
+  - A backreference to a group that didn't take part matches the empty string, a quantified
+    look-ahead (`/a(?=b)*/`) is accepted, and the `i` flag folds case JavaScript's way on the
+    look-around path too.
+  - Surrogate escapes work as they do in JavaScript for finding and stripping emoji:
+    `[\uD800-\uDFFF]`, `[\uD800-\uDBFF][\uDC00-\uDFFF]` and `\uD83D[\uDE00-\uDE4F]+` match
+    emoji, and `[^\u0000-\uFFFF]` doesn't. A match takes the whole emoji where JavaScript
+    would take half of it. A class range with an emoji at one end (`[😀-😏]`) is out of order,
+    as in JavaScript, and a group name can hold `\u` escapes.
+  - The remaining differences are listed in [Compatibility](docs/compatibility.md#regular-expressions).
 - **`$substring` with a fractional start or length matches jsonata-js**: the end of the slice
   is now worked out before either number is truncated, so `$substring('abcd', 1.5, 1.5)` is
   `"bc"` (it was `"b"`) and `$substring('abcd', -1.5, 1)` is `""` (it was `"d"`).

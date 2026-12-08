@@ -93,7 +93,8 @@ THREADS = NotApplicable(
 )
 REGEX_ENGINE = NotApplicable(
     "the `RegexEngine` option for a custom regex implementation is not implemented; regexes "
-    "here run on the Rust regex crate, which matches in linear time, so ReDoS is not possible"
+    "here run on the Rust regex crate, in linear time, and those with look-around or a "
+    "backreference on fancy-regex, whose backtracking is capped"
 )
 
 # fmt: off
