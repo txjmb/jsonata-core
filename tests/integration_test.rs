@@ -4814,6 +4814,61 @@ fn test_object_keys_in_javascript_order() {
         }
     }
 }
+/// Look-around and backreferences, which JavaScript has and the `regex` crate
+/// refuses, run on a backtracking fallback. Each expected value is
+/// jsonata-js 2.2.2's.
+#[test]
+fn test_regex_look_around_and_backreferences_match_javascript() {
+    for (expr, expected) in [
+        (r#"$contains("abc123", /[a-z]+(?=\d)/)"#, "Ok(true)"),
+        (r#"$contains("abc", /[a-z]+(?=\d)/)"#, "Ok(false)"),
+        (
+            r#"$replace("price: 100 USD", /\d+(?= USD)/, "X")"#,
+            r#"Ok("price: X USD")"#,
+        ),
+        (
+            r#"$match("foobar foobaz", /foo(?!bar)\w+/).match"#,
+            r#"Ok("foobaz")"#,
+        ),
+        (r#"$contains("ab", /(?<=a)b/)"#, "Ok(true)"),
+        (r#"$contains("cb", /(?<!a)b/)"#, "Ok(true)"),
+        (r#"$contains("ab", /(?<!a)b/)"#, "Ok(false)"),
+        (
+            r#"$replace("aa bb cd", /(\w)\1/, "<$1>")"#,
+            r#"Ok("<a> <b> cd")"#,
+        ),
+        (
+            r#"$replace("Ab-cd", /(?<=[a-z])-/i, "_")"#,
+            r#"Ok("Ab_cd")"#,
+        ),
+        // Shorthands stay ASCII, as in JavaScript, in and out of a class.
+        (r#"$replace("é1", /(?<=\w)\d/, "X")"#, r#"Ok("é1")"#),
+        (r#"$replace("a1", /(?<=\w)\d/, "X")"#, r#"Ok("aX")"#),
+        (r#"$contains("٣", /\d(?=$)/)"#, "Ok(false)"),
+        (r#"$contains("a٣", /(?<=[\w])٣/)"#, "Ok(true)"),
+        (r#"$contains("é", /(?<=^)\W/)"#, "Ok(true)"),
+        (r#"$contains("caf\u00e9", /caf\b(?=.)/)"#, "Ok(true)"),
+        (r#"$contains("cafe!", /caf\B(?=.)/)"#, "Ok(true)"),
+        (r#"$contains("caf!", /caf\B(?=.)/)"#, "Ok(false)"),
+        (
+            r#"$match("xAbaB", /(a)(?:b)\1/i)"#,
+            r#"Ok({"match":"Aba","index":1,"groups":["A"]})"#,
+        ),
+    ] {
+        let (tree_walker, default) = eval_both_engines(expr, EvaluatorOptions::default());
+        assert_eq!(tree_walker, expected, "tree-walker: {expr}");
+        assert_eq!(default, expected, "default: {expr}");
+    }
+}
+
+/// A pattern both engines reject is still an error, and says why.
+#[test]
+fn test_regex_invalid_pattern_is_still_an_error() {
+    let (tree_walker, _) =
+        eval_both_engines(r#"$contains("a", /(?<n/)"#, EvaluatorOptions::default());
+    assert!(tree_walker.starts_with("Err("), "{tree_walker}");
+}
+
 /// `\d`, `\w`, `\s` and `\b` keep the meaning a jsonata-js regex gives them,
 /// which is a JavaScript `RegExp` without the `u` flag: ASCII digits and word
 /// characters, and ECMAScript's whitespace. Each expected value is
