@@ -54,7 +54,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A quantified empty group** in a regex (`()*`, `(?:)*`, `(){0,2}`) now compiles on the
   look-around path, where it failed with "Invalid regex". With a minimum of zero, its group
   stays unset (null), as in jsonata-js.
-
 - **Regexes are read as JavaScript reads them** (#341): jsonata-js hands a regex literal to
   JavaScript's `RegExp`, and this engine now parses it by the same grammar, legacy syntax
   included, before handing it to the Rust crates, which read many patterns differently.
@@ -70,13 +69,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `\h` and `\p{L}` no longer have their Rust meaning.
   - A backreference to a group that didn't take part matches the empty string, a quantified
     look-ahead (`/a(?=b)*/`) is accepted, and the `i` flag folds case JavaScript's way on the
-    look-around path too.
-  - Surrogate escapes work as they do in JavaScript for finding and stripping emoji:
-    `[\uD800-\uDFFF]`, `[\uD800-\uDBFF][\uDC00-\uDFFF]` and `\uD83D[\uDE00-\uDE4F]+` match
-    emoji, and `[^\u0000-\uFFFF]` doesn't. A match takes the whole emoji where JavaScript
-    would take half of it. A class range with an emoji at one end (`[😀-😏]`) is out of order,
+    look-around path too. A class range with an emoji at one end (`[😀-😏]`) is out of order,
     as in JavaScript, and a group name can hold `\u` escapes.
-  - The remaining differences are listed in [Compatibility](docs/compatibility.md#regular-expressions).
+  - A group that holds only assertions can take a quantifier, as in JavaScript:
+    `/(?:(?<=a))*b/` and `/(?<=((?<=a))?)b/` used to fail with "Invalid regex".
+  - A backreference inside its own group matches the empty string, as in JavaScript, where it
+    matched what the group took in an earlier iteration: `$match("aab", /(a\1)+b/)` is
+    `"aab"`, not `"ab"`.
+  - Text with an emoji or another astral character is matched by UTF-16 code units, as
+    JavaScript matches it: `/^.$/` doesn't match `"😀"`, `$match("a😀", /./)` gives three
+    matches, and a surrogate escape (`\uD83D`, `[\uD800-\uDFFF]`) matches half of an emoji,
+    which comes back as an unpaired surrogate. So `[\uD800-\uDFFF]` finds and strips emoji as
+    in jsonata-js.
+  - With the `m` flag, `^` and `$` also match at U+2028 and U+2029 and between `\r` and `\n`,
+    as in JavaScript: `$match("a\u2028b", /^b/m)` finds `"b"`.
+  - A repetition maximum above 65,535 (`/a{0,1000000}/`) is read as no maximum instead of failing
+    with "Invalid regex".
+  - On 50,000 generated patterns, results equal JavaScript's `RegExp` in 99.95% of cases. The
+    remaining differences, mostly which groups stay unset in a repeated group, are listed in
+    [Compatibility](https://txjmb.github.io/jsonata-core/compatibility/#regular-expressions).
 - **`$substring` with a fractional start or length matches jsonata-js**: the end of the slice
   is now worked out before either number is truncated, so `$substring('abcd', 1.5, 1.5)` is
   `"bc"` (it was `"b"`) and `$substring('abcd', -1.5, 1)` is `""` (it was `"d"`).

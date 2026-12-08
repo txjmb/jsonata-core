@@ -19,50 +19,18 @@ use common::norm;
 /// stay exact: a case that starts matching has to be removed from it.
 const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
     (
-        r#"$match("a b", /^b/m).match"#,
-        "on the linear engine `^` and `$` under `m` do not treat U+2028 and U+2029 as line breaks",
-    ),
-    (
-        r#"$match("aab", /(a\1)+b/).match"#,
-        "a group in a repeated group keeps its previous iteration's text, where JavaScript clears it",
-    ),
-    (
         r#"$match("ab", /(?<=\1(a))b/).match"#,
         "JavaScript reads a look-behind right to left, so a group to the right of its backreference is set first",
     ),
     (
-        r#"$contains("aaa", /a{0,1000000}/)"#,
-        "the Rust crates refuse a pattern that compiles too large",
+        r#"$match("x", /x(a?)*/).groups"#,
+        "JavaScript does not let an iteration past the minimum match the empty string, so the group stays unset",
     ),
     (
-        r#"$contains("aaa", /a{0,4294967296}/)"#,
-        "the Rust crates refuse a pattern that compiles too large",
+        r#"$match("aba", /((a)|b)+\2/).match"#,
+        "a group in a repeated group keeps its previous iteration's text, where JavaScript clears it",
     ),
-    // An astral character matches here only where both of its UTF-16 code
-    // units would match in JavaScript (see src/js_regex.rs).
-    (r#"$match("😀", /./).match"#, UTF16),
-    (r#"$match("a😀b", /a.b/).match"#, UTF16),
-    (r#"$contains("😀", /^[\u0000-￿]$/)"#, UTF16),
-    (r#"$contains("😀", /^[\s\S]$/)"#, UTF16),
-    (r#"$contains("😀", /^..$/)"#, UTF16),
-    (r#"$contains("😀", /^[\ud800-\udfff]$/)"#, UTF16),
-    (r#"$contains("😀", /^[😀]$/)"#, UTF16),
-    (r#"$contains("😃x", /[😀]x/)"#, UTF16),
-    (r#"$contains("😃x", /\ud83dx/)"#, UTF16),
-    (r#"$contains("😃", /^\ud83d$/)"#, UTF16),
-    (r#"$contains("😀", /^[^😃]$/)"#, UTF16),
-    (r#"$replace("a😃b", /[^😀]/, "x")"#, UTF16),
-    (r#"$contains("😃", /^[^\ude03]$/)"#, UTF16),
-    (r#"$contains("😃", /\uD83D[\uDE00]?$/)"#, UTF16),
-    (r#"$contains("😃", /(?:\uD83D)[\uDE00-\uDE4F]/)"#, UTF16),
-    (r#"$contains("😃", /.[\uDC00-\uDFFF]/)"#, UTF16),
-    (r#"$match("😃x", /\uD83D[\uDE03]??(.)/).groups"#, UTF16),
-    (r#"$match("😃", /[\ud83d]/).match"#, UTF16),
-    (r#"$replace("😃", /[\ud83d]/, "x")"#, UTF16),
 ];
-
-const UTF16: &str =
-    "JavaScript matches UTF-16 code units, and can match half of an astral character";
 
 /// The result as the fixture records it: JSON text, "undefined", or an
 /// error.

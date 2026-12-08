@@ -67,11 +67,27 @@ pub mod string {
     /// the pattern as `js_regex` translates it from JavaScript's syntax.
     pub enum JsRegex {
         Linear(Regex),
+        /// A pattern with `^` or `$` under the `m` flag. With the `R` flag
+        /// the regex crate's `^` and `$` take `\r` and `\n` as line breaks,
+        /// but not U+2028 or U+2029, and match neither between `\r` and
+        /// `\n`, as JavaScript's do. Text holding U+2028 or U+2029 is
+        /// searched with the backtracking translation, which spells them
+        /// out, and so is text holding `\r\n` if the third field is set:
+        /// only a match that can be empty or hold `\r` or `\n` can start or
+        /// end between the two (see `can_meet_crlf`).
+        LinearLines(Regex, fancy_regex::Regex, bool),
         /// shortcut: a group in a quantified group keeps what it matched in
         /// the previous iteration, where JavaScript clears it, so
         /// `/(a\1)+b/` matches `"ab"` of `"aab"`, not all of it; upgrade
         /// when a pattern needs the difference.
         Backtracking(fancy_regex::Regex),
+    }
+
+    /// The crate that searches a given text with a `JsRegex`.
+    #[derive(Clone, Copy)]
+    pub(crate) enum Engine<'r> {
+        Linear(&'r Regex),
+        Backtracking(&'r fancy_regex::Regex),
     }
 
     /// One match: byte range and the text of each group (`None` if unset).
@@ -102,23 +118,54 @@ pub mod string {
     }
 
     impl JsRegex {
+        /// Whether the regex matches somewhere in `s`.
         pub fn is_match(&self, s: &str) -> Result<bool, FunctionError> {
+            let s = crate::surrogate::to_code_units(s);
+            match self.engine(&s) {
+                Engine::Linear(re) => Ok(re.is_match(&s)),
+                engine => Ok(engine.find_at(&s, 0, true)?.is_some()),
+            }
+        }
+
+        /// The crate to search `s` with.
+        pub(crate) fn engine(&self, s: &str) -> Engine<'_> {
             match self {
-                JsRegex::Linear(re) => Ok(re.is_match(s)),
-                JsRegex::Backtracking(_) => Ok(self.find_at(s, 0, true)?.is_some()),
+                JsRegex::Linear(re) => Engine::Linear(re),
+                JsRegex::LinearLines(re, lines, crlf) => {
+                    if s.contains(['\u{2028}', '\u{2029}']) || (*crlf && s.contains("\r\n")) {
+                        Engine::Backtracking(lines)
+                    } else {
+                        Engine::Linear(re)
+                    }
+                }
+                JsRegex::Backtracking(re) => Engine::Backtracking(re),
             }
         }
 
         /// The first match at or after byte `start`, with its groups unless
         /// `bounds_only`, which leaves `groups` empty on the linear path.
+        /// `s` must hold each astral character as the stand-ins of its two
+        /// code units (`crate::surrogate::to_code_units`), as the pattern is
+        /// written for them; `RegexMatches` does that.
         pub fn find_at<'s>(
             &self,
             s: &'s str,
             start: usize,
             bounds_only: bool,
         ) -> Result<Option<Found<'s>>, FunctionError> {
+            self.engine(s).find_at(s, start, bounds_only)
+        }
+    }
+
+    impl Engine<'_> {
+        fn find_at<'s>(
+            self,
+            s: &'s str,
+            start: usize,
+            bounds_only: bool,
+        ) -> Result<Option<Found<'s>>, FunctionError> {
             match self {
-                JsRegex::Linear(re) if bounds_only || re.captures_len() == 1 => {
+                Engine::Linear(re) if bounds_only || re.captures_len() == 1 => {
                     // Without groups only the bounds are needed, which the
                     // regex finds faster than its captures.
                     Ok(re.find_at(s, start).map(|m| Found {
@@ -127,7 +174,7 @@ pub mod string {
                         groups: Vec::new(),
                     }))
                 }
-                JsRegex::Linear(re) => Ok(re.captures_at(s, start).map(|caps| {
+                Engine::Linear(re) => Ok(re.captures_at(s, start).map(|caps| {
                     let whole = caps.get(0).expect("group 0 is the whole match");
                     Found {
                         start: whole.start(),
@@ -137,7 +184,7 @@ pub mod string {
                             .collect(),
                     }
                 })),
-                JsRegex::Backtracking(re) => {
+                Engine::Backtracking(re) => {
                     check_regex_interrupt()?;
                     let found = match re.captures_from_pos(s, start) {
                         Ok(caps) => caps.map(found),
@@ -317,10 +364,7 @@ pub mod string {
 
         if !linear.backtracking {
             // Rust inline flags. `R` makes `^` and `$` under `m` treat `\r` as
-            // a line break too, as JavaScript does.
-            // shortcut: `^` and `$` under `m` here do not match between `\r`
-            // and `\n`, nor at U+2028 or U+2029, where JavaScript does;
-            // the backtracking path matches all of them.
+            // a line break too, as JavaScript does (see `LinearLines`).
             let mut regex_pattern = String::new();
             match (case_insensitive, multiline) {
                 (true, true) => regex_pattern.push_str("(?imR)"),
@@ -334,15 +378,61 @@ pub mod string {
             } else {
                 regex_pattern.push_str(&classes);
             }
-            return Regex::new(&regex_pattern)
-                .map(JsRegex::Linear)
-                .map_err(|e| invalid(e.to_string()));
+            let re = Regex::new(&regex_pattern).map_err(|e| invalid(e.to_string()))?;
+            if linear.line_anchors {
+                // Should the backtracking crate refuse what the regex crate
+                // took, the regex crate's line breaks are the better answer.
+                if let Ok(lines) = compile_backtracking(pattern, case_insensitive, multiline) {
+                    let crlf = can_meet_crlf(&regex_pattern);
+                    return Ok(JsRegex::LinearLines(re, lines, crlf));
+                }
+            }
+            return Ok(JsRegex::Linear(re));
         }
+        compile_backtracking(pattern, case_insensitive, multiline)
+            .map(JsRegex::Backtracking)
+            .map_err(invalid)
+    }
 
+    /// Whether a match of `pattern`, as the regex crate reads it, can be
+    /// empty or hold `\r` or `\n`. Only such a match can start or end
+    /// between a `\r` and a `\n`, where JavaScript's `^` and `$` under `m`
+    /// match and the regex crate's do not; any other match is the same.
+    fn can_meet_crlf(pattern: &str) -> bool {
+        use regex_syntax::hir::{Class, Hir, HirKind};
+        fn holds(hir: &Hir) -> bool {
+            let line_break = |c: u32| c == u32::from(b'\r') || c == u32::from(b'\n');
+            match hir.kind() {
+                HirKind::Literal(literal) => literal.0.iter().any(|&b| line_break(b.into())),
+                HirKind::Class(Class::Unicode(class)) => class.ranges().iter().any(|r| {
+                    (r.start() as u32..=r.end() as u32).contains(&u32::from(b'\n'))
+                        || (r.start() as u32..=r.end() as u32).contains(&u32::from(b'\r'))
+                }),
+                HirKind::Class(Class::Bytes(class)) => class
+                    .ranges()
+                    .iter()
+                    .any(|r| (r.start()..=r.end()).any(|b| line_break(b.into()))),
+                HirKind::Repetition(repetition) => holds(&repetition.sub),
+                HirKind::Capture(capture) => holds(&capture.sub),
+                HirKind::Concat(hirs) | HirKind::Alternation(hirs) => hirs.iter().any(holds),
+                HirKind::Empty | HirKind::Look(_) => false,
+            }
+        }
+        match regex_syntax::Parser::new().parse(pattern) {
+            Ok(hir) => hir.properties().minimum_len() == Some(0) || holds(&hir),
+            Err(_) => true,
+        }
+    }
+
+    fn compile_backtracking(
+        pattern: &str,
+        case_insensitive: bool,
+        multiline: bool,
+    ) -> Result<fancy_regex::Regex, String> {
+        use crate::js_regex::{translate, Target};
         let fold: Option<fn(&str) -> String> =
             case_insensitive.then_some(|atom| javascript_case_fold(atom).into_owned());
-        let translated =
-            translate(pattern, multiline, Target::Backtracking, fold).map_err(invalid)?;
+        let translated = translate(pattern, multiline, Target::Backtracking, fold)?;
         let mut regex_pattern = String::new();
         if case_insensitive {
             regex_pattern.push_str("(?i)");
@@ -353,8 +443,7 @@ pub mod string {
             .backref_fold(Some(javascript_canonical))
             .backtrack_limit(BACKTRACK_LIMIT)
             .build()
-            .map(JsRegex::Backtracking)
-            .map_err(|e| invalid(e.to_string()))
+            .map_err(|e| e.to_string())
     }
 
     /// JavaScript's `Canonicalize` for a `RegExp` with `i` and without `u`:
@@ -1100,13 +1189,13 @@ pub mod string {
                     if limit.is_some_and(|lim| count >= lim) {
                         break;
                     }
-                    parts.push(JValue::string(&s[start..found.byte_start]));
+                    parts.push(JValue::string(matches.piece(start, found.byte_start)));
                     start = found.byte_end;
                     current = matches.next_match()?;
                     count += 1;
                 }
                 if limit.map_or(true, |lim| count < lim) {
-                    parts.push(JValue::string(&s[start..]));
+                    parts.push(JValue::string(matches.piece(start, matches.text().len())));
                 }
             }
             return Ok(JValue::array(parts));
@@ -1294,17 +1383,17 @@ pub mod string {
     }
 
     /// One match of a regex, as jsonata-js's regex closure (`evaluateRegex`)
-    /// describes it. `byte_start` and `byte_end` index the Rust string; a
-    /// group that didn't take part in the match is `None`. `utf16_span` is
-    /// the match's `start` and `end` in UTF-16 code units, as JavaScript
-    /// strings count them, when the cursor counts them (see
-    /// `RegexMatches::counting_utf16`).
+    /// describes it. `byte_start` and `byte_end` index the text the cursor
+    /// searches (see `RegexMatches::piece`); a group that didn't take part
+    /// in the match is `None`. `utf16_span` is the match's `start` and `end`
+    /// in UTF-16 code units, as JavaScript strings count them, when the
+    /// cursor counts them (see `RegexMatches::counting_utf16`).
     pub struct RegexMatch<'s> {
-        pub text: &'s str,
+        pub text: Cow<'s, str>,
         pub byte_start: usize,
         pub byte_end: usize,
         pub utf16_span: Option<(usize, usize)>,
-        pub groups: Vec<Option<&'s str>>,
+        pub groups: Vec<Option<Cow<'s, str>>>,
     }
 
     impl RegexMatch<'_> {
@@ -1315,7 +1404,7 @@ pub mod string {
         pub fn to_object(&self) -> JValue {
             let (start, end) = self.utf16_span.expect("the cursor counts UTF-16 offsets");
             let mut obj = IndexMap::with_capacity(4);
-            obj.insert("match".to_string(), JValue::string(self.text));
+            obj.insert("match".to_string(), JValue::string(&*self.text));
             obj.insert("start".to_string(), JValue::from(start as i64));
             obj.insert("end".to_string(), JValue::from(end as i64));
             obj.insert("groups".to_string(), self.groups_value());
@@ -1326,7 +1415,7 @@ pub mod string {
             JValue::array(
                 self.groups
                     .iter()
-                    .map(|group| group.map_or(JValue::Undefined, JValue::string))
+                    .map(|group| group.as_deref().map_or(JValue::Undefined, JValue::string))
                     .collect(),
             )
         }
@@ -1338,9 +1427,16 @@ pub mod string {
     /// `next()`. jsonata-js regexes are always global, so a `g` flag changes
     /// nothing. A later match that is zero-length is D1004, since matching
     /// would never move on; the first match may be zero-length.
+    ///
+    /// A string with an astral character is searched as its code units
+    /// (see `crate::js_regex`), so a match can hold half of one, as in
+    /// JavaScript; each piece of text taken from it then joins any two
+    /// halves that make a pair again.
     pub struct RegexMatches<'r, 's> {
-        re: &'r JsRegex,
+        engine: Engine<'r>,
         s: &'s str,
+        /// `s` as code units, when it holds an astral character.
+        units: Option<String>,
         /// Where the next search starts (`lastIndex`); `None` before the first.
         from: Option<usize>,
         /// Where the first search starts.
@@ -1356,9 +1452,15 @@ pub mod string {
 
     impl<'r, 's> RegexMatches<'r, 's> {
         pub fn new(re: &'r JsRegex, s: &'s str) -> Self {
+            let units = match crate::surrogate::to_code_units(s) {
+                Cow::Owned(units) => Some(units),
+                Cow::Borrowed(_) => None,
+            };
+            let engine = re.engine(units.as_deref().unwrap_or(s));
             RegexMatches {
-                re,
+                engine,
                 s,
+                units,
                 from: None,
                 first_from: 0,
                 count_utf16: false,
@@ -1388,8 +1490,8 @@ pub mod string {
         /// past the end, where JavaScript finds no match.
         pub fn starting_at(mut self, from: usize, first: bool) -> Option<Self> {
             let mut units = 0;
-            let mut byte = self.s.len();
-            for (i, c) in self.s.char_indices() {
+            let mut byte = self.text().len();
+            for (i, c) in self.text().char_indices() {
                 if units >= from {
                     byte = i;
                     break;
@@ -1409,43 +1511,84 @@ pub mod string {
             Some(self)
         }
 
+        /// The text searched: the string, or its code units.
+        pub fn text(&self) -> &str {
+            self.units.as_deref().unwrap_or(self.s)
+        }
+
+        /// The text from byte `start` to byte `end` of `text()`, with two
+        /// halves of an astral character joined again.
+        pub fn piece(&self, start: usize, end: usize) -> Cow<'s, str> {
+            match &self.units {
+                None => Cow::Borrowed(&self.s[start..end]),
+                Some(units) => {
+                    Cow::Owned(crate::surrogate::from_code_units(&units[start..end]).into_owned())
+                }
+            }
+        }
+
+        /// `text` built from pieces of `text()`, as a string.
+        pub fn joined(&self, text: String) -> String {
+            match &self.units {
+                None => text,
+                Some(_) => match crate::surrogate::from_code_units(&text) {
+                    Cow::Borrowed(_) => text,
+                    Cow::Owned(joined) => joined,
+                },
+            }
+        }
+
         pub fn next_match(&mut self) -> Result<Option<RegexMatch<'s>>, FunctionError> {
+            let len = self.text().len();
             let start = match self.from {
                 None => self.first_from,
-                Some(from) if from >= self.s.len() => return Ok(None),
+                Some(from) if from >= len => return Ok(None),
                 Some(from) => from,
             };
-            let Some(found) = self.re.find_at(self.s, start, self.bounds_only)? else {
-                return self.end();
+            let text = self.units.as_deref().unwrap_or(self.s);
+            let Some(found) = self.engine.find_at(text, start, self.bounds_only)? else {
+                self.from = Some(len);
+                return Ok(None);
             };
             if self.from.is_some() && found.start == found.end {
                 return Err(FunctionError::RuntimeError(
                     "D1004: Regular expression matches zero length string".to_string(),
                 ));
             }
-            let text = &self.s[found.start..found.end];
-            self.from = Some(found.end);
+            let (byte_start, byte_end) = (found.start, found.end);
+            // Each group's byte range, so the pieces can be taken once the
+            // search no longer borrows the text.
+            let groups: Vec<Option<(usize, usize)>> = found
+                .groups
+                .iter()
+                .map(|g| {
+                    g.map(|g| {
+                        let at = g.as_ptr() as usize - text.as_ptr() as usize;
+                        (at, at + g.len())
+                    })
+                })
+                .collect();
+            self.from = Some(byte_end);
             let utf16_span = self.count_utf16.then(|| {
-                // A stand-in for an unpaired surrogate is one unit, as the
-                // surrogate is in jsonata-js.
-                self.utf16_index +=
-                    crate::surrogate::utf16_len(&self.s[self.counted_to..found.start]);
-                self.counted_to = found.start;
-                let end = self.utf16_index + crate::surrogate::utf16_len(text);
+                // A stand-in for an unpaired surrogate (or half of an astral
+                // character) is one unit, as the surrogate is in jsonata-js.
+                let text = self.units.as_deref().unwrap_or(self.s);
+                self.utf16_index += crate::surrogate::utf16_len(&text[self.counted_to..byte_start]);
+                self.counted_to = byte_start;
+                let end =
+                    self.utf16_index + crate::surrogate::utf16_len(&text[byte_start..byte_end]);
                 (self.utf16_index, end)
             });
             Ok(Some(RegexMatch {
-                text,
-                byte_start: found.start,
-                byte_end: found.end,
+                text: self.piece(byte_start, byte_end),
+                byte_start,
+                byte_end,
                 utf16_span,
-                groups: found.groups,
+                groups: groups
+                    .into_iter()
+                    .map(|g| g.map(|(start, end)| self.piece(start, end)))
+                    .collect(),
             }))
-        }
-
-        fn end(&mut self) -> Result<Option<RegexMatch<'s>>, FunctionError> {
-            self.from = Some(self.s.len());
-            Ok(None)
         }
     }
 
@@ -1469,7 +1612,7 @@ pub mod string {
         while let Some(found) = current {
             let (index, _) = found.utf16_span.expect("counting UTF-16 offsets");
             let mut match_obj = IndexMap::with_capacity(3);
-            match_obj.insert("match".to_string(), JValue::string(found.text));
+            match_obj.insert("match".to_string(), JValue::string(&*found.text));
             match_obj.insert("index".to_string(), JValue::from(index as i64));
             match_obj.insert("groups".to_string(), found.groups_value());
             results.push(JValue::object(match_obj));
@@ -1492,11 +1635,13 @@ pub mod string {
         limit: Option<usize>,
         mut replacer: impl FnMut(&RegexMatch, &mut String) -> Result<(), E>,
     ) -> Result<String, E> {
-        let s = matches.s;
         if limit == Some(0) {
-            return Ok(s.to_string());
+            return Ok(matches.s.to_string());
         }
-        let mut result = String::with_capacity(s.len());
+        // Built from pieces of the text searched, and joined once at the
+        // end, so that a replacement next to half of an astral character
+        // pairs with it as it would in JavaScript.
+        let mut result = String::with_capacity(matches.text().len());
         let mut position = 0;
         let mut count = 0;
         let mut current = matches.next_match()?;
@@ -1504,14 +1649,14 @@ pub mod string {
             if limit.is_some_and(|limit| count >= limit) {
                 break;
             }
-            result.push_str(&s[position..found.byte_start]);
+            result.push_str(&matches.text()[position..found.byte_start]);
             replacer(&found, &mut result)?;
             position = found.byte_end;
             count += 1;
             current = matches.next_match()?;
         }
-        result.push_str(&s[position..]);
-        Ok(result)
+        result.push_str(&matches.text()[position..]);
+        Ok(matches.joined(result))
     }
 
     /// $replace(str, pattern, replacement, limit) with a substring or regex
@@ -1528,8 +1673,8 @@ pub mod string {
         if let Some((pat, flags)) = extract_regex(pattern) {
             let re = build_regex(&pat, &flags)?;
             let output = replace_regex(RegexMatches::new(&re, s), limit, |found, out| {
-                substitute_capture_groups(out, replacement, found.text, found.groups.len(), |i| {
-                    Ok::<_, FunctionError>(found.groups[i].map(Cow::Borrowed))
+                substitute_capture_groups(out, replacement, &found.text, found.groups.len(), |i| {
+                    Ok::<_, FunctionError>(found.groups[i].as_deref().map(Cow::Borrowed))
                 })
             })?;
             return Ok(JValue::string(output));

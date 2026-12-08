@@ -11063,9 +11063,9 @@ impl Evaluator {
                     self.replace_one(
                         out,
                         replacement,
-                        found.text,
+                        &found.text,
                         found.groups.len(),
-                        |i| Ok(found.groups[i].map(Cow::Borrowed)),
+                        |i| Ok(found.groups[i].as_deref().map(Cow::Borrowed)),
                         || found.to_object(),
                         data,
                     )
