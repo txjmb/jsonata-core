@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [2.3.2] "/^Conformant$/" - 2026-12-08
+
 **Full jsonata-js 2.3.2 conformance.** The reference suite moves to jsonata-js 2.3.2, and all
 **2013/2013** of its cases pass on both the bytecode VM and the tree-walker, with no known
 divergences. That includes the cases with unpaired surrogates, which now work in expression
@@ -22,20 +36,6 @@ wrote the fixes for both (#339, #340); the new regex engine is built on his look
 fallback. Thanks to @Tangerinedream13, whose review of #340 found the `\K` panic, the
 non-JavaScript syntax the fallback accepted, the `[\w-.]` class bug and the short-input
 backtrack limit, all fixed in this release.
-
-### Added
-
-### Changed
-
-### Deprecated
-
-### Removed
-
-### Fixed
-
-### Security
-
-## [2.3.2] "/^Conformant$/" - 2026-12-08
 
 ### Added
 
