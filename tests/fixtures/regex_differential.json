@@ -723,6 +723,38 @@
   {
    "expression": "$contains(\"b\", /[a-😀]/)",
    "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /[😀-￿]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"🈀\", /[😀-￿]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /[a-😀]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"😃\", /[\\ud83d]/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"aa\", /(?<\\u{+61}>a)\\k<a>/)",
+   "result": {
+    "error": true
+   }
+  },
+  {
+   "expression": "$contains(\"aa\", /(?<\\uD835\\u{DC00}>a)/)",
+   "result": {
+    "error": true
+   }
+  },
+  {
+   "expression": "$contains(\"aa\", /(?<\\uD835\\uDC00>a)\\k<\\uD835\\uDC00>/)",
+   "result": "true"
   }
  ]
 }

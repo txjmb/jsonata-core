@@ -47,6 +47,10 @@ const KNOWN_DIVERGENCES: &[(&str, &str)] = &[
         "JavaScript matches UTF-16 code units, so a class takes half of an astral character",
     ),
     (
+        "$contains(\"🈀\", /[😀-\u{ffff}]/)",
+        "JavaScript matches UTF-16 code units, so a class with a low surrogate matches the second half of an astral character",
+    ),
+    (
         r#"$contains("😀", /^..$/)"#,
         "JavaScript matches UTF-16 code units, so `.` takes half of an astral character",
     ),

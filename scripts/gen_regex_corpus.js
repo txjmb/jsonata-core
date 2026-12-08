@@ -196,6 +196,13 @@ const EXPRESSIONS = [
   "$split(\"a,b,c\", /(,)/)",
   "$contains(\"\uffff\", /[\ud83d\ude00-\uffff]/)",
   "$contains(\"b\", /[a-\ud83d\ude00]/)",
+  "$contains(\"\ud83d\ude03\", /[\ud83d\ude00-\uffff]/)",
+  "$contains(\"\ud83c\ude00\", /[\ud83d\ude00-\uffff]/)",
+  "$contains(\"\ud83d\ude03\", /[a-\ud83d\ude00]/)",
+  "$contains(\"\ud83d\ude03\", /[\\ud83d]/)",
+  "$contains(\"aa\", /(?<\\u{+61}>a)\\k<a>/)",
+  "$contains(\"aa\", /(?<\\uD835\\u{DC00}>a)/)",
+  "$contains(\"aa\", /(?<\\uD835\\uDC00>a)\\k<\\uD835\\uDC00>/)",
 ];
 
 async function main() {

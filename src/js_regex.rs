@@ -640,7 +640,9 @@ impl Parser {
                         return Err("Range out of order in character class".to_string());
                     }
                     if a > 0xFFFF {
-                        push_class_atom(&mut members, ClassAtom::Char(a));
+                        // Its first code unit is a member on its own.
+                        let high = 0xD800 + ((a - 0x10000) >> 10);
+                        push_range(&mut members, high, high);
                     }
                     push_range(&mut members, from, to);
                     if b > 0xFFFF {
@@ -703,12 +705,15 @@ impl Parser {
 /// A group name with its `\uXXXX` (a surrogate pair joined) and `\u{X}`
 /// escapes decoded, or `None` if an escape is malformed.
 fn decode_name(raw: &str) -> Option<String> {
+    let hex_digits = |hex: &str| !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit());
     let chars: Vec<char> = raw.chars().collect();
-    let mut units: Vec<u32> = Vec::new();
+    // Each code unit or point, and whether it came from a `\uXXXX` escape:
+    // only two of those make a surrogate pair.
+    let mut units: Vec<(u32, bool)> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         if chars[i] != '\\' {
-            units.push(chars[i] as u32);
+            units.push((chars[i] as u32, false));
             i += 1;
             continue;
         }
@@ -717,35 +722,39 @@ fn decode_name(raw: &str) -> Option<String> {
         }
         if chars.get(i + 2) == Some(&'{') {
             let hex: String = chars[i + 3..].iter().take_while(|&&c| c != '}').collect();
-            if chars.get(i + 3 + hex.chars().count()) != Some(&'}') {
+            if !hex_digits(&hex) || chars.get(i + 3 + hex.len()) != Some(&'}') {
                 return None;
             }
-            units.push(
-                u32::from_str_radix(&hex, 16)
-                    .ok()
-                    .filter(|&u| u <= 0x10FFFF)?,
-            );
-            i += 3 + hex.chars().count() + 1;
+            let point = u32::from_str_radix(&hex, 16)
+                .ok()
+                .filter(|&u| u <= 0x10FFFF)?;
+            units.push((point, false));
+            i += 3 + hex.len() + 1;
         } else {
             let hex: String = chars.get(i + 2..i + 6)?.iter().collect();
-            if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            if !hex_digits(&hex) {
                 return None;
             }
-            units.push(u32::from_str_radix(&hex, 16).ok()?);
+            units.push((u32::from_str_radix(&hex, 16).ok()?, true));
             i += 6;
         }
     }
     let mut name = String::new();
     let mut i = 0;
     while i < units.len() {
-        let unit = units[i];
-        let next = units.get(i + 1).copied().unwrap_or(0);
-        if (0xD800..0xDC00).contains(&unit) && (0xDC00..0xE000).contains(&next) {
+        let (unit, pairs) = units[i];
+        let (next, next_pairs) = units.get(i + 1).copied().unwrap_or((0, false));
+        if pairs
+            && next_pairs
+            && (0xD800..0xDC00).contains(&unit)
+            && (0xDC00..0xE000).contains(&next)
+        {
             name.push(char::from_u32(
                 0x10000 + ((unit - 0xD800) << 10) + (next - 0xDC00),
             )?);
             i += 2;
         } else {
+            // A lone surrogate is not a character, and not a valid name.
             name.push(char::from_u32(unit)?);
             i += 1;
         }
@@ -793,15 +802,16 @@ fn class_literal(unit: u32) -> String {
 
 fn push_class_atom(members: &mut String, atom: ClassAtom) {
     match atom {
-        ClassAtom::Char(unit) if is_surrogate(unit) => {}
+        ClassAtom::Char(unit) if is_surrogate(unit) => push_range(members, unit, unit),
         ClassAtom::Char(unit) => members.push_str(&class_literal(unit)),
         ClassAtom::Set(set) => members.push_str(&set),
     }
 }
 
 /// The range `a-b` of code units as class members. Surrogates are not
-/// characters, so they are left out; a range over all of them, as in
-/// `[\u0000-\uFFFF]`, also takes the astral characters they encode.
+/// characters: a high surrogate in the range takes the astral characters
+/// that start with it, as JavaScript's class would match their first code
+/// unit, and a low surrogate is left out.
 fn push_range(members: &mut String, a: u32, b: u32) {
     let mut write = |lo: u32, hi: u32| {
         if lo <= hi {
@@ -809,8 +819,12 @@ fn push_range(members: &mut String, a: u32, b: u32) {
         }
     };
     write(a, b.min(0xD7FF));
-    write(a.max(0xE000), b);
-    if a <= 0xD800 && b >= 0xDFFF {
-        write(0x10000, 0x10FFFF);
+    let (high_from, high_to) = (a.max(0xD800), b.min(0xDBFF));
+    if high_from <= high_to {
+        write(
+            0x10000 + ((high_from - 0xD800) << 10),
+            0x10000 + ((high_to - 0xD800) << 10) + 0x3FF,
+        );
     }
+    write(a.max(0xE000), b);
 }

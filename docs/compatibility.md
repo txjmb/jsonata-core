@@ -94,7 +94,8 @@ Differences that remain, each listed in `tests/regex_differential_test.rs`:
   start position stops with an error. So does one whose repetition keeps about a million
   positions to backtrack to, such as `/^(?:(?!END).)*END/` on a string of 1.5 million
   characters, which JavaScript answers.
-- A repetition count of a billion or more (`a{0,4294967296}`) is an error here.
+- A pattern whose repetition counts make it compile too large, such as `a{0,1000000}`, is an
+  error here.
 
 ## Current Compatibility Status
 
