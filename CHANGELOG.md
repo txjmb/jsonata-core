@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+### Security
+
+- **serde_json is now at least 1.0.157**, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650
+  and RUSTSEC-2026-0659. jsonata-core doesn't use `RawValue`, so the engine wasn't exposed,
+  but the raised minimum keeps the patched version in every build that depends on this crate.
+
 ### Fixed
 
 - **`[]` and `[^]` in a regex mean what they mean in jsonata-js**: `[]` is a class that
