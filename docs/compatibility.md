@@ -116,10 +116,10 @@ the comparison against JavaScript's `RegExp` on 50,000 generated patterns (99.95
   start position stops with an error. So does one whose repetition keeps about a million
   positions to backtrack to, such as `/^(?:(?!END).)*END/` on a string of 1.5 million
   characters, which JavaScript answers.
-- A repetition maximum above 65,535, as in `a{0,1000000}`, is read as no maximum, since the Rust
-  crates refuse to compile so large a repetition; only a string longer than that can tell
-  the difference. A minimum that large is an error here.
-- A pattern whose repetitions make it compile too large is an error here.
+- A pattern whose repetitions make it compile too large for the Rust crates, such as
+  `.{0,60000}`, is compiled again with each repetition maximum above 1,000 read as no maximum;
+  only a string with more repetitions than that can tell the difference. One that is still too
+  large, such as `a{1000000}`, is an error here.
 
 ## Current Compatibility Status
 

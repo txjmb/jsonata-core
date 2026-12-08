@@ -967,6 +967,28 @@
    "result": "\"ab\""
   },
   {
+   "expression": "$contains(\"aaa\", /.{0,60000}/)",
+   "result": "true"
+  },
+  {
+   "expression": "$contains(\"aaa\", /a{4294967296}/)",
+   "result": "false"
+  },
+  {
+   "expression": "$contains(\"aaa\", /(a){4294967296,}?/)",
+   "result": "false"
+  },
+  {
+   "expression": "$length($replace(\"a\" & \"\\uD83D\" & \"\\uDE00\", /x/, \"y\", 0))",
+   "result": "2"
+  },
+  {
+   "expression": "$match(\"a\\r\\nb\", /^.*$/m)",
+   "result": {
+    "error": true
+   }
+  },
+  {
    "expression": "$length($replace(\"\\uD83Dx\", /x/, \"\\uDE00\"))",
    "result": "1"
   },

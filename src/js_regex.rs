@@ -50,8 +50,9 @@ pub(crate) const JS_SPACE: &str = r"\t\n\x0B\x0C\r\x20\xA0\x{1680}\x{2000}-\x{20
 
 const WORD: &str = "0-9A-Za-z_";
 
-/// The largest `{n,m}` maximum written as it is; one past it is unbounded.
-const UNBOUNDED: u64 = 65_535;
+/// The largest repetition count the crates parse. A string is shorter, so a
+/// minimum past it never matches and a maximum past it is no limit.
+pub(crate) const MAX_REPEAT: u64 = u32::MAX as u64;
 
 /// A class that matches nothing; valid inside a class too, nested.
 const NOTHING: &str = r"[^\x00-\x{10FFFF}]";
@@ -69,11 +70,17 @@ const NOT_BOUNDARY: &str =
 /// `fold`, for the backtracking target under `i`, rewrites a literal or a
 /// bracketed class (given alone, as a pattern) to fold case JavaScript's
 /// way; the linear target has its whole pattern rewritten by the caller.
+///
+/// A repetition maximum above `repeat_cap` is written as no maximum, which
+/// only a string with more repetitions than that can tell apart. The caller
+/// passes `MAX_REPEAT`, and a lower cap if the pattern then compiles too
+/// large for the crates.
 pub(crate) fn translate(
     pattern: &str,
     multiline: bool,
     target: Target,
     fold: Option<fn(&str) -> String>,
+    repeat_cap: u64,
 ) -> Result<Translation, String> {
     let chars: Vec<char> = pattern.chars().collect();
     let names = group_names(&chars);
@@ -92,6 +99,7 @@ pub(crate) fn translate(
         line_anchors: false,
         groups_opened: 0,
         open_groups: Vec::new(),
+        repeat_cap,
     };
     let pattern = parser.disjunction(0)?;
     Ok(Translation {
@@ -165,6 +173,7 @@ struct Parser {
     groups_opened: usize,
     /// The numbers of the capturing groups the parser is inside.
     open_groups: Vec<usize>,
+    repeat_cap: u64,
 }
 
 impl Parser {
@@ -328,6 +337,7 @@ impl Parser {
 
     /// The quantifier after an atom, written out, or "" if there is none.
     fn quantifier(&mut self) -> Result<String, String> {
+        let mut never = false;
         let mut out = match self.peek() {
             Some(c @ ('*' | '+' | '?')) => {
                 self.pos += 1;
@@ -340,14 +350,14 @@ impl Parser {
                         Some(max) if max < min => {
                             return Err("numbers out of order in {} quantifier".to_string())
                         }
+                        _ if min > MAX_REPEAT => {
+                            never = true;
+                            "{0}".to_string()
+                        }
                         Some(max) if max == min => format!("{{{}}}", min),
-                        // A repetition past every string's length is no
-                        // repetition limit at all, and the Rust crates
-                        // refuse to compile a large one.
-                        // shortcut: past `UNBOUNDED`, so an input longer
-                        // than that can match more repetitions here than
-                        // in JavaScript.
-                        Some(max) if max > UNBOUNDED => format!("{{{},}}", min),
+                        // A maximum past `repeat_cap` is read as none (see
+                        // `translate`).
+                        Some(max) if max > self.repeat_cap => format!("{{{},}}", min),
                         Some(max) => format!("{{{},{}}}", min, max),
                         None => format!("{{{},}}", min),
                     }
@@ -362,6 +372,10 @@ impl Parser {
         }
         if self.at_quantifier() {
             return Err("Nothing to repeat".to_string());
+        }
+        if never {
+            // More repetitions than any string has characters.
+            out.push_str(NOTHING);
         }
         Ok(out)
     }

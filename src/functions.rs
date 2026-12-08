@@ -65,6 +65,7 @@ pub mod string {
     /// linear time; look-around and backreferences, which JavaScript has and
     /// that crate refuses, go to `fancy_regex`, which backtracks. Both get
     /// the pattern as `js_regex` translates it from JavaScript's syntax.
+    #[non_exhaustive]
     pub enum JsRegex {
         Linear(Regex),
         /// A pattern with `^` or `$` under the `m` flag. With the `R` flag
@@ -356,12 +357,29 @@ pub mod string {
         Ok(re)
     }
 
+    /// The repetition maximum past which a pattern that compiles too large
+    /// is tried again with no maximum (see `js_regex::translate`).
+    /// shortcut: so a string with more repetitions than this can match
+    /// more of them here than in JavaScript, where the pattern would not
+    /// compile at all otherwise.
+    const LARGE_REPEAT: u64 = 1000;
+
     fn compile_regex(pattern: &str, flags: &str) -> Result<JsRegex, FunctionError> {
+        compile_regex_capped(pattern, flags, crate::js_regex::MAX_REPEAT)
+            .or_else(|e| compile_regex_capped(pattern, flags, LARGE_REPEAT).map_err(|_| e))
+    }
+
+    fn compile_regex_capped(
+        pattern: &str,
+        flags: &str,
+        repeat_cap: u64,
+    ) -> Result<JsRegex, FunctionError> {
         use crate::js_regex::{translate, Target};
         let invalid = |e: String| FunctionError::ArgumentError(format!("Invalid regex: {}", e));
         let case_insensitive = flags.contains('i');
         let multiline = flags.contains('m');
-        let linear = translate(pattern, multiline, Target::Linear, None).map_err(invalid)?;
+        let linear =
+            translate(pattern, multiline, Target::Linear, None, repeat_cap).map_err(invalid)?;
 
         if !linear.backtracking {
             // Rust inline flags. `R` makes `^` and `$` under `m` treat `\r` as
@@ -383,14 +401,16 @@ pub mod string {
             if linear.line_anchors {
                 // Should the backtracking crate refuse what the regex crate
                 // took, the regex crate's line breaks are the better answer.
-                if let Ok(lines) = compile_backtracking(pattern, case_insensitive, multiline) {
+                if let Ok(lines) =
+                    compile_backtracking(pattern, case_insensitive, multiline, repeat_cap)
+                {
                     let crlf = can_meet_crlf(&regex_pattern);
                     return Ok(JsRegex::LinearLines(re, lines, crlf));
                 }
             }
             return Ok(JsRegex::Linear(re));
         }
-        compile_backtracking(pattern, case_insensitive, multiline)
+        compile_backtracking(pattern, case_insensitive, multiline, repeat_cap)
             .map(JsRegex::Backtracking)
             .map_err(invalid)
     }
@@ -429,11 +449,12 @@ pub mod string {
         pattern: &str,
         case_insensitive: bool,
         multiline: bool,
+        repeat_cap: u64,
     ) -> Result<fancy_regex::Regex, String> {
         use crate::js_regex::{translate, Target};
         let fold: Option<fn(&str) -> String> =
             case_insensitive.then_some(|atom| javascript_case_fold(atom).into_owned());
-        let translated = translate(pattern, multiline, Target::Backtracking, fold)?;
+        let translated = translate(pattern, multiline, Target::Backtracking, fold, repeat_cap)?;
         let mut regex_pattern = String::new();
         if case_insensitive {
             regex_pattern.push_str("(?i)");
@@ -1636,7 +1657,7 @@ pub mod string {
         mut replacer: impl FnMut(&RegexMatch, &mut String) -> Result<(), E>,
     ) -> Result<String, E> {
         if limit == Some(0) {
-            return Ok(matches.s.to_string());
+            return Ok(matches.joined(matches.s.to_string()));
         }
         // Built from pieces of the text searched, and joined once at the
         // end, so that a replacement next to half of an astral character

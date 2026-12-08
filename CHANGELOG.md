@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Rust API: regex matches can hold half of an astral character.**
+  `functions::string::RegexMatch`'s `text` and `groups` are `Cow<str>`, since a match on text
+  with an emoji is taken from its UTF-16 code units (see Fixed). `JsRegex` is
+  `#[non_exhaustive]` and has a `LinearLines` variant, and `JsRegex::find_at` expects text
+  already split into code units; `RegexMatches` and `JsRegex::is_match` do that for you.
 - **Unpaired surrogates in Python input raise one `ValueError`**: a `str` holding half a surrogate
   pair in input data, bindings or a host function result used to raise a `TypeError` or a raw
   `UnicodeEncodeError`, depending on where it was. It now raises a `ValueError` that names the
@@ -82,9 +87,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     which comes back as an unpaired surrogate. So `[\uD800-\uDFFF]` finds and strips emoji as
     in jsonata-js.
   - With the `m` flag, `^` and `$` also match at U+2028 and U+2029 and between `\r` and `\n`,
-    as in JavaScript: `$match("a\u2028b", /^b/m)` finds `"b"`.
-  - A repetition maximum above 65,535 (`/a{0,1000000}/`) is read as no maximum instead of failing
-    with "Invalid regex".
+    as in JavaScript: `$match("a\u2028b", /^b/m)` finds `"b"`. On Windows line endings a
+    pattern that can match the empty string there now finds that match too, so
+    `$match("a\r\nb", /^.*$/m)` is D1004, as in jsonata-js.
+  - A large repetition count no longer fails with "Invalid regex" in most cases:
+    `/a{0,1000000}/` and `/.{0,60000}/` compile, and `/a{4294967296}/` never matches, as in
+    JavaScript. The compatibility page lists the edge cases.
   - On 50,000 generated patterns, results equal JavaScript's `RegExp` in 99.95% of cases. The
     remaining differences, mostly which groups stay unset in a repeated group, are listed in
     [Compatibility](https://txjmb.github.io/jsonata-core/compatibility/#regular-expressions).
