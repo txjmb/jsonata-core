@@ -7,11 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Full jsonata-js 2.3.2 conformance.** The reference suite moves to jsonata-js 2.3.2, and all
+**2013/2013** of its cases pass on both the bytecode VM and the tree-walker, with no known
+divergences. That includes the cases with unpaired surrogates, which now work in expression
+strings, and 2.3.2's `$substring` and `$pad` changes.
+
 Regular expressions now behave as JavaScript's `RegExp` does: look-ahead, look-behind and
 backreferences work, patterns are read by JavaScript's grammar (legacy syntax included), and
 text is matched by UTF-16 code units. On 50,000 generated patterns, results equal JavaScript's
-in 99.95% of cases. The conformance target moves to jsonata-js 2.3.2, and every case in its
-test suite passes, including the ones with unpaired surrogates.
+in 99.95% of cases.
 
 Thanks to @NirRosh, who reported the look-around (#337) and empty-class (#338) differences and
 wrote the fixes for both (#339, #340); the new regex engine is built on his look-around
