@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The private native module exports `compile` as `_compile_expression`, so `jsonatapy/__init__.py`
+  no longer imports a function named like the `compile()` built-in (which Socket reports as
+  "Uses eval"). The public `jsonatapy.compile()` is unchanged; only code importing
+  `jsonatapy._jsonatapy.compile` directly needs the new name.
+
 ### Deprecated
 
 ### Removed
