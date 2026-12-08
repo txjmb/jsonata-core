@@ -130,7 +130,7 @@ Thanks to the broader JSONata community:
 
 ### Reference Test Suite
 
-jsonatapy passes all 1987 tests from the jsonata-js reference test suite. This comprehensive test coverage is thanks to the JSONata maintainers' commitment to quality.
+jsonatapy passes all 2006 tests from the jsonata-js reference test suite that a Rust string can represent (the others use an unpaired surrogate). This comprehensive test coverage is thanks to the JSONata maintainers' commitment to quality.
 
 **Location:** [jsonata-js/test/test-suite](https://github.com/jsonata-js/jsonata/tree/master/test/test-suite)
 
