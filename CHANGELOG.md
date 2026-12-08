@@ -13,8 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\k<name>`), which jsonata-js accepts and the `regex` crate rejects: `$match(s, /\d+(?= USD)/)`
   used to fail with "Invalid regex" (#337). Such patterns run on `fancy-regex`, which
   backtracks; every other pattern stays on the linear-time `regex` crate. A search that takes
-  more than a million backtracking steps from one start position stops with an error, where
-  JavaScript could hang. Thanks to @NirRosh, who reported this and wrote the fallback (#340).
+  more than a million backtracking steps from one start position, or that has to keep about a
+  million positions to backtrack to, stops with an error, where JavaScript could hang. Thanks to @NirRosh, who reported this and wrote the fallback (#340).
 
 ### Changed
 

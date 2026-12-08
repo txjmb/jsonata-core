@@ -86,9 +86,15 @@ Differences that remain, each listed in `tests/regex_differential_test.rs`:
   or U+2029, and don't match between `\r` and `\n`.
 - A group inside a repeated group keeps its text from the previous iteration, where
   JavaScript clears it: `/(a\1)+b/` matches `"ab"` of `"aab"`, not all of it.
+- A backreference inside a look-behind to a group to its right, as in `/(?<=\1(a))b/`, sees the
+  group unset and matches the empty string. JavaScript reads a look-behind right to left, so
+  the group is set first.
 - A pattern that uses look-around or a backreference can backtrack. Where JavaScript would run
   for a very long time, a search that takes more than a million backtracking steps from one
-  start position stops with an error.
+  start position stops with an error. So does one whose repetition keeps about a million
+  positions to backtrack to, such as `/^(?:(?!END).)*END/` on a string of 1.5 million
+  characters, which JavaScript answers.
+- A repetition count of a billion or more (`a{0,4294967296}`) is an error here.
 
 ## Current Compatibility Status
 
