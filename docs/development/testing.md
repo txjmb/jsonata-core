@@ -37,7 +37,7 @@ tests/
 3. **Reference Test Suite** (2013 tests)
    - Official JSONata compatibility tests
    - Comprehensive language feature coverage
-   - 2006/2013 passing (each known divergence is listed with its reason; those there cannot be represented in a Rust string)
+   - 2013/2013 passing (each known divergence is listed with its reason)
    - Imported from jsonata-js repository
 
 ## Running Tests
@@ -292,7 +292,7 @@ def test_with_fixture(sample_data):
 
 ### Overview
 
-The reference test suite contains 2013 tests from the official jsonata-js repository (v2.3.2). 2006 pass. Each known divergence is listed in `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` with its reason, as a strict xfail, so the list cannot silently grow or go stale. They are all jsonata-js 2.3.2 cases built on an unpaired surrogate (such as `'\uD800'`), which a Rust string cannot hold.
+The reference test suite contains 2013 tests from the official jsonata-js repository (v2.3.2). All 2013 pass. A known divergence would be listed in `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` as a strict xfail, so the list cannot silently grow or go stale; it is empty.
 
 ### Location
 

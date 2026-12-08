@@ -296,7 +296,8 @@ pub(crate) fn to_jvalue(
     // fails on the first callable it meets.
     match lazy::convert(obj, false) {
         Ok(value) => Ok(value),
-        Err(_) => convert_with_functions(obj, evaluator, entry),
+        Err(_) => convert_with_functions(obj, evaluator, entry)
+            .map_err(|e| lazy::unpaired_surrogate_error(obj.py(), e)),
     }
 }
 

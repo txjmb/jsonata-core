@@ -1338,13 +1338,16 @@ impl<'de> Visitor<'de> for JValueVisitor {
 
 impl JValue {
     /// Serialize to a JSON string.
+    ///
+    /// An unpaired surrogate (see [`crate::surrogate`]) is written as a
+    /// `\udXXX` escape, as `JSON.stringify` writes it.
     pub fn to_json_string(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
+        serde_json::to_string(self).map(crate::surrogate::escape_in_json)
     }
 
     /// Serialize to a pretty-printed JSON string.
     pub fn to_json_string_pretty(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string_pretty(self)
+        serde_json::to_string_pretty(self).map(crate::surrogate::escape_in_json)
     }
 
     /// Parse a JSON string into a JValue (single-pass, no intermediate serde_json::Value).

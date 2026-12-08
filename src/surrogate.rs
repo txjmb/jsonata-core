@@ -1,0 +1,174 @@
+//! Unpaired UTF-16 surrogates inside Rust strings.
+//!
+//! jsonata-js strings are UTF-16, so an expression such as `'\uD800'` holds
+//! half of a surrogate pair and jsonata-js counts it as one character. A Rust
+//! `String` must be valid UTF-8 and cannot hold one. Instead of changing the
+//! string type, the parser stores each unpaired surrogate as a stand-in
+//! character: the last 2,048 code points of Unicode, U+10F800 to U+10FFFF
+//! (the top of plane 16 private use, and its two noncharacters), one for each
+//! surrogate unit 0xD800 to 0xDFFF. A stand-in is one `char`, so the string
+//! functions count, slice and pad it as jsonata-js does, with no special
+//! cases.
+//!
+//! The stand-ins are turned back into the surrogate they stand for where a
+//! value leaves the engine and the destination can hold one: a Python `str`,
+//! and JSON text, where it is written as a `\udXXX` escape (as
+//! `JSON.stringify` does). Where the destination is UTF-8 bytes (`$encodeUrl`,
+//! `$base64encode`, raw CLI output), it is handled the way JavaScript
+//! handles a lone surrogate there.
+//!
+//! Known limits, all rare:
+//! - A string that already holds a character in U+10F800..=U+10FFFF (private
+//!   use, so only an application's own data) is indistinguishable from a
+//!   stand-in, and comes out as a surrogate.
+//! - Two stand-ins that make a valid pair, built by joining strings (for
+//!   example `'\uD83D' & '\uDE00'`), stay two characters inside the engine,
+//!   where jsonata-js sees one. They become the one character on output.
+//! - Strings compare by code point, so a stand-in sorts after every other
+//!   character, where jsonata-js compares UTF-16 units.
+//!
+//! Rust users of the crate get stand-ins in `JValue::String`; use
+//! [`to_utf16`] or [`contains_lone_surrogate`] to handle them.
+
+use std::borrow::Cow;
+
+/// The stand-in for surrogate unit 0xD800. Unit `u` is `BASE + (u - 0xD800)`.
+const BASE: u32 = 0x10F800;
+const FIRST_SURROGATE: u32 = 0xD800;
+
+/// The stand-in character for a surrogate code unit (0xD800..=0xDFFF).
+pub(crate) fn stand_in(unit: u32) -> char {
+    debug_assert!((0xD800..=0xDFFF).contains(&unit));
+    // In range for every surrogate unit, so never the fallback.
+    char::from_u32(BASE + (unit - FIRST_SURROGATE)).unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
+/// The surrogate unit `c` stands for, if it is a stand-in.
+#[inline]
+pub fn surrogate_unit(c: char) -> Option<u16> {
+    let cp = c as u32;
+    (cp >= BASE).then(|| (cp - BASE + FIRST_SURROGATE) as u16)
+}
+
+/// Whether `s` holds a stand-in for an unpaired surrogate.
+///
+/// Every stand-in is encoded in UTF-8 as `F4 8F A0..=BF xx`, so this is a
+/// byte scan for `0xF4`, which almost no text contains.
+#[inline]
+pub fn contains_lone_surrogate(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut rest = bytes;
+    while let Some(i) = rest.iter().position(|&b| b == 0xF4) {
+        if rest.get(i + 1) == Some(&0x8F) && rest.get(i + 2).is_some_and(|&b| b >= 0xA0) {
+            return true;
+        }
+        rest = &rest[i + 1..];
+    }
+    false
+}
+
+/// `s` as UTF-16 code units, each stand-in as the surrogate it stands for
+/// (what the string is in jsonata-js).
+pub fn to_utf16(s: &str) -> Vec<u16> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut buf = [0u16; 2];
+    for c in s.chars() {
+        match surrogate_unit(c) {
+            Some(unit) => out.push(unit),
+            None => out.extend_from_slice(c.encode_utf16(&mut buf)),
+        }
+    }
+    out
+}
+
+/// JSON text with every stand-in written as a `\udXXX` escape, as
+/// `JSON.stringify` writes a lone surrogate. A stand-in only ever occurs
+/// inside a JSON string literal, so it can be replaced wherever it is.
+pub(crate) fn escape_in_json(json: String) -> String {
+    if !contains_lone_surrogate(&json) {
+        return json;
+    }
+    let mut out = String::with_capacity(json.len() + 8);
+    for c in json.chars() {
+        match surrogate_unit(c) {
+            Some(unit) => out.push_str(&format!("\\u{unit:04x}")),
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+/// `s` with every stand-in as U+FFFD, which is what encoding a lone
+/// surrogate as UTF-8 gives in JavaScript (`TextEncoder`, Node's `Buffer`,
+/// writing to stdout).
+pub fn replace_lone_surrogates(s: &str) -> Cow<'_, str> {
+    if !contains_lone_surrogate(s) {
+        return Cow::Borrowed(s);
+    }
+    Cow::Owned(
+        s.chars()
+            .map(|c| {
+                if surrogate_unit(c).is_some() {
+                    char::REPLACEMENT_CHARACTER
+                } else {
+                    c
+                }
+            })
+            .collect(),
+    )
+}
+
+/// `s` with every stand-in written as `\uDXXX`, for error messages, where
+/// it would otherwise show as a private use character.
+pub(crate) fn display(s: &str) -> Cow<'_, str> {
+    if !contains_lone_surrogate(s) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match surrogate_unit(c) {
+            Some(unit) => out.push_str(&format!("\\u{unit:04X}")),
+            None => out.push(c),
+        }
+    }
+    Cow::Owned(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_surrogate_unit_round_trips() {
+        for unit in 0xD800..=0xDFFF_u32 {
+            let c = stand_in(unit);
+            assert_eq!(surrogate_unit(c), Some(unit as u16));
+            assert!(contains_lone_surrogate(&c.to_string()));
+        }
+    }
+
+    #[test]
+    fn detects_only_stand_ins() {
+        assert!(!contains_lone_surrogate("plain ascii"));
+        assert!(!contains_lone_surrogate("emoji \u{1F600} and é"));
+        // Plane 16 private use below the stand-in range also starts with F4 8F.
+        assert!(!contains_lone_surrogate("\u{10F7FF}\u{100000}"));
+        assert!(contains_lone_surrogate("a\u{10F800}b"));
+        assert!(contains_lone_surrogate("\u{10F7FF}\u{10FFFF}"));
+    }
+
+    #[test]
+    fn utf16_restores_surrogates_and_keeps_pairs() {
+        let s = format!("a{}\u{1F600}", stand_in(0xD800));
+        assert_eq!(to_utf16(&s), vec![0x61, 0xD800, 0xD83D, 0xDE00]);
+    }
+
+    #[test]
+    fn json_escape_and_replacement() {
+        let s = format!("\"x{}\"", stand_in(0xDC00));
+        assert_eq!(escape_in_json(s.clone()), "\"x\\udc00\"");
+        assert_eq!(replace_lone_surrogates(&s), "\"x\u{FFFD}\"");
+        assert_eq!(display(&s), "\"x\\uDC00\"");
+        assert!(matches!(replace_lone_surrogates("plain"), Cow::Borrowed(_)));
+    }
+}

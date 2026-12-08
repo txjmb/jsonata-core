@@ -88,9 +88,9 @@ def test_int_beyond_i64_raises_on_both_paths():
 
 
 def test_lone_surrogate_string_raises_on_both_paths():
-    with pytest.raises((TypeError, UnicodeEncodeError)):
+    with pytest.raises(ValueError, match="unpaired surrogate"):
         X_EXPR.evaluate({"x": "\ud800"})
-    with pytest.raises((TypeError, UnicodeEncodeError)):
+    with pytest.raises(ValueError, match="unpaired surrogate"):
         jsonatapy.JsonataData({"x": "\ud800"})
 
 
@@ -109,9 +109,9 @@ def test_refcounts_stable_after_failed_conversion():
     data = {"x": [item, "\ud800", item]}
     rc_before = sys.getrefcount(item)
     for _ in range(3):
-        with pytest.raises((TypeError, UnicodeEncodeError)):
+        with pytest.raises(ValueError, match="unpaired surrogate"):
             jsonatapy.JsonataData(data)
-        with pytest.raises((TypeError, UnicodeEncodeError)):
+        with pytest.raises(ValueError, match="unpaired surrogate"):
             X_EXPR.evaluate(data)
     assert sys.getrefcount(item) == rc_before
 

@@ -149,6 +149,7 @@ mod pyhost;
 #[cfg(feature = "python")]
 mod pystack;
 mod signature;
+pub mod surrogate;
 pub mod value;
 mod vm;
 
@@ -726,7 +727,7 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
             }
         }
 
-        JValue::String(s) => Ok((&**s).into_pyobject(py).unwrap().into_any().unbind()),
+        JValue::String(s) => Ok(str_to_python(py, s)?.into_any().unbind()),
 
         JValue::Array(arr) => value::with_stack(|| {
             // Array of objects with shared keys: intern first object's keys as
@@ -743,8 +744,8 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
                 // since first_obj borrows from arr which outlives this block
                 let interned_keys: Vec<(&str, Py<PyString>)> = first_obj
                     .keys()
-                    .map(|k| (k.as_str(), PyString::new(py, k).unbind()))
-                    .collect();
+                    .map(|k| Ok((k.as_str(), str_to_python(py, k)?.unbind())))
+                    .collect::<PyResult<_>>()?;
 
                 let items: Vec<Py<PyAny>> = arr
                     .iter()
@@ -763,7 +764,7 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
                         // Handle any extra keys not in first object
                         for (key, value) in obj.iter() {
                             if !first_obj.contains_key(key) {
-                                dict.set_item(key, json_to_python(py, value)?)?;
+                                dict.set_item(str_to_python(py, key)?, json_to_python(py, value)?)?;
                             }
                         }
                         Ok(dict.unbind().into())
@@ -783,7 +784,7 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
         JValue::Object(obj) => value::with_stack(|| {
             let dict = PyDict::new(py);
             for (key, value) in obj.iter() {
-                dict.set_item(key, json_to_python(py, value)?)?;
+                dict.set_item(str_to_python(py, key)?, json_to_python(py, value)?)?;
             }
             Ok(dict.unbind().into())
         }),
@@ -792,6 +793,24 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
 
         JValue::LazyPyDict(lazy) => Ok(lazy.py_object().clone_ref(py).into_any()),
     }
+}
+
+/// A Python `str` for `s`, with each unpaired surrogate stand-in (see
+/// [`surrogate`]) turned back into the surrogate it stands for, which a
+/// Python `str` can hold.
+#[cfg(feature = "python")]
+#[inline]
+fn str_to_python<'py>(py: Python<'py>, s: &str) -> PyResult<Bound<'py, PyString>> {
+    if !surrogate::contains_lone_surrogate(s) {
+        return Ok(PyString::new(py, s));
+    }
+    let bytes: Vec<u8> = surrogate::to_utf16(s)
+        .iter()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    let text = pyo3::types::PyBytes::new(py, &bytes)
+        .call_method1("decode", ("utf-16-le", "surrogatepass"))?;
+    Ok(text.cast_into::<PyString>()?)
 }
 
 /// Build an `EvaluatorOptions` from the Python-facing `timeout`/`max_stack_depth`/
@@ -850,6 +869,13 @@ fn create_evaluator(
 #[cfg(feature = "python")]
 fn evaluator_error_to_py(e: evaluator::EvaluatorError) -> PyErr {
     match e {
+        // An unpaired surrogate met while reading a field lazily is a
+        // ValueError, as it is when the input is converted up front.
+        evaluator::EvaluatorError::PyConversionError(m)
+            if m.starts_with(lazy::UNPAIRED_SURROGATE_INPUT) =>
+        {
+            PyValueError::new_err(m)
+        }
         evaluator::EvaluatorError::PyConversionError(m) => PyTypeError::new_err(m),
         other => PyValueError::new_err(other.message().to_string()),
     }

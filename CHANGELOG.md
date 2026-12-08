@@ -9,13 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Unpaired surrogates in expressions**: a `\u` escape for half of a surrogate pair, such as
+  `'\uD800'`, is now kept as one character, as in jsonata-js, instead of failing with S0104.
+  `$length`, `$substring` and `$pad` count it as jsonata-js does, it comes back as the surrogate
+  in a Python `str`, and JSON output writes it as `\ud800`. `$encodeUrl` and
+  `$encodeUrlComponent` raise D3140 for it, as jsonata-js does. Rust callers get a stand-in
+  character in the string; the new `jsonata_core::surrogate` module converts it. See
+  [Compatibility](https://txjmb.github.io/jsonata-core/compatibility/) for the edge cases that
+  still differ.
+
 ### Changed
 
+- **Unpaired surrogates in Python input raise one `ValueError`**: a `str` holding half a surrogate
+  pair in input data, bindings or a host function result used to raise a `TypeError` or a raw
+  `UnicodeEncodeError`, depending on where it was. It now raises a `ValueError` that names the
+  character and its position (the codec error is its cause).
 - **Conformance target is jsonata-js 2.3.2**: the reference suite moves to jsonata-js 2.3.2,
-  and `jsonatapy.__jsonata_version__` is now `"2.3.2"`. 2006 of its 2013 cases pass. The 7
-  others are new cases built on an unpaired surrogate such as `'\uD800'`, which a Rust string
-  can't hold, so the expression is rejected with S0104, as it already was. They are listed as
-  known divergences.
+  and `jsonatapy.__jsonata_version__` is now `"2.3.2"`. All 2013 of its cases pass.
 - **`$substring` with an undefined start returns `""`**, as it does in jsonata-js 2.3.2:
   `$substring('abc', $missing)` used to return `"abc"`.
 

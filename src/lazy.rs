@@ -93,9 +93,9 @@ impl LazyPyDict {
             let dict = self.obj.bind(py);
             let val = match dict
                 .get_item(field)
-                .map_err(|e| LazyConvertError(e.to_string()))?
+                .map_err(|e| lazy_convert_error(py, e))?
             {
-                Some(v) => convert(&v, true).map_err(|e| LazyConvertError(e.to_string()))?,
+                Some(v) => convert(&v, true).map_err(|e| lazy_convert_error(py, e))?,
                 None => JValue::Undefined,
             };
             // Cache only heap-typed conversions. Scalars (Number/Bool/Null) are
@@ -161,10 +161,10 @@ impl LazyPyDict {
             for (k, v) in dict.iter() {
                 let key: String = k
                     .extract::<String>()
-                    .map_err(|e| LazyConvertError(e.to_string()))?;
+                    .map_err(|e| lazy_convert_error(py, e))?;
                 let val = match cache.get(&key) {
                     Some(cached) => cached.clone(),
-                    None => convert(&v, true).map_err(|e| LazyConvertError(e.to_string()))?,
+                    None => convert(&v, true).map_err(|e| lazy_convert_error(py, e))?,
                 };
                 map.insert(key, val);
             }
@@ -245,6 +245,57 @@ pub fn convert(obj: &Bound<'_, PyAny>, lazy: bool) -> PyResult<JValue> {
     // SAFETY: `obj` is a live bound reference, so the borrowed pointer is
     // valid for the duration of the call and the GIL is held (Bound proves it).
     unsafe { convert_ptr(obj.py(), obj.as_ptr(), lazy) }
+        .map_err(|e| unpaired_surrogate_error(obj.py(), e))
+}
+
+/// How the message of the `ValueError` for an unpaired surrogate in input
+/// starts. A lazily read field reports its error as text (`LazyConvertError`),
+/// and the boundary uses this to raise it as a `ValueError` again.
+pub(crate) const UNPAIRED_SURROGATE_INPUT: &str = "Input contains an unpaired surrogate";
+
+/// PyO3's `UnicodeEncodeError` for a `str` holding an unpaired surrogate,
+/// which a Rust string cannot hold, as a `ValueError` saying so (the codec
+/// error becomes its cause). Any other error is returned unchanged.
+pub(crate) fn unpaired_surrogate_error(py: Python<'_>, err: PyErr) -> PyErr {
+    use pyo3::exceptions::{PyUnicodeEncodeError, PyValueError};
+    if !err.is_instance_of::<PyUnicodeEncodeError>(py) {
+        return err;
+    }
+    let value = err.value(py);
+    let detail = (|| -> PyResult<String> {
+        let reason: String = value.getattr("reason")?.extract()?;
+        if reason != "surrogates not allowed" {
+            return Err(PyValueError::new_err(""));
+        }
+        let start: usize = value.getattr("start")?.extract()?;
+        let unit = value.getattr("object")?.get_item(start)?.repr()?;
+        Ok(format!(
+            "{UNPAIRED_SURROGATE_INPUT} {unit} at position {start} of a string, \
+             which JSONata cannot represent"
+        ))
+    })();
+    match detail {
+        Ok(message) => {
+            let replacement = PyValueError::new_err(message);
+            replacement.set_cause(py, Some(err));
+            replacement
+        }
+        Err(_) => err,
+    }
+}
+
+/// A conversion error met while reading a field lazily, as text.
+fn lazy_convert_error(py: Python<'_>, err: PyErr) -> LazyConvertError {
+    let err = unpaired_surrogate_error(py, err);
+    // The unpaired surrogate message is kept bare so the boundary can
+    // recognize it (see `UNPAIRED_SURROGATE_INPUT`); anything else keeps its
+    // exception type in the text, as before.
+    let text = err.value(py).to_string();
+    if text.starts_with(UNPAIRED_SURROGATE_INPUT) {
+        LazyConvertError(text)
+    } else {
+        LazyConvertError(err.to_string())
+    }
 }
 
 /// Type-dispatch conversion over a *borrowed* object pointer: one `Py_TYPE`

@@ -426,9 +426,10 @@ impl Lexer {
     /// (S0104); anything else, the end of the input included, is S0103.
     ///
     /// jsonata-js decodes each `\u` to one UTF-16 unit, so a surrogate pair
-    /// written as two escapes makes one character. A lone surrogate can't be
-    /// held in a Rust string, so it is reported as S0104 here, where
-    /// jsonata-js keeps it.
+    /// written as two escapes makes one character. An unpaired surrogate
+    /// can't be held in a Rust string, so it is stored as its stand-in
+    /// character (see `crate::surrogate`), which the string functions count
+    /// as one character, as jsonata-js does.
     fn scan_escape(&mut self, extra: &str, out: &mut String) -> Result<(), ParserError> {
         let Some(ch) = self.current() else {
             return Err(ParserError::InvalidEscape("\\".to_string()));
@@ -456,21 +457,28 @@ impl Lexer {
         self.advance(); // skip 'u'
         let bad_unicode = || ParserError::InvalidEscape("\\u".to_string());
         let code = self.read_hex4().ok_or_else(bad_unicode)?;
-        let cp = if (0xD800..=0xDBFF).contains(&code) {
-            // A high surrogate: the low one must follow as another `\u`.
-            if self.current() != Some('\\') || self.peek(1) != Some('u') {
-                return Err(bad_unicode());
+        if (0xD800..=0xDBFF).contains(&code) {
+            // A high surrogate pairs with a low one that follows as another
+            // `\u`. Otherwise it is unpaired, and whatever follows is read
+            // on its own.
+            if self.current() == Some('\\') && self.peek(1) == Some('u') {
+                let after_high = self.position;
+                self.position += 2;
+                match self.read_hex4() {
+                    Some(low) if (0xDC00..=0xDFFF).contains(&low) => {
+                        let cp = 0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00);
+                        out.push(char::from_u32(cp).ok_or_else(bad_unicode)?);
+                        return Ok(());
+                    }
+                    _ => self.position = after_high,
+                }
             }
-            self.position += 2;
-            let low = self.read_hex4().ok_or_else(bad_unicode)?;
-            if !(0xDC00..=0xDFFF).contains(&low) {
-                return Err(bad_unicode());
-            }
-            0x10000 + (code - 0xD800) * 0x400 + (low - 0xDC00)
+            out.push(crate::surrogate::stand_in(code));
+        } else if (0xDC00..=0xDFFF).contains(&code) {
+            out.push(crate::surrogate::stand_in(code));
         } else {
-            code
-        };
-        out.push(char::from_u32(cp).ok_or_else(bad_unicode)?);
+            out.push(char::from_u32(code).ok_or_else(bad_unicode)?);
+        }
         Ok(())
     }
 

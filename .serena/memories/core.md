@@ -1,7 +1,7 @@
 ## jsonatapy: source map
 
 Rust-based Python extension implementing JSONata (JSON query/transform language), targeting
-100% compatibility with the reference `jsonata-js` v2.3.2 test suite (2006/2013 passing).
+100% compatibility with the reference `jsonata-js` v2.3.2 test suite (2013/2013 passing).
 Two published artifacts from one codebase: `jsonata-core` (crates.io, pure Rust) and
 `jsonatapy` (PyPI, PyO3 wrapper). See root `AGENTS.md` (loaded via `CLAUDE.md`) for the project overview —
 this memory only covers what AGENTS.md omits or what changes faster than that doc.
