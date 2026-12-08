@@ -10,6 +10,7 @@ rejected with one ValueError, wherever it is.
 """
 
 import json
+import os
 import subprocess
 import sys
 
@@ -132,10 +133,14 @@ def test_unread_field_is_not_converted(engine):
 
 
 def test_cli_raw_output_prints_replacement_character():
+    # UTF-8 stdout everywhere: a Windows console's default code page has no
+    # U+FFFD, which is a limit of that console, not of this output.
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     result = subprocess.run(
         [sys.executable, "-m", "jsonatapy", "-n", "-r", "'a\\uD800b'"],
         capture_output=True,
         encoding="utf-8",
+        env=env,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == "a�b\n"
