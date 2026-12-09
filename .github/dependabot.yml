@@ -20,8 +20,9 @@ updates:
         patterns:
           - "*"
 
-  # Python dependencies
-  - package-ecosystem: "pip"
+  # Python dependencies (pyproject.toml + uv.lock). The repo uses uv, and the
+  # "uv" ecosystem keeps uv.lock in step; "pip" would leave it stale.
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
