@@ -1,11 +1,17 @@
 version: 2
 updates:
+  # Every entry waits 7 days (cooldown) before proposing a new release, so a
+  # compromised or yanked version has time to be caught before it reaches a PR.
+  # Dependabot security updates are not delayed by this.
+
   # Rust dependencies
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "rust"
@@ -20,6 +26,8 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "python"
@@ -29,9 +37,56 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "github-actions"
+
+  # WASM bindings for the playground: a standalone crate with its own
+  # [workspace] and Cargo.lock, so the root "/" entry above does not see it.
+  # Its lockfile also carries jsonata-core's own dependencies (path dependency).
+  - package-ecosystem: "cargo"
+    directory: "/bindings/wasm"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "rust"
+    groups:
+      wasm-dependencies:
+        patterns:
+          - "*"
+    ignore:
+      # wasm-bindgen is pinned exactly ("=0.2.x") and must match
+      # WASM_BINDGEN_VERSION in .github/workflows/playground.yml, which
+      # Dependabot cannot edit; js-sys requires that same wasm-bindgen
+      # version. Bump these together by hand.
+      - dependency-name: "wasm-bindgen"
+      - dependency-name: "js-sys"
+
+  # Rust benchmark harness (compares against jsonata-rs): standalone crate with
+  # its own Cargo.lock.
+  - package-ecosystem: "cargo"
+    directory: "/benchmarks/rust"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+      - "rust"
+    groups:
+      benchmark-rust-dependencies:
+        patterns:
+          - "*"
+
+  # NOTE: benchmarks/javascript is deliberately not listed. It has no lockfile,
+  # and every benchmark workflow runs `npm install jsonata@latest`, so the
+  # version in its package.json is never used and bumps would change nothing.
 
   # NOTE: the jsonata-js reference submodule (tests/jsonata-js) is deliberately
   # NOT managed by Dependabot. A raw submodule bump is a JSONata-version change
