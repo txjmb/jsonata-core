@@ -32,6 +32,12 @@ updates:
     labels:
       - "dependencies"
       - "python"
+    # One PR a week for the Python tooling (ruff, mypy, maturin, pytest,
+    # matplotlib...) instead of one PR per package.
+    groups:
+      python-dependencies:
+        patterns:
+          - "*"
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
