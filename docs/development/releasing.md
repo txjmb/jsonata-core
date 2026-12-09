@@ -28,7 +28,7 @@ publishing to PyPI/crates.io.
 ## What the workflow does automatically
 
 - Validates the version string is well-formed semver.
-- Bumps `Cargo.toml`/`pyproject.toml`/`Cargo.lock` to the new version, and the `jsonata-core = "…"`
+- Bumps `Cargo.toml`/`pyproject.toml`/`Cargo.lock`/`uv.lock` to the new version, and the `jsonata-core = "…"`
   install snippet in `README.md` (it warns, without failing, if that snippet no longer matches).
 - **Bumps `CHANGELOG.md`**: renames the accumulated `## [Unreleased]` section to
   `## [$VERSION] - $DATE` and inserts a fresh, empty `[Unreleased]` template above it

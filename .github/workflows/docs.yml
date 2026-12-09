@@ -39,14 +39,20 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.12'
 
+      # The docs toolchain is the `docs` dependency group in pyproject.toml,
+      # pinned by uv.lock. --only-group skips building jsonatapy itself;
+      # --frozen uses the lock as-is (the release bump moves the project's own
+      # version, which this group doesn't depend on). The venv's bin goes on
+      # PATH so `mike` below, and its calls to mkdocs, find the locked tools.
       - name: Install dependencies
         run: |
-          pip install mkdocs-material pymdown-extensions mike
+          uv sync --only-group docs --frozen
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Configure git
         run: |

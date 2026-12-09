@@ -195,7 +195,7 @@ So `fix(parser): handle trailing comma` passes; `feat!: ...`, `Fix bug`, and
   conformance change can carry a name (the `release_name` input).
 - Don't bump versions by hand. `release.yml` (manual dispatch with
   `version`, optional `release_name`, `dry_run`) bumps `Cargo.toml`,
-  `pyproject.toml`, `Cargo.lock` and the README snippet, rolls the changelog,
+  `pyproject.toml`, `Cargo.lock`, `uv.lock` and the README snippet, rolls the changelog,
   tags `vX.Y.Z`, builds wheels, sdist and CLI binaries, tests the wheels,
   publishes to PyPI and crates.io, creates the GitHub release, deploys the
   versioned docs as `stable`, then benchmarks on the self-hosted runner and
@@ -216,8 +216,8 @@ Both publish to the `gh-pages` branch:
   on push to main. Add a release to the version picker in
   `playground/versions.json`.
 - Both regenerate the root `sitemap.xml` (`scripts/write_pages_sitemap.py`).
-- Preview docs locally with `pip install mkdocs-material pymdown-extensions`
-  and `mkdocs serve`.
+- Preview docs locally with `uv sync --only-group docs` and
+  `uv run --no-sync mkdocs serve`. CI installs the same locked `docs` group.
 
 ## Pull requests
 

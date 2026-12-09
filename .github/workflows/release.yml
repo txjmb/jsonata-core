@@ -145,6 +145,17 @@ jobs:
         run: |
           cargo update -p jsonata-core
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      # Keep uv.lock's own jsonatapy entry at the new version. Without this the
+      # lock trails pyproject.toml after every release, and `uv sync --locked`
+      # fails until someone re-locks by hand. Plain `uv lock` keeps every
+      # existing pin; it only re-resolves what pyproject.toml changed.
+      - name: Update uv.lock
+        run: |
+          uv lock
+
       - name: Update README.md install snippet
         run: |
           VERSION="${{ needs.validate-version.outputs.version }}"
@@ -191,7 +202,7 @@ jobs:
       - name: Commit version bump
         run: |
           VERSION="${{ needs.validate-version.outputs.version }}"
-          git add Cargo.toml pyproject.toml Cargo.lock CHANGELOG.md README.md
+          git add Cargo.toml pyproject.toml Cargo.lock uv.lock CHANGELOG.md README.md
 
           # Skip commit if nothing changed (re-run case)
           if git diff --cached --quiet; then
@@ -1120,14 +1131,20 @@ jobs:
             echo "::warning::could not take docs/performance.md from main - deploying the tagged copy"
           fi
 
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.12'
 
+      # Same as docs.yml: the docs toolchain is the `docs` dependency group in pyproject.toml,
+      # pinned by uv.lock. --only-group skips building jsonatapy itself;
+      # --frozen uses the lock as-is (the release bump moves the project's own
+      # version, which this group doesn't depend on). The venv's bin goes on
+      # PATH so `mike` below, and its calls to mkdocs, find the locked tools.
       - name: Install dependencies
         run: |
-          pip install mkdocs-material pymdown-extensions mike
+          uv sync --only-group docs --frozen
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Configure git
         run: |
