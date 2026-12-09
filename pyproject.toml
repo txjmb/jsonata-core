@@ -69,6 +69,7 @@ bench = [
     "matplotlib>=3.5",    # Charts and graphs
 ]
 docs = [
+    "mike>=2.1",
     "mkdocs>=1.5",
     "mkdocs-material>=9.0",
     "mkdocstrings[python]>=0.24",
