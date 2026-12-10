@@ -296,31 +296,39 @@ impl Signature {
         while chars.peek().is_some() {
             let param_type = Self::parse_type_chars(&mut chars)?;
             let mut regex = Parameter::base_regex(&param_type);
-            let mut optional = false;
-            let mut repeatable = false;
             let mut context = false;
             let mut context_regex = None;
 
-            match chars.peek() {
-                Some('?') => {
-                    chars.next();
-                    regex.push('?');
-                    optional = true;
+            // signature.js appends every modifier to the parameter's regex
+            // ('-' as '?', after keeping the regex so far to test the context
+            // value), so modifiers can follow one another: `n+?` and `n??`
+            // (or `n-?`) are lazy, taking as few arguments as the parameters
+            // after them leave. The regex crate's lazy quantifiers prefer the
+            // same captures as JavaScript's, and it never backtracks, so the
+            // signatures GHSA-rh36-2cjc-63v9 is about match in linear time.
+            let mut quantifier = String::new();
+            while let Some(&modifier) = chars.peek() {
+                match modifier {
+                    '?' | '+' => quantifier.push(modifier),
+                    '-' => {
+                        context = true;
+                        context_regex = Some(format!("{regex}{quantifier}"));
+                        quantifier.push('?');
+                    }
+                    _ => break,
                 }
-                Some('+') => {
-                    chars.next();
-                    regex.push('+');
-                    repeatable = true;
-                }
-                Some('-') => {
-                    chars.next();
-                    context = true;
-                    context_regex = Some(regex.clone());
-                    regex.push('?');
-                    optional = true;
-                }
-                _ => {}
+                chars.next();
             }
+            // Anything else (`n++`, `n?+`) is not a valid regex in
+            // jsonata-js either.
+            if !matches!(quantifier.as_str(), "" | "?" | "+" | "??" | "+?") {
+                return Err(SignatureError::InvalidSignature(format!(
+                    "Invalid modifiers on a parameter: {quantifier}"
+                )));
+            }
+            let optional = quantifier.starts_with('?');
+            let repeatable = quantifier.starts_with('+');
+            regex.push_str(&quantifier);
 
             params.push(Parameter {
                 param_type,
@@ -633,12 +641,13 @@ impl Signature {
         Ok((coerced_args, context_substitutions))
     }
 
-    /// Build an ArgumentTypeMismatch error identifying roughly which argument
-    /// broke validation, by matching a growing prefix of the joint pattern
-    /// (mirrors signature.js's throwValidationError). Exact index parity with
-    /// signature.js's backtracking behavior is not guaranteed in all cases —
-    /// this is a best-effort diagnostic, not something any test asserts on
-    /// precisely (the reference suite only checks error *codes*, not indices).
+    /// Build an ArgumentTypeMismatch error identifying which argument broke
+    /// validation, by matching a growing prefix of the joint pattern
+    /// (mirrors signature.js's throwValidationError). Since jsonata-js 2.3.3
+    /// that finds the first parameter whose prefix can't match and reports
+    /// the argument after the preferred match of the prefix before it, which
+    /// is what this loop computes. The reference suite only checks error
+    /// *codes*, not indices.
     fn arg_type_mismatch_error(&self, supplied_sig: &str) -> SignatureError {
         self.mismatch_error(supplied_sig, |p| p.regex.as_str())
     }
@@ -849,6 +858,63 @@ mod tests {
         // vector must not be an error.
         assert_eq!(coerced[0], JValue::Number(1.0));
         assert_eq!(coerced[1], JValue::Number(2.0));
+    }
+
+    #[test]
+    fn test_lazy_modifiers_take_as_few_arguments_as_they_can() {
+        // Expected values from jsonata-js 2.3.3, where a modifier after `+`,
+        // `?` or `-` makes the parameter lazy, as it does in a regex.
+        let n = |v: f64| JValue::Number(v);
+        let sig = Signature::parse("<n+?n+:a>").expect("valid signature");
+        let coerced = sig
+            .validate_and_coerce(&[n(1.0), n(2.0), n(3.0)], &JValue::Undefined)
+            .expect("matches");
+        assert_eq!(coerced, vec![n(1.0), n(2.0), n(3.0)]);
+        assert_eq!(sig.params[0].regex, "[nm]+?");
+
+        // `n-?` is `n??` that can also take the context value.
+        let sig = Signature::parse("<n-?n:a>").expect("valid signature");
+        assert!(sig.params[0].context && sig.params[0].optional);
+        assert_eq!(sig.params[0].context_regex.as_deref(), Some("[nm]"));
+        let (coerced, from_context) = sig
+            .validate_and_coerce_counted(&[n(1.0)], &n(5.0))
+            .expect("matches");
+        assert_eq!((coerced, from_context), (vec![n(5.0), n(1.0)], 1));
+
+        // A lazy optional parameter still takes an argument when the rest leave one.
+        let sig = Signature::parse("<n??n:a>").expect("valid signature");
+        let coerced = sig
+            .validate_and_coerce(&[n(1.0), n(2.0)], &JValue::Undefined)
+            .expect("matches");
+        assert_eq!(coerced, vec![n(1.0), n(2.0)]);
+    }
+
+    #[test]
+    fn test_modifiers_that_make_no_regex_are_rejected() {
+        // jsonata-js builds `[nm]++` and `[nm]?+`, which are not valid
+        // JavaScript regexes, so those signatures fail there too.
+        for sig in ["<n++:a>", "<n?+:a>", "<n-+:a>", "<n+??:a>"] {
+            assert!(
+                matches!(
+                    Signature::parse(sig),
+                    Err(SignatureError::InvalidSignature(_))
+                ),
+                "{sig} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_mismatch_index_with_many_quantified_parameters() {
+        // jsonata-js 2.3.3 (GHSA-rh36-2cjc-63v9): the first argument that the
+        // parameters before it can't take is 61, `true`. Linear time here.
+        let sig = Signature::parse("<n+n+n+n+n+n+n+n+s:n>").expect("valid signature");
+        let mut args = vec![JValue::Number(1.0); 60];
+        args.push(JValue::Bool(true));
+        match sig.validate_and_coerce(&args, &JValue::Undefined) {
+            Err(SignatureError::ArgumentTypeMismatch { index, .. }) => assert_eq!(index, 61),
+            other => panic!("expected ArgumentTypeMismatch, got {other:?}"),
+        }
     }
 }
 

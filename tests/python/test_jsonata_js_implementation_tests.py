@@ -748,6 +748,31 @@ def test_pad_makes_exactly_the_padding_it_needs(engine):
     assert time.monotonic() - start < 5
 
 
+# --- Tests of the time that matching the arguments to a signature takes ---
+
+SIXTY_ARGS = ", ".join(["1"] * 60)
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        # Many + parameters, then an argument none of them takes.
+        f"(function($a)<n+n+n+n+n+n+n+n+s:n>{{1}})({SIXTY_ARGS}, true)",
+        # Many ? parameters.
+        f"(function($a)<{'n?' * 40}s:n>{{1}})({SIXTY_ARGS}, true)",
+    ],
+    ids=["many_plus_parameters", "many_optional_parameters"],
+)
+def test_signature_matching_does_not_backtrack(engine, expr):
+    # jsonata-js 2.3.3 (GHSA-rh36-2cjc-63v9): it matched arguments to a signature with a
+    # backtracking regex, so these took exponential time; it now matches without
+    # backtracking. Our regex engine never backtracks. jsonata-js also checks that the first
+    # error is at argument 61 (true); only the code is compared here.
+    start = time.monotonic()
+    assert error_code(lambda: evaluate(expr)) == "T0410"
+    assert time.monotonic() - start < 5
+
+
 # --- async-function.js ---
 
 DOWNLOADS = {

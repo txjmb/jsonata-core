@@ -172,4 +172,4 @@ CI compiles and runs it (as both C and C++) on every change to the C ABI.
 - [`jsonata` CLI](../../docs/) — a jq-style command-line interface to the
   same engine.
 - [jsonata-js](https://github.com/jsonata-js/jsonata) — the reference
-  implementation this engine tracks (2013/2013 reference tests passing, v2.3.2).
+  implementation this engine tracks (2020/2020 reference tests passing, v2.3.3).

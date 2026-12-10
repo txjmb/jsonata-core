@@ -8,20 +8,20 @@ jsonatapy includes a comprehensive test adapter that runs the complete reference
 
 ### Reference Test Suite
 
-- **Total Tests**: 2013
-- **Passing**: 2013 (100%)
+- **Total Tests**: 2020
+- **Passing**: 2020 (100%)
 - **Known divergences**: 0, none in the suite (see [Known differences outside the reference suite](#known-differences-outside-the-reference-suite) for closure shapes the suite does not cover). `KNOWN_DIVERGENCES` in `tests/python/test_reference_suite.py` is the registry; entries there are strict `xfail`, so one that starts passing fails the suite until it is removed
-- **Source**: Official jsonata-js repository (v2.3.2) at `tests/jsonata-js/`
+- **Source**: Official jsonata-js repository (v2.3.3) at `tests/jsonata-js/`
 
 ### Checks written in JavaScript
 
 jsonata-js also tests behavior in JavaScript files that no adapter can run:
 `implementation-tests.js`, `parser-recovery.js`, `async-function.js` and
-`parser-pluggable-regex.js`, 201 checks in 2.3.2. `tests/python/test_implementation_parity.py`
+`parser-pluggable-regex.js`, 203 checks in 2.3.3. `tests/python/test_implementation_parity.py`
 lists every one of them and records whether it is ported to a test here or does not apply (with
 the reason, such as a JavaScript runtime detail, the Promise API, or parser recovery mode, which
 jsonatapy does not have). Its test fails if the pinned submodule adds or renames a check that the
-registry does not name. For 2.3.2, 157 are ported (most to
+registry does not name. For 2.3.3, 159 are ported (most to
 `tests/python/test_jsonata_js_implementation_tests.py`) and 44 do not apply.
 
 Two ported checks behave differently here on purpose:
@@ -128,7 +128,7 @@ the comparison against JavaScript's `RegExp` on 50,000 generated patterns (99.95
 uv run pytest tests/python/test_reference_suite.py
 ```
 
-Results show 2013/2013 of the suite passing against the reference JSONata implementation.
+Results show 2020/2020 of the suite passing against the reference JSONata implementation.
 
 Two of those pass only because *something* was raised, not because the error code was
 compared — our message for them carries no code for the suite to check. `UNVERIFIED_ERROR_CEILING`

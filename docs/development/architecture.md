@@ -481,9 +481,9 @@ fn evaluate_conditional(ctx: &mut Context, cond: &AstNode,
    - Test Python API
    - Located in `tests/python/`
 
-3. **Reference Test Suite** (2013 tests)
+3. **Reference Test Suite** (2020 tests)
    - Official JSONata compatibility tests
-   - 2013/2013 pass rate
+   - 2020/2020 pass rate
 
 ### Test Coverage
 
