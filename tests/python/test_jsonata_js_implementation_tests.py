@@ -758,10 +758,12 @@ SIXTY_ARGS = ", ".join(["1"] * 60)
     [
         # Many + parameters, then an argument none of them takes.
         f"(function($a)<n+n+n+n+n+n+n+n+s:n>{{1}})({SIXTY_ARGS}, true)",
-        # Many ? parameters.
+        # Many ? parameters. With 61 arguments for 41 parameters, the count check fails first
+        # here, so the next case gives as many arguments as parameters to reach the match.
         f"(function($a)<{'n?' * 40}s:n>{{1}})({SIXTY_ARGS}, true)",
+        f"(function($a)<{'n?' * 40}s:n>{{1}})({', '.join(['1'] * 40)}, true)",
     ],
-    ids=["many_plus_parameters", "many_optional_parameters"],
+    ids=["many_plus_parameters", "many_optional_parameters", "many_optional_parameters_matched"],
 )
 def test_signature_matching_does_not_backtrack(engine, expr):
     # jsonata-js 2.3.3 (GHSA-rh36-2cjc-63v9): it matched arguments to a signature with a

@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lazy signature modifiers**: a function signature can now combine modifiers as jsonata-js
   does, so `n+?` takes as few arguments as the parameters after it leave, and `n??` (or `n-?`)
   is an optional parameter that does the same. They used to be rejected as invalid signatures.
-  Modifiers that jsonata-js also rejects, such as `n++`, are still an error.
+  Modifiers that jsonata-js also rejects, such as `n++`, are still an error (here when the
+  function is called; jsonata-js rejects them when the expression is compiled).
 
 ### Changed
 

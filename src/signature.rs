@@ -576,7 +576,10 @@ impl Signature {
                 if param.context {
                     let context_symbol = type_symbol(context).to_string();
                     let context_regex_str = param.context_regex.as_deref().unwrap_or("");
-                    let context_re = Regex::new(&format!("^{}$", context_regex_str))
+                    // Unanchored, as signature.js's `new RegExp(prevParam.regex)`
+                    // is: the same for one symbol against `[nm]` or `[nm]+`, but
+                    // `[nm]?` (from `n?-` or `n--`) accepts a context of any type.
+                    let context_re = Regex::new(context_regex_str)
                         .map_err(|e| SignatureError::InvalidSignature(e.to_string()))?;
                     if context_re.is_match(&context_symbol) {
                         coerced_args.push(context.clone());
@@ -915,6 +918,40 @@ mod tests {
             Err(SignatureError::ArgumentTypeMismatch { index, .. }) => assert_eq!(index, 61),
             other => panic!("expected ArgumentTypeMismatch, got {other:?}"),
         }
+
+        // 40 optional parameters: jsonata-js 2.3.3 gives argument 41, `true`.
+        // (With more arguments than parameters, the count check fails first.)
+        let sig = Signature::parse(&format!("<{}s:n>", "n?".repeat(40))).expect("valid");
+        let mut args = vec![JValue::Number(1.0); 40];
+        args.push(JValue::Bool(true));
+        match sig.validate_and_coerce(&args, &JValue::Undefined) {
+            Err(SignatureError::ArgumentTypeMismatch { index, .. }) => assert_eq!(index, 41),
+            other => panic!("expected ArgumentTypeMismatch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_optional_context_parameter_takes_a_context_of_any_type() {
+        // `n?-` and `n--` test the context against `[nm]?`, unanchored as in
+        // signature.js, which any symbol matches. Expected values from
+        // jsonata-js 2.3.3.
+        let n = |v: f64| JValue::Number(v);
+        let x = JValue::string("x");
+        let sig = Signature::parse("<n?-n:a>").expect("valid signature");
+        let (coerced, from_context) = sig
+            .validate_and_coerce_counted(&[n(1.0)], &x)
+            .expect("matches");
+        assert_eq!((coerced, from_context), (vec![x.clone(), n(1.0)], 1));
+
+        let sig = Signature::parse("<s--:a>").expect("valid signature");
+        let (coerced, from_context) = sig
+            .validate_and_coerce_counted(&[], &n(5.0))
+            .expect("matches");
+        assert_eq!((coerced, from_context), (vec![n(5.0)], 1));
+
+        // A plain `n-` still checks the context's type.
+        let sig = Signature::parse("<n-:a>").expect("valid signature");
+        assert!(sig.validate_and_coerce_counted(&[], &x).is_err());
     }
 }
 
