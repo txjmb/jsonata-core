@@ -2,7 +2,6 @@
 // Mirrors signature.js from the reference implementation
 
 use crate::value::JValue;
-use regex::Regex;
 use thiserror::Error;
 
 /// Signature validation errors
@@ -129,23 +128,23 @@ fn type_char(t: &ParamType) -> char {
 /// Get the single-character type symbol for a value, mirroring signature.js's
 /// getSymbol(): used to build the "supplied signature" string that gets
 /// matched against a Signature's compiled regex.
-fn type_symbol(value: &JValue) -> char {
+fn type_symbol(value: &JValue) -> u8 {
     match value {
-        JValue::Null => 'l',
-        JValue::Bool(_) => 'b',
-        JValue::Number(_) => 'n',
-        JValue::String(_) => 's',
-        JValue::Array(_) => 'a',
-        JValue::Object(_) => 'o',
-        JValue::Undefined => 'm',
-        JValue::Lambda { .. } => 'f',
-        JValue::Builtin { .. } => 'f',
+        JValue::Null => b'l',
+        JValue::Bool(_) => b'b',
+        JValue::Number(_) => b'n',
+        JValue::String(_) => b's',
+        JValue::Array(_) => b'a',
+        JValue::Object(_) => b'o',
+        JValue::Undefined => b'm',
+        JValue::Lambda { .. } => b'f',
+        JValue::Builtin { .. } => b'f',
         // A regex is a *function* in jsonata-js (a regex literal evaluates to
         // one), so it matches the `f` half of unions like `(sf)` in
         // `$match`/`$replace`/`$split`/`$contains`.
-        JValue::Regex { .. } => 'f',
+        JValue::Regex { .. } => b'f',
         #[cfg(feature = "python")]
-        JValue::LazyPyDict(_) => 'o',
+        JValue::LazyPyDict(_) => b'o',
     }
 }
 
@@ -177,6 +176,16 @@ impl Parameter {
         }
     }
 
+    /// Whether a context value with this symbol can stand in for this
+    /// parameter. signature.js tests the symbol against
+    /// `new RegExp(contextRegex)`, unanchored: the same as the class for
+    /// `[nm]` or `[nm]+`, but `[nm]?` (from `n?-` or `n--`) matches the
+    /// empty string, so it accepts a context of any type.
+    fn context_accepts(&self, symbol: u8) -> bool {
+        let atom = Atom::from_regex(self.context_regex.as_deref().unwrap_or(""));
+        atom.min == 0 || atom.accepts_symbol(symbol)
+    }
+
     /// The base (unquantified) regex character class for a parameter type,
     /// mirroring signature.js's per-symbol regex assignment.
     fn base_regex(param_type: &ParamType) -> String {
@@ -199,36 +208,213 @@ impl Parameter {
     }
 }
 
+/// A parameter's regex fragment as signature.js's `toAtom` describes it
+/// (jsonata-js 2.3.3, GHSA-rh36-2cjc-63v9): a bitmask of the symbols it
+/// accepts, how many it takes, and whether it takes as few as it can (lazy)
+/// rather than as many. Matching atoms (`match_atoms`) gives the captures a
+/// backtracking regex of the fragments would, without backtracking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Atom {
+    mask: u32,
+    min: usize,
+    max: usize,
+    lazy: bool,
+}
+
+impl Atom {
+    /// Mirrors signature.js's `toAtom`: `[nm]+?` or `f?`.
+    fn from_regex(regex: &str) -> Self {
+        let bytes = regex.as_bytes();
+        let (symbols, quantifier) = if bytes.first() == Some(&b'[') {
+            let end = regex.find(']').map_or(bytes.len(), |i| i + 1);
+            (&bytes[1..end.saturating_sub(1).max(1)], &bytes[end..])
+        } else {
+            (&bytes[..bytes.len().min(1)], &bytes[bytes.len().min(1)..])
+        };
+        Atom {
+            mask: symbols.iter().fold(0, |mask, &c| mask | symbol_bit(c)),
+            min: usize::from(quantifier.first() != Some(&b'?')),
+            max: if quantifier.first() == Some(&b'+') {
+                usize::MAX
+            } else {
+                1
+            },
+            lazy: quantifier.get(1) == Some(&b'?'),
+        }
+    }
+
+    fn accepts_symbol(self, symbol: u8) -> bool {
+        self.mask & symbol_bit(symbol) != 0
+    }
+
+    /// Whether there is a symbol at `position` and this atom accepts it.
+    fn accepts(self, symbols: &[u8], position: usize) -> bool {
+        symbols
+            .get(position)
+            .is_some_and(|&symbol| self.accepts_symbol(symbol))
+    }
+}
+
+/// The bit of a symbol, a lowercase letter, in the bitmasks of atoms.
+fn symbol_bit(symbol: u8) -> u32 {
+    match symbol {
+        b'a'..=b'z' => 1 << (symbol - b'a'),
+        _ => 0,
+    }
+}
+
+/// For each atom, and one more for the end, the positions in the symbols
+/// from which that atom and the atoms after it match: signature.js's
+/// `fitTable`, one bit per position.
+struct FitTable {
+    words: usize,
+    bits: Vec<u64>,
+}
+
+impl FitTable {
+    fn get(&self, atom: usize, position: usize) -> bool {
+        self.bits[atom * self.words + position / 64] & (1 << (position % 64)) != 0
+    }
+
+    fn set(&mut self, atom: usize, position: usize) {
+        self.bits[atom * self.words + position / 64] |= 1 << (position % 64);
+    }
+
+    /// Mirrors signature.js's `fitTable`.
+    fn new(atoms: &[Atom], symbols: &[u8], to_end: bool) -> Self {
+        let length = symbols.len();
+        let words = length / 64 + 1;
+        let mut fits = FitTable {
+            words,
+            bits: vec![0; (atoms.len() + 1) * words],
+        };
+        for p in 0..=length {
+            if !to_end || p == length {
+                fits.set(atoms.len(), p);
+            }
+        }
+        for (i, atom) in atoms.iter().enumerate().rev() {
+            let mut run = 0usize;
+            let mut next_fit = length + 1;
+            let mut next_fit_after;
+            for p in (0..=length).rev() {
+                next_fit_after = next_fit;
+                if fits.get(i + 1, p) {
+                    next_fit = p;
+                }
+                run = if atom.accepts(symbols, p) { run + 1 } else { 0 };
+                let reach = if atom.min == 0 {
+                    next_fit
+                } else {
+                    next_fit_after
+                };
+                if reach <= p + atom.max.min(run) {
+                    fits.set(i, p);
+                }
+            }
+        }
+        fits
+    }
+}
+
+/// Matches the symbols of the arguments to atoms as the regex of the atoms
+/// would, but without backtracking: each atom takes the longest run of
+/// symbols (or the shortest, if it is lazy) that leaves a match for the
+/// atoms after it. Returns the range each atom took, or `None` if they
+/// don't match. With `to_end`, the atoms must match all of the symbols.
+/// Mirrors signature.js's `matchAtoms` (jsonata-js 2.3.3): linear when the
+/// first choice of each atom works, else O(atoms x symbols).
+fn match_atoms(
+    atoms: &[Atom],
+    symbols: &[u8],
+    to_end: bool,
+) -> Option<Vec<std::ops::Range<usize>>> {
+    take_runs(atoms, symbols, to_end, None).or_else(|| {
+        let fits = FitTable::new(atoms, symbols, to_end);
+        if fits.get(0, 0) {
+            take_runs(atoms, symbols, to_end, Some(&fits))
+        } else {
+            None
+        }
+    })
+}
+
+/// Gives each atom in turn the run of symbols that it prefers: the longest,
+/// or the shortest if it is lazy, or, given the table of where the atoms
+/// fit, the longest or shortest that leaves a match for the atoms after it.
+/// Mirrors signature.js's `takeRuns`.
+fn take_runs(
+    atoms: &[Atom],
+    symbols: &[u8],
+    to_end: bool,
+    fits: Option<&FitTable>,
+) -> Option<Vec<std::ops::Range<usize>>> {
+    let mut matched = Vec::with_capacity(atoms.len());
+    let mut start = 0usize;
+    for (i, atom) in atoms.iter().enumerate() {
+        let mut longest = start;
+        while longest - start < atom.max && atom.accepts(symbols, longest) {
+            longest += 1;
+        }
+        if longest - start < atom.min {
+            return None;
+        }
+        let mut end = if atom.lazy { start + atom.min } else { longest };
+        if let Some(fits) = fits {
+            // The table holds a fit for this atom from `start`, so one of
+            // `start + min ..= longest` leaves a match for the rest.
+            while !fits.get(i + 1, end) {
+                if atom.lazy {
+                    if end == longest {
+                        return None;
+                    }
+                    end += 1;
+                } else {
+                    if end == start + atom.min {
+                        return None;
+                    }
+                    end -= 1;
+                }
+            }
+        }
+        matched.push(start..end);
+        start = end;
+    }
+    (!to_end || start == symbols.len()).then_some(matched)
+}
+
+/// The first atom whose prefix of the atoms doesn't match the start of the
+/// symbols (`atoms.len()` if all do), and how many symbols the prefix
+/// before it takes: signature.js's throwValidationError.
+fn first_mismatch(atoms: &[Atom], symbols: &[u8]) -> (usize, usize) {
+    let (mut low, mut high) = (0usize, atoms.len());
+    while low < high {
+        let middle = (low + high) / 2;
+        if match_atoms(&atoms[..=middle], symbols, false).is_none() {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    let good_to = match_atoms(&atoms[..low], symbols, false)
+        .and_then(|matched| matched.last().map(|range| range.end))
+        .unwrap_or(0);
+    (low, good_to)
+}
+
 /// Function signature
 #[derive(Debug, Clone)]
 pub struct Signature {
     pub params: Vec<Parameter>,
-    /// The compiled regex matching this signature's full parameter list
-    /// against a "supplied signature" type-symbol string, e.g. "^([nm]+)([nm])$".
-    full_regex: Regex,
-    /// `full_regex` with each context parameter (`-`) required, for a call
-    /// that takes no argument from the context; `None` without one.
-    /// Built the first time it is needed: only a builtin's partial
-    /// application uses it, and a lambda's signature is parsed per call.
-    strict_regex: std::sync::OnceLock<Option<Regex>>,
+    /// Each parameter's regex as an atom, matched against a "supplied
+    /// signature" type-symbol string such as "nns" (signature.js's `atoms`).
+    atoms: Vec<Atom>,
+    /// `atoms` with each context parameter (`-`) required, for a call that
+    /// takes no argument from the context; `None` without one.
+    strict_atoms: Option<Vec<Atom>>,
 }
 
 impl Signature {
-    /// Build the anchored whole-signature regex from each parameter's fragment.
-    fn compile_full_regex(params: &[Parameter]) -> Regex {
-        Self::compile_regex(params.iter().map(|p| p.regex.as_str()))
-    }
-
-    /// The anchored regex matching one group per parameter fragment.
-    fn compile_regex<'a>(fragments: impl Iterator<Item = &'a str>) -> Regex {
-        let pattern: String = std::iter::once("^".to_string())
-            .chain(fragments.map(|f| format!("({})", f)))
-            .chain(std::iter::once("$".to_string()))
-            .collect();
-        Regex::new(&pattern)
-            .unwrap_or_else(|e| panic!("generated signature regex `{}` is invalid: {}", pattern, e))
-    }
-
     /// Parse a signature string like "<n-n:n>" or "<s?:b>"
     pub fn parse(sig_str: &str) -> Result<Self, SignatureError> {
         let sig_str = sig_str.trim();
@@ -265,11 +451,17 @@ impl Signature {
             Self::parse_params(param_str)?
         };
 
-        let full_regex = Self::compile_full_regex(&params);
+        let atoms = params.iter().map(|p| Atom::from_regex(&p.regex)).collect();
+        let strict_atoms = params.iter().any(|p| p.context).then(|| {
+            params
+                .iter()
+                .map(|p| Atom::from_regex(p.strict_regex()))
+                .collect()
+        });
         Ok(Signature {
             params,
-            full_regex,
-            strict_regex: std::sync::OnceLock::new(),
+            atoms,
+            strict_atoms,
         })
     }
 
@@ -303,9 +495,7 @@ impl Signature {
             // ('-' as '?', after keeping the regex so far to test the context
             // value), so modifiers can follow one another: `n+?` and `n??`
             // (or `n-?`) are lazy, taking as few arguments as the parameters
-            // after them leave. The regex crate's lazy quantifiers prefer the
-            // same captures as JavaScript's, and it never backtracks, so the
-            // signatures GHSA-rh36-2cjc-63v9 is about match in linear time.
+            // after them leave, as `match_atoms` gives them.
             let mut quantifier = String::new();
             while let Some(&modifier) = chars.peek() {
                 match modifier {
@@ -521,17 +711,11 @@ impl Signature {
         &self,
         args: &[JValue],
     ) -> Result<(Vec<JValue>, usize), SignatureError> {
-        let strict = self.strict_regex.get_or_init(|| {
-            self.params
-                .iter()
-                .any(|p| p.context)
-                .then(|| Self::compile_regex(self.params.iter().map(Parameter::strict_regex)))
-        });
-        if let Some(strict) = strict {
+        if let Some(strict) = &self.strict_atoms {
             self.validate_arg_count(args.len())?;
-            let supplied_sig: String = args.iter().map(type_symbol).collect();
-            if !strict.is_match(&supplied_sig) {
-                return Err(self.mismatch_error(&supplied_sig, Parameter::strict_regex));
+            let supplied_sig: Vec<u8> = args.iter().map(type_symbol).collect();
+            if match_atoms(strict, &supplied_sig, true).is_none() {
+                return Err(self.mismatch_error(strict, &supplied_sig));
             }
         }
         // The arguments fill each context parameter, so the greedy match
@@ -556,11 +740,11 @@ impl Signature {
     ) -> Result<(Vec<JValue>, usize), SignatureError> {
         self.validate_arg_count(args.len())?;
 
-        let supplied_sig: String = args.iter().map(type_symbol).collect();
+        let supplied_sig: Vec<u8> = args.iter().map(type_symbol).collect();
 
-        let captures = match self.full_regex.captures(&supplied_sig) {
+        let captures = match match_atoms(&self.atoms, &supplied_sig, true) {
             Some(c) => c,
-            None => return Err(self.arg_type_mismatch_error(&supplied_sig)),
+            None => return Err(self.mismatch_error(&self.atoms, &supplied_sig)),
         };
 
         let mut coerced_args = Vec::with_capacity(args.len());
@@ -568,20 +752,13 @@ impl Signature {
         let mut context_substitutions = 0usize;
 
         for (i, param) in self.params.iter().enumerate() {
-            let matched = captures.get(i + 1).map(|m| m.as_str()).unwrap_or("");
+            let matched = &supplied_sig[captures[i].clone()];
 
             if matched.is_empty() {
                 let arg = args.get(arg_index).cloned().unwrap_or(JValue::Undefined);
 
                 if param.context {
-                    let context_symbol = type_symbol(context).to_string();
-                    let context_regex_str = param.context_regex.as_deref().unwrap_or("");
-                    // Unanchored, as signature.js's `new RegExp(prevParam.regex)`
-                    // is: the same for one symbol against `[nm]` or `[nm]+`, but
-                    // `[nm]?` (from `n?-` or `n--`) accepts a context of any type.
-                    let context_re = Regex::new(context_regex_str)
-                        .map_err(|e| SignatureError::InvalidSignature(e.to_string()))?;
-                    if context_re.is_match(&context_symbol) {
+                    if param.context_accepts(type_symbol(context)) {
                         coerced_args.push(context.clone());
                         context_substitutions += 1;
                     } else {
@@ -605,11 +782,11 @@ impl Signature {
                 continue;
             }
 
-            for single in matched.chars() {
+            for &single in matched {
                 let arg = args.get(arg_index).cloned().unwrap_or(JValue::Undefined);
 
                 let resolved = if let ParamType::Array(elem_type) = &param.param_type {
-                    if single == 'm' {
+                    if single == b'm' {
                         JValue::Undefined
                     } else if let JValue::Array(arr) = &arg {
                         if let Some(expected_elem) = elem_type {
@@ -644,43 +821,24 @@ impl Signature {
         Ok((coerced_args, context_substitutions))
     }
 
-    /// Build an ArgumentTypeMismatch error identifying which argument broke
-    /// validation, by matching a growing prefix of the joint pattern
-    /// (mirrors signature.js's throwValidationError). Since jsonata-js 2.3.3
-    /// that finds the first parameter whose prefix can't match and reports
-    /// the argument after the preferred match of the prefix before it, which
-    /// is what this loop computes. The reference suite only checks error
-    /// *codes*, not indices.
-    fn arg_type_mismatch_error(&self, supplied_sig: &str) -> SignatureError {
-        self.mismatch_error(supplied_sig, |p| p.regex.as_str())
-    }
-
-    /// The mismatch error for `supplied_sig`, matching each parameter by the
-    /// fragment `regex` gives it.
-    fn mismatch_error(
-        &self,
-        supplied_sig: &str,
-        regex: impl Fn(&Parameter) -> &str,
-    ) -> SignatureError {
-        let mut good_to = 0usize;
-        let mut partial_pattern = String::from("^");
-        let mut last_param_type = ParamType::Any;
-
-        for param in &self.params {
-            partial_pattern.push_str(regex(param));
-            last_param_type = param.param_type.clone();
-            match Regex::new(&partial_pattern) {
-                Ok(re) => match re.find(supplied_sig) {
-                    Some(m) if m.start() == 0 => good_to = m.end(),
-                    _ => break,
-                },
-                Err(_) => break,
-            }
-        }
-
+    /// The ArgumentTypeMismatch error for `supplied_sig`, which `atoms` (one
+    /// per parameter) don't match: at the first argument that the parameters
+    /// before it can't take, found by a binary search over prefixes of the
+    /// atoms, as signature.js's throwValidationError does since jsonata-js
+    /// 2.3.3. A prefix matches from the start of the symbols but needn't
+    /// reach their end. The reference suite only checks error *codes*, not
+    /// indices.
+    fn mismatch_error(&self, atoms: &[Atom], supplied_sig: &[u8]) -> SignatureError {
+        let (low, good_to) = first_mismatch(atoms, supplied_sig);
+        // The parameter that fails, or the last one if they all match a
+        // prefix (extra arguments).
+        let expected = self
+            .params
+            .get(low.min(self.params.len().saturating_sub(1)))
+            .map_or(ParamType::Any, |p| p.param_type.clone());
         SignatureError::ArgumentTypeMismatch {
             index: good_to + 1,
-            expected: Self::type_name(&last_param_type),
+            expected: Self::type_name(&expected),
         }
     }
 
@@ -930,6 +1088,141 @@ mod tests {
         }
     }
 
+    /// Every fragment shape signature.js builds, with each quantifier.
+    fn fragments() -> Vec<String> {
+        let mut out = Vec::new();
+        for class in ["[nm]", "[sm]", "[nsm]", "f", "[asnblfom]", "[asnblom]"] {
+            for quantifier in ["", "?", "+", "??", "+?"] {
+                out.push(format!("{class}{quantifier}"));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn match_atoms_captures_what_a_backtracking_regex_does() {
+        // GHSA-rh36-2cjc-63v9: the atoms replace the regex that signature.js
+        // (and this crate, through the `regex` crate) matched arguments
+        // with, so they must capture what it captures: the preferred match
+        // of a backtracking regex, which the `regex` crate also gives.
+        let fragments = fragments();
+        let alphabet = b"nsmfbo";
+        // A fixed linear congruential generator, so failures reproduce.
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |bound: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 33) as usize) % bound
+        };
+        for _ in 0..20_000 {
+            let regexes: Vec<&str> = (0..next(6))
+                .map(|_| fragments[next(fragments.len())].as_str())
+                .collect();
+            let atoms: Vec<Atom> = regexes.iter().map(|r| Atom::from_regex(r)).collect();
+            let symbols: Vec<u8> = (0..next(9))
+                .map(|_| alphabet[next(alphabet.len())])
+                .collect();
+            let text = std::str::from_utf8(&symbols).expect("ascii");
+            for to_end in [true, false] {
+                let pattern: String = std::iter::once("^".to_string())
+                    .chain(regexes.iter().map(|r| format!("({r})")))
+                    .chain(to_end.then(|| "$".to_string()))
+                    .collect();
+                let expected = regex::Regex::new(&pattern)
+                    .expect("valid")
+                    .captures(text)
+                    .map(|caps| {
+                        (1..caps.len())
+                            .map(|i| caps.get(i).map_or(0..0, |m| m.range()))
+                            .collect::<Vec<_>>()
+                    });
+                let actual = match_atoms(&atoms, &symbols, to_end);
+                // An empty capture's position doesn't matter, only its length.
+                let normalize = |m: Option<Vec<std::ops::Range<usize>>>| {
+                    m.map(|ranges| {
+                        ranges
+                            .into_iter()
+                            .map(|r| if r.is_empty() { 0..0 } else { r })
+                            .collect::<Vec<_>>()
+                    })
+                };
+                assert_eq!(
+                    normalize(actual),
+                    normalize(expected),
+                    "pattern {pattern} on {text:?}"
+                );
+            }
+            // Where the error is: jsonata-js before 2.3.3 matched a growing
+            // prefix of the regex until one failed.
+            let mut expected = (regexes.len(), 0);
+            let mut partial = String::from("^");
+            let mut good_to = 0;
+            for (i, r) in regexes.iter().enumerate() {
+                partial.push_str(r);
+                match regex::Regex::new(&partial).expect("valid").find(text) {
+                    Some(m) => good_to = m.end(),
+                    None => {
+                        expected = (i, good_to);
+                        break;
+                    }
+                }
+                expected.1 = good_to;
+            }
+            assert_eq!(
+                first_mismatch(&atoms, &symbols),
+                expected,
+                "{regexes:?} on {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn atoms_mirror_to_atom() {
+        let atom = Atom::from_regex("[nm]+?");
+        assert_eq!(
+            atom,
+            Atom {
+                mask: symbol_bit(b'n') | symbol_bit(b'm'),
+                min: 1,
+                max: usize::MAX,
+                lazy: true
+            }
+        );
+        let atom = Atom::from_regex("f?");
+        assert_eq!(
+            (atom.mask, atom.min, atom.max, atom.lazy),
+            (symbol_bit(b'f'), 0, 1, false)
+        );
+    }
+
+    #[test]
+    fn signature_matching_scales_to_thousands_of_parameters() {
+        // GHSA-rh36-2cjc-63v9: before jsonata-js 2.3.3's matcher was ported,
+        // 2,560 `n?` parameters took 15 s to match a call (release build),
+        // and 1,280 took 7 s to reject one, which jsonata-js 2.3.3 does in
+        // milliseconds. Expected values from jsonata-js 2.3.3.
+        let sig = Signature::parse(&format!("<{}:n>", "n?".repeat(2000))).expect("valid");
+        let start = std::time::Instant::now();
+        let args = vec![JValue::Number(1.0); 2000];
+        assert_eq!(
+            sig.validate_and_coerce(&args, &JValue::Undefined)
+                .expect("matches")
+                .len(),
+            2000
+        );
+        let mut args = vec![JValue::Number(1.0); 1999];
+        args.push(JValue::string("x"));
+        match sig.validate_and_coerce(&args, &JValue::Undefined) {
+            Err(SignatureError::ArgumentTypeMismatch { index, expected }) => {
+                assert_eq!((index, expected.as_str()), (2000, "Number"))
+            }
+            other => panic!("expected ArgumentTypeMismatch, got {other:?}"),
+        }
+        // Loose, for slow debug builds: the old matcher took minutes here.
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
     #[test]
     fn test_optional_context_parameter_takes_a_context_of_any_type() {
         // `n?-` and `n--` test the context against `[nm]?`, unanchored as in
@@ -975,8 +1268,7 @@ mod tests {
 /// (`random` and `shuffle` carry signatures for completeness even though
 /// their results cannot be compared against the reference.)
 ///
-/// Signatures are parsed once on first use: parsing builds a regex, which is far
-/// too expensive to repeat per call.
+/// Signatures are parsed once on first use, rather than on every call.
 pub(crate) fn builtin_signature(name: &str) -> Option<&'static Signature> {
     static CACHE: std::sync::OnceLock<std::collections::HashMap<&'static str, Signature>> =
         std::sync::OnceLock::new();

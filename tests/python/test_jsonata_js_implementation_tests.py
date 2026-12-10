@@ -768,10 +768,23 @@ SIXTY_ARGS = ", ".join(["1"] * 60)
 def test_signature_matching_does_not_backtrack(engine, expr):
     # jsonata-js 2.3.3 (GHSA-rh36-2cjc-63v9): it matched arguments to a signature with a
     # backtracking regex, so these took exponential time; it now matches without
-    # backtracking. Our regex engine never backtracks. jsonata-js also checks that the first
-    # error is at argument 61 (true); only the code is compared here.
+    # backtracking, and so does jsonata-core, with the same matcher. jsonata-js also checks
+    # that the first error is at argument 61 (true); only the code is compared here.
     start = time.monotonic()
     assert error_code(lambda: evaluate(expr)) == "T0410"
+    assert time.monotonic() - start < 5
+
+
+def test_signature_matching_scales_to_thousands_of_parameters(engine):
+    # Not in jsonata-js's tests, but the same advisory: jsonata-core used to match with the
+    # `regex` crate, which doesn't backtrack but took polynomial time on long signatures. A
+    # call to 2,560 optional parameters took 15 s, and rejecting a call to 1,280 took 7 s.
+    # jsonata-js 2.3.3 does both in milliseconds, and so does the matcher ported from it.
+    signature = "n?" * 5000
+    start = time.monotonic()
+    assert evaluate(f"(function($a)<{signature}:n>{{$a}})({', '.join(['1'] * 5000)})") == 1
+    rejected = f"(function($a)<{signature}:n>{{1}})({', '.join(['1'] * 4999)}, 'x')"
+    assert error_code(lambda: evaluate(rejected)) == "T0410"
     assert time.monotonic() - start < 5
 
 

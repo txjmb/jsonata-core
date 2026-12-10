@@ -29,11 +29,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **Signature matching stays fast for any signature** (jsonata-js 2.3.3,
+- **Signature matching takes linear time for any signature** (jsonata-js 2.3.3,
   GHSA-rh36-2cjc-63v9): jsonata-js matched a call's arguments to a signature with a
   backtracking regex, so a signature with several `+` or `?` parameters could keep it busy
-  for a very long time. jsonata-core was not affected, because its regex engine never
-  backtracks; tests from jsonata-js now check that it stays that way.
+  for a very long time. jsonata-core matched them with the `regex` crate, which doesn't
+  backtrack but still slowed down sharply on long signatures, so an expression could keep
+  it busy too: calling a lambda declared with 2,560 optional parameters took 15 seconds,
+  5,120 took over two minutes, and rejecting a call to 1,280 took 7 seconds. Signatures are now matched with jsonata-js 2.3.3's new matcher,
+  ported, which does each of those in milliseconds; arguments match the same parameters
+  and errors point at the same argument as before. Calls to built-in functions also check
+  their arguments a little faster.
 
 ## [2.3.2] "/^Conformant$/" - 2026-12-08
 
