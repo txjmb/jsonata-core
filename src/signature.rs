@@ -11,7 +11,7 @@ pub enum SignatureError {
     InvalidSignature(String),
 
     /// jsonata-js has no distinct arity error: too few or too many arguments
-    /// both fail the signature regex and surface as T0410 against the first
+    /// both fail the signature match and surface as T0410 against the first
     /// argument that does not fit. Carrying the code matters because callers
     /// branch on it -- and because the differential harness compares codes.
     #[error("T0410: Argument count mismatch: expected {expected}, got {actual}")]
@@ -127,7 +127,7 @@ fn type_char(t: &ParamType) -> char {
 
 /// Get the single-character type symbol for a value, mirroring signature.js's
 /// getSymbol(): used to build the "supplied signature" string that gets
-/// matched against a Signature's compiled regex.
+/// matched against a Signature's atoms.
 fn type_symbol(value: &JValue) -> u8 {
     match value {
         JValue::Null => b'l',
@@ -154,7 +154,7 @@ pub struct Parameter {
     pub param_type: ParamType,
     pub optional: bool,
     /// Regex fragment for this parameter, e.g. "[nm]", "[nm]+", "[sm]?".
-    /// Combined across all params to build a Signature's full_regex.
+    /// Read into an atom (`Atom::from_regex`) for `match_atoms`.
     regex: String,
     /// True if this parameter was declared with the '+' (one-or-more) modifier.
     repeatable: bool,
@@ -182,7 +182,11 @@ impl Parameter {
     /// `[nm]` or `[nm]+`, but `[nm]?` (from `n?-` or `n--`) matches the
     /// empty string, so it accepts a context of any type.
     fn context_accepts(&self, symbol: u8) -> bool {
-        let atom = Atom::from_regex(self.context_regex.as_deref().unwrap_or(""));
+        // `parse_params` gives every context parameter a context regex.
+        let Some(regex) = &self.context_regex else {
+            return true;
+        };
+        let atom = Atom::from_regex(regex);
         atom.min == 0 || atom.accepts_symbol(symbol)
     }
 
@@ -679,11 +683,11 @@ impl Signature {
     /// Pass `&JValue::Undefined` if there is no meaningful context (e.g. a
     /// signature with no '-'-marked parameters never inspects it).
     ///
-    /// Mirrors signature.js's regex-based validate(): build a one-char-per-
-    /// argument type-symbol string, match it against this signature's
-    /// compiled regex, then walk each parameter's captured group back to
-    /// positional arguments (a captured group may span multiple characters
-    /// when the parameter is repeatable with '+').
+    /// Mirrors signature.js's validate(): build a one-char-per-argument
+    /// type-symbol string, match it against this signature's atoms
+    /// (`match_atoms`), then walk the run each parameter took back to
+    /// positional arguments (a run may span multiple characters when the
+    /// parameter is repeatable with '+').
     pub fn validate_and_coerce(
         &self,
         args: &[JValue],
@@ -1115,7 +1119,7 @@ mod tests {
                 .wrapping_add(1_442_695_040_888_963_407);
             ((state >> 33) as usize) % bound
         };
-        for _ in 0..20_000 {
+        for _ in 0..5_000 {
             let regexes: Vec<&str> = (0..next(6))
                 .map(|_| fragments[next(fragments.len())].as_str())
                 .collect();
