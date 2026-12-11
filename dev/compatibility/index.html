@@ -2163,19 +2163,19 @@
 <p>jsonatapy includes a comprehensive test adapter that runs the complete reference JSONata test suite from the official JavaScript implementation.</p>
 <h3 id="reference-test-suite">Reference Test Suite<a class="headerlink" href="#reference-test-suite" title="Permanent link">&para;</a></h3>
 <ul>
-<li><strong>Total Tests</strong>: 2013</li>
-<li><strong>Passing</strong>: 2013 (100%)</li>
+<li><strong>Total Tests</strong>: 2020</li>
+<li><strong>Passing</strong>: 2020 (100%)</li>
 <li><strong>Known divergences</strong>: 0, none in the suite (see <a href="#known-differences-outside-the-reference-suite">Known differences outside the reference suite</a> for closure shapes the suite does not cover). <code>KNOWN_DIVERGENCES</code> in <code>tests/python/test_reference_suite.py</code> is the registry; entries there are strict <code>xfail</code>, so one that starts passing fails the suite until it is removed</li>
-<li><strong>Source</strong>: Official jsonata-js repository (v2.3.2) at <code>tests/jsonata-js/</code></li>
+<li><strong>Source</strong>: Official jsonata-js repository (v2.3.3) at <code>tests/jsonata-js/</code></li>
 </ul>
 <h3 id="checks-written-in-javascript">Checks written in JavaScript<a class="headerlink" href="#checks-written-in-javascript" title="Permanent link">&para;</a></h3>
 <p>jsonata-js also tests behavior in JavaScript files that no adapter can run:
 <code>implementation-tests.js</code>, <code>parser-recovery.js</code>, <code>async-function.js</code> and
-<code>parser-pluggable-regex.js</code>, 201 checks in 2.3.2. <code>tests/python/test_implementation_parity.py</code>
+<code>parser-pluggable-regex.js</code>, 203 checks in 2.3.3. <code>tests/python/test_implementation_parity.py</code>
 lists every one of them and records whether it is ported to a test here or does not apply (with
 the reason, such as a JavaScript runtime detail, the Promise API, or parser recovery mode, which
 jsonatapy does not have). Its test fails if the pinned submodule adds or renames a check that the
-registry does not name. For 2.3.2, 157 are ported (most to
+registry does not name. For 2.3.3, 159 are ported (most to
 <code>tests/python/test_jsonata_js_implementation_tests.py</code>) and 44 do not apply.</p>
 <p>Two ported checks behave differently here on purpose:</p>
 <ul>
@@ -2326,7 +2326,7 @@ the comparison against JavaScript's <code>RegExp</code> on 50,000 generated patt
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Run full test suite</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests/python/test_reference_suite.py
 </span></code></pre></div>
-<p>Results show 2013/2013 of the suite passing against the reference JSONata implementation.</p>
+<p>Results show 2020/2020 of the suite passing against the reference JSONata implementation.</p>
 <p>Two of those pass only because <em>something</em> was raised, not because the error code was
 compared — our message for them carries no code for the suite to check. <code>UNVERIFIED_ERROR_CEILING</code>
 in <code>tests/python/test_reference_suite.py</code> pins that count at 2 so it cannot quietly grow.</p>
