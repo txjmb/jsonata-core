@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [2.3.3] "Full jsonata-js 2.3.3 conformance" - 2026-12-11
+
+### Added
+
 - **Lazy signature modifiers**: a function signature can now combine modifiers as jsonata-js
   does, so `n+?` takes as few arguments as the parameters after it leave, and `n??` (or `n-?`)
   is an optional parameter that does the same. They used to be rejected as invalid signatures.
