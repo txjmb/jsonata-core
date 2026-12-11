@@ -2064,25 +2064,25 @@
 <tr>
 <td><strong>jsonatapy</strong></td>
 <td>Rust + Python</td>
-<td>2.3.2</td>
+<td>2.3.3</td>
 <td>This project (compiled Rust extension via PyO3); data crosses the boundary as Python dicts</td>
 </tr>
 <tr>
 <td><strong>jsonatapy</strong> (JSON string I/O)</td>
 <td>Rust + Python</td>
-<td>2.3.2</td>
+<td>2.3.3</td>
 <td>Same library via <code>evaluate_json</code>: data crosses as JSON strings, parsed/serialized by serde per call</td>
 </tr>
 <tr>
 <td><strong>jsonata-core</strong> (pure Rust)</td>
 <td>Rust</td>
-<td>2.3.2</td>
+<td>2.3.3</td>
 <td>This project's engine measured as a Rust library — no Python at all, data pre-parsed, expression pre-compiled (criterion methodology, per table row)</td>
 </tr>
 <tr>
 <td><strong>jsonata-js</strong></td>
 <td>JavaScript</td>
-<td>2.3.2</td>
+<td>2.3.3</td>
 <td>Reference implementation (Node.js v20.20.2)</td>
 </tr>
 <tr>
@@ -2111,7 +2111,7 @@
 <p><strong>jsonata-python</strong> — uses its documented <code>Context</code> object (<code>ctx = jsonata.Context()</code>, then <code>ctx(expr, data)</code> in the loop) rather than the one-off <code>transform()</code> convenience function. <code>transform()</code> re-bootstraps an embedded Duktape engine — reloading the <code>jsonata.js</code> library into it — on every single call; reusing a <code>Context</code> keeps that engine warm and is the library's own documented path for repeated evaluation. It is <em>not</em> a true compile-once equivalent, since <code>Context.__call__</code> still re-parses the expression string on every call, so some of the remaining gap to jsonatapy/jsonata-js is real parsing cost this library doesn't let a caller amortize away.</p>
 </li>
 </ul>
-<p>Benchmarks run on 2026-12-08.</p>
+<p>Benchmarks run on 2026-12-10.</p>
 <h2 id="summary-by-category">Summary by Category<a class="headerlink" href="#summary-by-category" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2127,11 +2127,11 @@
 </tr>
 <tr>
 <td>Array Operations</td>
-<td><strong>3.8x faster</strong></td>
+<td><strong>4.0x faster</strong></td>
 </tr>
 <tr>
 <td>Complex Transformations</td>
-<td><strong>7.8x faster</strong></td>
+<td><strong>8.2x faster</strong></td>
 </tr>
 <tr>
 <td>Deep Nesting</td>
@@ -2139,15 +2139,15 @@
 </tr>
 <tr>
 <td>String Operations</td>
-<td><strong>6.7x faster</strong></td>
+<td><strong>7.7x faster</strong></td>
 </tr>
 <tr>
 <td>Higher-Order Functions</td>
-<td><strong>11.9x faster</strong></td>
+<td><strong>12.1x faster</strong></td>
 </tr>
 <tr>
 <td>Realistic Workload</td>
-<td><strong>9.5x faster</strong></td>
+<td><strong>9.6x faster</strong></td>
 </tr>
 </tbody>
 </table>
@@ -2171,45 +2171,45 @@
 <tr>
 <td>Simple Path</td>
 <td>tiny</td>
-<td>3.497</td>
-<td>4.634</td>
-<td>0.716</td>
-<td>16.860</td>
-<td>1834.412</td>
-<td>60.489</td>
+<td>3.481</td>
+<td>4.650</td>
+<td>0.712</td>
+<td>16.720</td>
+<td>1830.369</td>
+<td>61.379</td>
 <td><strong>4.8x faster</strong></td>
 </tr>
 <tr>
 <td>Deep Path (5 levels)</td>
 <td>tiny</td>
-<td>4.312</td>
-<td>6.916</td>
-<td>1.277</td>
-<td>25.600</td>
-<td>3022.880</td>
-<td>70.982</td>
+<td>4.293</td>
+<td>6.905</td>
+<td>1.265</td>
+<td>25.490</td>
+<td>3013.386</td>
+<td>71.569</td>
 <td><strong>5.9x faster</strong></td>
 </tr>
 <tr>
 <td>Array Index Access</td>
 <td>100 elements</td>
-<td>5.188</td>
-<td>9.453</td>
-<td>1.465</td>
-<td>11.240</td>
-<td>940.248</td>
-<td>96.633</td>
+<td>5.179</td>
+<td>9.394</td>
+<td>1.476</td>
+<td>11.370</td>
+<td>939.087</td>
+<td>97.397</td>
 <td><strong>2.2x faster</strong></td>
 </tr>
 <tr>
 <td>Arithmetic Expression</td>
 <td>tiny</td>
-<td>2.515</td>
-<td>3.965</td>
-<td>0.737</td>
-<td>22.240</td>
-<td>2612.371</td>
-<td>55.743</td>
+<td>2.487</td>
+<td>3.975</td>
+<td>0.743</td>
+<td>21.900</td>
+<td>2607.922</td>
+<td>56.452</td>
 <td><strong>8.8x faster</strong></td>
 </tr>
 </tbody>
@@ -2233,101 +2233,101 @@
 <tr>
 <td>Array Sum (100 elements)</td>
 <td>100 elements</td>
-<td>1.539</td>
-<td>2.377</td>
-<td>0.773</td>
-<td>6.620</td>
-<td>304.451</td>
-<td>19.956</td>
-<td><strong>4.3x faster</strong></td>
+<td>1.490</td>
+<td>2.331</td>
+<td>0.739</td>
+<td>7.020</td>
+<td>303.792</td>
+<td>20.024</td>
+<td><strong>4.7x faster</strong></td>
 </tr>
 <tr>
 <td>Array Max (100 elements)</td>
 <td>100 elements</td>
-<td>1.305</td>
-<td>2.147</td>
-<td>0.531</td>
-<td>6.250</td>
-<td>298.296</td>
-<td>19.966</td>
-<td><strong>4.8x faster</strong></td>
+<td>1.260</td>
+<td>2.093</td>
+<td>0.498</td>
+<td>6.650</td>
+<td>297.142</td>
+<td>20.059</td>
+<td><strong>5.3x faster</strong></td>
 </tr>
 <tr>
 <td>Array Count (100 elements)</td>
 <td>100 elements</td>
-<td>2.089</td>
-<td>3.763</td>
-<td>0.535</td>
-<td>9.010</td>
-<td>529.312</td>
-<td>39.054</td>
-<td><strong>4.3x faster</strong></td>
+<td>2.014</td>
+<td>3.688</td>
+<td>0.485</td>
+<td>9.060</td>
+<td>528.755</td>
+<td>39.313</td>
+<td><strong>4.5x faster</strong></td>
 </tr>
 <tr>
 <td>Array Sum (1000 elements)</td>
 <td>1000 elements</td>
-<td>2.425</td>
-<td>4.007</td>
+<td>2.398</td>
+<td>3.976</td>
 <td>1.054</td>
-<td>4.690</td>
-<td>178.503</td>
-<td>28.414</td>
-<td><strong>1.9x faster</strong></td>
+<td>4.780</td>
+<td>178.630</td>
+<td>28.677</td>
+<td><strong>2.0x faster</strong></td>
 </tr>
 <tr>
 <td>Array Max (1000 elements)</td>
 <td>1000 elements</td>
-<td>1.938</td>
-<td>3.517</td>
-<td>0.556</td>
-<td>3.820</td>
-<td>166.330</td>
-<td>28.411</td>
-<td><strong>2.0x faster</strong></td>
+<td>1.902</td>
+<td>3.478</td>
+<td>0.559</td>
+<td>3.950</td>
+<td>166.143</td>
+<td>28.715</td>
+<td><strong>2.1x faster</strong></td>
 </tr>
 <tr>
 <td>Array Sum (10000 elements)</td>
 <td>10000 elements</td>
-<td>5.911</td>
-<td>10.123</td>
-<td>2.524</td>
-<td>8.850</td>
-<td>353.260</td>
-<td>70.352</td>
+<td>5.885</td>
+<td>10.114</td>
+<td>2.523</td>
+<td>8.910</td>
+<td>352.938</td>
+<td>70.488</td>
 <td><strong>1.5x faster</strong></td>
 </tr>
 <tr>
 <td>Array Mapping (extract field)</td>
 <td>100 objects</td>
-<td>8.069</td>
-<td>26.962</td>
-<td>1.296</td>
-<td>21.600</td>
-<td>2679.356</td>
-<td>206.269</td>
+<td>7.981</td>
+<td>27.166</td>
+<td>1.284</td>
+<td>21.910</td>
+<td>2677.852</td>
+<td>208.193</td>
 <td><strong>2.7x faster</strong></td>
 </tr>
 <tr>
 <td>Array Mapping + Sum</td>
 <td>100 objects</td>
-<td>7.712</td>
-<td>26.096</td>
-<td>2.050</td>
-<td>24.840</td>
-<td>2992.030</td>
-<td>206.952</td>
-<td><strong>3.2x faster</strong></td>
+<td>7.553</td>
+<td>26.103</td>
+<td>1.980</td>
+<td>24.940</td>
+<td>2983.483</td>
+<td>208.951</td>
+<td><strong>3.3x faster</strong></td>
 </tr>
 <tr>
 <td>Array Filtering (predicate)</td>
 <td>100 objects</td>
-<td>5.339</td>
-<td>17.645</td>
-<td>2.059</td>
-<td>50.840</td>
-<td>6758.392</td>
-<td>107.343</td>
-<td><strong>9.5x faster</strong></td>
+<td>5.285</td>
+<td>17.766</td>
+<td>2.054</td>
+<td>51.020</td>
+<td>6733.984</td>
+<td>108.170</td>
+<td><strong>9.7x faster</strong></td>
 </tr>
 </tbody>
 </table>
@@ -2350,46 +2350,46 @@
 <tr>
 <td>Object Construction (simple)</td>
 <td>tiny</td>
-<td>4.052</td>
-<td>3.859</td>
-<td>2.921</td>
-<td>27.210</td>
-<td>2538.021</td>
-<td>33.459</td>
+<td>4.050</td>
+<td>3.887</td>
+<td>3.026</td>
+<td>27.310</td>
+<td>2537.136</td>
+<td>33.722</td>
 <td><strong>6.7x faster</strong></td>
 </tr>
 <tr>
 <td>Object Construction (nested)</td>
 <td>tiny</td>
-<td>6.165</td>
-<td>5.239</td>
-<td>4.330</td>
-<td>33.350</td>
-<td>2906.689</td>
-<td>36.127</td>
-<td><strong>5.4x faster</strong></td>
+<td>6.323</td>
+<td>5.224</td>
+<td>4.390</td>
+<td>33.480</td>
+<td>2899.149</td>
+<td>36.750</td>
+<td><strong>5.3x faster</strong></td>
 </tr>
 <tr>
 <td>Conditional Expression</td>
 <td>tiny</td>
-<td>1.163</td>
-<td>1.729</td>
-<td>0.414</td>
-<td>13.670</td>
-<td>1355.016</td>
-<td>25.735</td>
-<td><strong>11.8x faster</strong></td>
+<td>1.157</td>
+<td>1.730</td>
+<td>0.416</td>
+<td>13.810</td>
+<td>1356.000</td>
+<td>26.008</td>
+<td><strong>11.9x faster</strong></td>
 </tr>
 <tr>
 <td>Multiple Nested Functions</td>
 <td>tiny</td>
-<td>2.572</td>
-<td>2.959</td>
-<td>2.716</td>
-<td>18.760</td>
-<td>1777.243</td>
-<td>27.197</td>
-<td><strong>7.3x faster</strong></td>
+<td>2.176</td>
+<td>2.557</td>
+<td>2.421</td>
+<td>19.520</td>
+<td>1774.587</td>
+<td>27.774</td>
+<td><strong>9.0x faster</strong></td>
 </tr>
 </tbody>
 </table>
@@ -2412,23 +2412,23 @@
 <tr>
 <td>Deep Path (12 levels)</td>
 <td>12 levels</td>
-<td>4.568</td>
-<td>6.524</td>
-<td>1.023</td>
-<td>26.030</td>
-<td>2925.558</td>
-<td>54.436</td>
+<td>4.527</td>
+<td>6.517</td>
+<td>1.027</td>
+<td>25.950</td>
+<td>2912.084</td>
+<td>54.454</td>
 <td><strong>5.7x faster</strong></td>
 </tr>
 <tr>
 <td>Nested Array Access</td>
 <td>4-level nested arrays</td>
-<td>8.780</td>
-<td>13.682</td>
-<td>0.676</td>
-<td>7.930</td>
-<td>611.137</td>
-<td>107.297</td>
+<td>8.795</td>
+<td>13.427</td>
+<td>0.685</td>
+<td>7.870</td>
+<td>611.513</td>
+<td>107.189</td>
 <td>1.1x slower</td>
 </tr>
 </tbody>
@@ -2452,68 +2452,68 @@
 <tr>
 <td>String Uppercase</td>
 <td>tiny</td>
-<td>4.069</td>
-<td>4.698</td>
-<td>3.258</td>
-<td>22.740</td>
-<td>2399.099</td>
-<td>52.426</td>
-<td><strong>5.6x faster</strong></td>
+<td>3.710</td>
+<td>4.362</td>
+<td>3.019</td>
+<td>23.030</td>
+<td>2400.268</td>
+<td>52.923</td>
+<td><strong>6.2x faster</strong></td>
 </tr>
 <tr>
 <td>String Lowercase</td>
 <td>tiny</td>
-<td>4.065</td>
-<td>4.702</td>
-<td>3.342</td>
-<td>22.490</td>
-<td>2399.568</td>
-<td>52.337</td>
-<td><strong>5.5x faster</strong></td>
+<td>3.719</td>
+<td>4.447</td>
+<td>3.006</td>
+<td>22.690</td>
+<td>2397.191</td>
+<td>53.027</td>
+<td><strong>6.1x faster</strong></td>
 </tr>
 <tr>
 <td>String Length</td>
 <td>tiny</td>
-<td>3.646</td>
-<td>4.459</td>
-<td>2.721</td>
-<td>23.630</td>
-<td>2597.969</td>
-<td>53.626</td>
-<td><strong>6.5x faster</strong></td>
+<td>3.314</td>
+<td>4.121</td>
+<td>2.417</td>
+<td>23.680</td>
+<td>2596.475</td>
+<td>54.510</td>
+<td><strong>7.1x faster</strong></td>
 </tr>
 <tr>
 <td>String Concatenation</td>
 <td>tiny</td>
-<td>3.155</td>
-<td>3.234</td>
-<td>2.829</td>
-<td>25.590</td>
-<td>1927.011</td>
-<td>29.721</td>
-<td><strong>8.1x faster</strong></td>
+<td>2.945</td>
+<td>3.059</td>
+<td>2.805</td>
+<td>25.630</td>
+<td>1923.184</td>
+<td>30.016</td>
+<td><strong>8.7x faster</strong></td>
 </tr>
 <tr>
 <td>String Substring</td>
 <td>tiny</td>
-<td>2.520</td>
-<td>2.858</td>
-<td>2.041</td>
-<td>18.040</td>
-<td>1684.687</td>
-<td>27.861</td>
-<td><strong>7.2x faster</strong></td>
+<td>2.050</td>
+<td>2.401</td>
+<td>1.656</td>
+<td>18.320</td>
+<td>1684.336</td>
+<td>28.269</td>
+<td><strong>8.9x faster</strong></td>
 </tr>
 <tr>
 <td>String Contains</td>
 <td>tiny</td>
-<td>2.169</td>
-<td>2.597</td>
-<td>1.672</td>
-<td>15.830</td>
-<td>1416.371</td>
-<td>27.717</td>
-<td><strong>7.3x faster</strong></td>
+<td>1.738</td>
+<td>2.181</td>
+<td>1.341</td>
+<td>16.340</td>
+<td>1416.403</td>
+<td>27.995</td>
+<td><strong>9.4x faster</strong></td>
 </tr>
 </tbody>
 </table>
@@ -2536,34 +2536,34 @@
 <tr>
 <td>$map with lambda</td>
 <td>100 elements</td>
-<td>1.648</td>
-<td>1.813</td>
-<td>1.523</td>
-<td>23.890</td>
-<td>2689.833</td>
-<td>7.569</td>
-<td><strong>14.5x faster</strong></td>
+<td>1.613</td>
+<td>1.838</td>
+<td>1.502</td>
+<td>23.590</td>
+<td>2685.120</td>
+<td>7.508</td>
+<td><strong>14.6x faster</strong></td>
 </tr>
 <tr>
 <td>$filter with lambda</td>
 <td>100 elements</td>
-<td>1.724</td>
-<td>1.860</td>
-<td>1.484</td>
-<td>23.720</td>
-<td>2692.471</td>
-<td>7.456</td>
-<td><strong>13.8x faster</strong></td>
+<td>1.669</td>
+<td>1.842</td>
+<td>1.473</td>
+<td>23.350</td>
+<td>2686.293</td>
+<td>7.412</td>
+<td><strong>14.0x faster</strong></td>
 </tr>
 <tr>
 <td>$reduce with lambda</td>
 <td>100 elements</td>
-<td>3.029</td>
-<td>3.196</td>
-<td>3.103</td>
-<td>22.690</td>
-<td>2701.372</td>
-<td>8.114</td>
+<td>3.044</td>
+<td>3.209</td>
+<td>3.073</td>
+<td>22.960</td>
+<td>2698.014</td>
+<td>8.121</td>
 <td><strong>7.5x faster</strong></td>
 </tr>
 </tbody>
@@ -2587,57 +2587,57 @@
 <tr>
 <td>Filter by category</td>
 <td>100 products</td>
-<td>7.624</td>
-<td>43.235</td>
-<td>2.173</td>
-<td>51.430</td>
-<td>7468.418</td>
-<td>314.993</td>
+<td>7.701</td>
+<td>43.272</td>
+<td>2.169</td>
+<td>51.420</td>
+<td>7442.692</td>
+<td>316.877</td>
 <td><strong>6.7x faster</strong></td>
 </tr>
 <tr>
 <td>Calculate total value</td>
 <td>100 products</td>
-<td>7.843</td>
-<td>41.652</td>
-<td>4.165</td>
-<td>38.440</td>
-<td>5169.212</td>
-<td>314.723</td>
+<td>7.773</td>
+<td>41.455</td>
+<td>4.167</td>
+<td>38.400</td>
+<td>5150.642</td>
+<td>317.012</td>
 <td><strong>4.9x faster</strong></td>
 </tr>
 <tr>
 <td>Complex transformation</td>
 <td>100 products</td>
-<td>15.242</td>
-<td>24.649</td>
-<td>8.637</td>
-<td>84.320</td>
-<td>9354.848</td>
-<td>135.734</td>
-<td><strong>5.5x faster</strong></td>
+<td>15.044</td>
+<td>24.384</td>
+<td>8.778</td>
+<td>85.730</td>
+<td>9292.457</td>
+<td>136.834</td>
+<td><strong>5.7x faster</strong></td>
 </tr>
 <tr>
 <td>Group by category (aggregate)</td>
 <td>100 products</td>
-<td>12.024</td>
-<td>24.106</td>
-<td>7.806</td>
-<td>88.530</td>
+<td>11.643</td>
+<td>23.965</td>
+<td>7.744</td>
+<td>88.600</td>
 <td>N/A</td>
-<td>133.688</td>
-<td><strong>7.4x faster</strong></td>
+<td>134.268</td>
+<td><strong>7.6x faster</strong></td>
 </tr>
 <tr>
 <td>Top rated products</td>
 <td>100 products</td>
-<td>1.619</td>
-<td>9.447</td>
-<td>1.058</td>
-<td>37.180</td>
-<td>4533.070</td>
-<td>66.944</td>
-<td><strong>23.0x faster</strong></td>
+<td>1.600</td>
+<td>9.451</td>
+<td>1.048</td>
+<td>37.140</td>
+<td>4519.554</td>
+<td>67.182</td>
+<td><strong>23.2x faster</strong></td>
 </tr>
 </tbody>
 </table>
@@ -2653,32 +2653,32 @@
 <tbody>
 <tr>
 <td>Filter by category (data handle)</td>
-<td>12.349</td>
+<td>12.246</td>
 <td>500</td>
 </tr>
 <tr>
 <td>Filter by category (data→json)</td>
-<td>6.375</td>
+<td>6.422</td>
 <td>500</td>
 </tr>
 <tr>
 <td>Complex transformation (data handle)</td>
-<td>28.470</td>
+<td>28.930</td>
 <td>500</td>
 </tr>
 <tr>
 <td>Complex transformation (data→json)</td>
-<td>24.227</td>
+<td>24.453</td>
 <td>500</td>
 </tr>
 <tr>
 <td>Aggregate (data handle)</td>
-<td>4.706</td>
+<td>4.665</td>
 <td>500</td>
 </tr>
 <tr>
 <td>Aggregate (data→json)</td>
-<td>4.731</td>
+<td>4.682</td>
 <td>500</td>
 </tr>
 </tbody>
@@ -2687,12 +2687,12 @@
 <p><strong>Faster than JavaScript:</strong></p>
 <ul>
 <li>Simple Paths (<strong>5.4x faster</strong>)</li>
-<li>Array Operations (<strong>3.8x faster</strong>)</li>
-<li>Complex Transformations (<strong>7.8x faster</strong>)</li>
+<li>Array Operations (<strong>4.0x faster</strong>)</li>
+<li>Complex Transformations (<strong>8.2x faster</strong>)</li>
 <li>Deep Nesting (<strong>3.3x faster</strong>)</li>
-<li>String Operations (<strong>6.7x faster</strong>)</li>
-<li>Higher-Order Functions (<strong>11.9x faster</strong>)</li>
-<li>Realistic Workload (<strong>9.5x faster</strong>)</li>
+<li>String Operations (<strong>7.7x faster</strong>)</li>
+<li>Higher-Order Functions (<strong>12.1x faster</strong>)</li>
+<li>Realistic Workload (<strong>9.6x faster</strong>)</li>
 </ul>
 <p><strong>Comparable to JavaScript:</strong></p>
 <ul>
@@ -2703,7 +2703,7 @@
 <div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jsonatapy</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">data</span> <span class="o">=</span> <span class="p">{</span><span class="o">...</span><span class="p">}</span>  <span class="c1"># your data</span>
-</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">expr</span> <span class="o">=</span> <span class="n">jsonatapy</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="s2">"products[price &gt; 100]"</span><span class="p">)</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">expr</span> <span class="o">=</span> <span class="n">jsonatapy</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="s2">&quot;products[price &gt; 100]&quot;</span><span class="p">)</span>
 </span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
 </span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="c1"># Pre-convert once</span>
 </span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">jdata</span> <span class="o">=</span> <span class="n">jsonatapy</span><span class="o">.</span><span class="n">JsonataData</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
@@ -2713,7 +2713,7 @@
 </span></code></pre></div>
 <h2 id="methodology">Methodology<a class="headerlink" href="#methodology" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Date:</strong> 2026-12-08</li>
+<li><strong>Date:</strong> 2026-12-10</li>
 <li><strong>Platform:</strong> GitHub Actions (self-hosted Michaels-Mini, physical/dedicated hardware, macOS ARM64)</li>
 <li><strong>Python:</strong> 3.14.6</li>
 <li><strong>Node.js:</strong> v20.20.2</li>

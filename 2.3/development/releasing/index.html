@@ -1795,7 +1795,7 @@ publishing to PyPI/crates.io.</p>
 <h2 id="what-the-workflow-does-automatically">What the workflow does automatically<a class="headerlink" href="#what-the-workflow-does-automatically" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Validates the version string is well-formed semver.</li>
-<li>Bumps <code>Cargo.toml</code>/<code>pyproject.toml</code>/<code>Cargo.lock</code> to the new version, and the <code>jsonata-core = "…"</code>
+<li>Bumps <code>Cargo.toml</code>/<code>pyproject.toml</code>/<code>Cargo.lock</code>/<code>uv.lock</code> to the new version, and the <code>jsonata-core = "…"</code>
   install snippet in <code>README.md</code> (it warns, without failing, if that snippet no longer matches).</li>
 <li><strong>Bumps <code>CHANGELOG.md</code></strong>: renames the accumulated <code>## [Unreleased]</code> section to
   <code>## [$VERSION] - $DATE</code> and inserts a fresh, empty <code>[Unreleased]</code> template above it
