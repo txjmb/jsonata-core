@@ -13,7 +13,7 @@
 const params = new URLSearchParams(self.location.search);
 const safe = (v, fallback) => (/^[A-Za-z0-9._-]+$/.test(v || '') ? v : fallback);
 const CORE_VERSION = safe(params.get('core'), 'main');
-const JSONATA_JS_VERSION = safe(params.get('js'), '2.3.2');
+const JSONATA_JS_VERSION = safe(params.get('js'), '2.3.3');
 const JSONATA_JS_URL = `https://cdn.jsdelivr.net/npm/jsonata@${JSONATA_JS_VERSION}/jsonata.min.js`;
 
 importScripts(`pkg/core/${CORE_VERSION}/jsonata_wasm.js`);

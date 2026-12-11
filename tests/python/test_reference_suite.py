@@ -1,8 +1,8 @@
 """
 Test adapter for the JSONata reference test suite.
 
-This module loads and runs all 2013 test cases from the reference JavaScript JSONata
-implementation (jsonata-js v2.3.2). All 2013 pass. A case that diverges would be listed below,
+This module loads and runs all 2020 test cases from the reference JavaScript JSONata
+implementation (jsonata-js v2.3.3). All 2020 pass. A case that diverges would be listed below,
 with its reason, in KNOWN_DIVERGENCES (strict xfail), and one that hangs in KNOWN_HANGS
 (skipped); both are empty. See
 docs/superpowers/specs/2026-07-05-reference-suite-coverage-gap-design.md and

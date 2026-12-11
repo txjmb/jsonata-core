@@ -228,7 +228,7 @@ JSONata has the following types:
 
 jsonatapy aims for 100% compatibility with the reference JavaScript implementation. Currently:
 
-- **2013/2013 tests passing**
+- **2020/2020 tests passing**
 - All language features supported
 - All built-in functions implemented
 - Full lambda and higher-order function support

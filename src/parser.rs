@@ -1226,6 +1226,13 @@ impl Parser {
                     signature.push(':');
                     self.advance()?;
                 }
+                Token::QuestionQuestion => {
+                    // ?? (the coalescing operator's token) in a lazy optional
+                    // parameter like n?? or n-? (jsonata-js 2.3.3 suite);
+                    // parser.js adds each token's text to the signature.
+                    signature.push_str("??");
+                    self.advance()?;
+                }
                 Token::Identifier(s) => {
                     signature.push_str(s);
                     self.advance()?;

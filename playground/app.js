@@ -210,8 +210,8 @@ function selectTab(which) {
 /* ---------- versions ---------- */
 
 // Filled from pkg/versions.json, which dev.py writes from what it built.
-let manifest = { core: [{ version: 'main', label: 'main' }], jsonata_js: ['2.3.2'], default_core: 'main', default_jsonata_js: '2.3.2', analyzer: 'main' };
-const selected = { core: 'main', js: '2.3.2' };
+let manifest = { core: [{ version: 'main', label: 'main' }], jsonata_js: ['2.3.3'], default_core: 'main', default_jsonata_js: '2.3.3', analyzer: 'main' };
+const selected = { core: 'main', js: '2.3.3' };
 
 async function loadManifest() {
   try {

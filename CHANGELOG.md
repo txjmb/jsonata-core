@@ -9,7 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Lazy signature modifiers**: a function signature can now combine modifiers as jsonata-js
+  does, so `n+?` takes as few arguments as the parameters after it leave, and `n??` (or `n-?`)
+  is an optional parameter that does the same. They used to be rejected as invalid signatures.
+  Modifiers that jsonata-js also rejects, such as `n++`, are still an error (here when the
+  function is called; jsonata-js rejects them when the expression is compiled).
+
 ### Changed
+
+- **Conformance target is jsonata-js 2.3.3**: the reference suite moves to jsonata-js 2.3.3
+  (7 new cases, 2020 in all), and `jsonatapy.__jsonata_version__` is now `"2.3.3"`. All of its
+  cases pass on both the bytecode VM and the tree-walker.
 
 ### Deprecated
 
@@ -18,6 +28,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 ### Security
+
+- **Signature matching no longer slows down sharply on long signatures** (jsonata-js 2.3.3,
+  GHSA-rh36-2cjc-63v9): jsonata-js matched a call's arguments to a signature with a
+  backtracking regex, so a signature with several `+` or `?` parameters could keep it busy
+  for a very long time. jsonata-core matched them with the `regex` crate, which doesn't
+  backtrack but still slowed down sharply on long signatures, so an expression could keep
+  it busy too: calling a lambda declared with 2,560 optional parameters took 15 seconds,
+  5,120 took over two minutes, and rejecting a call to 1,280 took 7 seconds. Signatures are
+  now matched with jsonata-js 2.3.3's new matcher, ported, which takes time roughly
+  proportional to the parameters times the arguments, and does each of those in
+  milliseconds. Arguments match the same parameters, and errors point at the same argument,
+  as before. Calls to built-in functions also check their arguments a little faster.
 
 ## [2.3.2] "/^Conformant$/" - 2026-12-08
 

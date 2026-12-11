@@ -41,7 +41,7 @@ jsonata-python uses PyExecJS to embed a JavaScript engine:
 -**Zero Dependencies**: No Node.js, no JS engine required
 -**Pre-compilation**: Compile once, evaluate many times
 -**Optimized APIs**: JSON string API, pre-converted data handles
--**Highly Compatible**: Passes 2013/2013 reference test suite tests
+-**Highly Compatible**: Passes 2020/2020 reference test suite tests
 
 ## API Differences
 
@@ -373,7 +373,7 @@ results = process_records(records, 'value * 2')  # ~0.2 seconds!
 
 ### Full Language Compatibility
 
-jsonatapy implements the JSONata 2.3.2 specification (2013/2013 reference tests passing):
+jsonatapy implements the JSONata 2.3.3 specification (2020/2020 reference tests passing):
 
 -All built-in functions (40+)
 -Lambda functions and closures
@@ -386,7 +386,7 @@ jsonatapy implements the JSONata 2.3.2 specification (2013/2013 reference tests 
 
 ### Test Suite Compatibility
 
-jsonatapy passes **2013/2013** of the official JSONata reference test suite.
+jsonatapy passes **2020/2020** of the official JSONata reference test suite.
 
 ### No Breaking Changes to JSONata Syntax
 
