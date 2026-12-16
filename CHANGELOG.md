@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`jsonatapy.json_loads` and `json_dumps` no longer use orjson**: they used to switch to
+  orjson whenever it was installed, which carried orjson's unpatched flaws disclosed in December
+  2026 into jsonatapy. One of them lets crafted JSON be read back under a different key (for
+  example a forged `"admin"` field). Both functions now always use Python's standard `json`
+  module, so their output no longer depends on whether orjson is installed (`json_dumps` writes
+  the standard library's `", "` and `": "` separators).
+- **Deeply nested JSON input no longer crashes the process on small thread stacks**: JSON text
+  nested 1000 levels deep, a 2KB input, read through `JsonataData.from_json`, `evaluate_json` or
+  the C API on a thread with a 512KB stack, overflowed the stack and aborted the process. Reading JSON
+  now moves to a fresh stack segment when it runs low, as evaluation already did.
+
 ## [2.3.3] "Full jsonata-js 2.3.3 conformance" - 2026-12-11
 
 ### Added
