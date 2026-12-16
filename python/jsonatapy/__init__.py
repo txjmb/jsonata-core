@@ -50,29 +50,21 @@ __all__ = [
     "json_loads",
 ]
 
-# Use orjson when available for faster JSON serialization (3x faster than stdlib).
-# These are exposed for users who want to use the evaluate_json() path with
-# optimal serialization performance.
-try:
-    import orjson as _orjson
+# JSON helpers for the evaluate_json() path. These always use the standard
+# library. They used to switch to orjson whenever it was installed, which
+# exposed jsonatapy users to orjson's unpatched flaws (December 2026: a key
+# cache that can hand back the wrong object key, and heap overflows when
+# serializing), so a third-party JSON library is no longer picked up silently.
 
-    def json_dumps(obj: Any) -> str:
-        """Serialize to JSON string, using orjson if available."""
-        return _orjson.dumps(obj).decode("utf-8")
 
-    def json_loads(s: str | bytes) -> Any:
-        """Deserialize JSON string, using orjson if available."""
-        return _orjson.loads(s)
+def json_dumps(obj: Any) -> str:
+    """Serialize to a JSON string with the standard library's json module."""
+    return _json.dumps(obj)
 
-except ImportError:
 
-    def json_dumps(obj: Any) -> str:
-        """Serialize to JSON string, using stdlib json."""
-        return _json.dumps(obj)
-
-    def json_loads(s: str | bytes) -> Any:
-        """Deserialize JSON string, using stdlib json."""
-        return _json.loads(s)
+def json_loads(s: str | bytes) -> Any:
+    """Deserialize a JSON string with the standard library's json module."""
+    return _json.loads(s)
 
 
 class JsonataData:

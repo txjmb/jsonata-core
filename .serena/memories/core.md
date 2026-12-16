@@ -13,7 +13,7 @@ this memory only covers what AGENTS.md omits or what changes faster than that do
   tree-walker for anything not compilable), `value.rs` (`JValue`), `functions.rs`, `datetime.rs`,
   `signature.rs`, `lib.rs` (PyO3 Python boundary).
 - `python/jsonatapy/` — thin Python package; `__init__.py` re-exports the compiled `_jsonatapy`
-  extension module and adds optional orjson-backed `json_dumps`/`json_loads`.
+  extension module and adds stdlib-backed `json_dumps`/`json_loads` (never orjson).
 - `tests/jsonata-js/` — git submodule, the upstream JS reference suite (source of the 2020 cases).
 - `tests/python/test_reference_suite.py` — runs the submodule's cases against the compiled extension.
 - `tests/integration_test.rs` — Rust-side integration tests (separate from inline `#[cfg(test)]`).
