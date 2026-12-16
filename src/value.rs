@@ -1313,24 +1313,33 @@ impl<'de> Visitor<'de> for JValueVisitor {
         Ok(JValue::Null)
     }
 
+    // Each container level of the input recurses through here. serde_json
+    // stops at 128 levels, but simd-json (the default `simd` feature) reads
+    // up to 1024, which overflows a 512KB thread stack, so both visitors move
+    // to a fresh stack segment when the current one runs low, as every other
+    // value walker does (see `with_stack`).
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<JValue, A::Error> {
-        let mut vec = Vec::with_capacity(seq.size_hint().unwrap_or(0));
-        // Input arrays are never `cons`, so an input array is flat when it
-        // holds no array at all (#196).
-        let mut flat = true;
-        while let Some(elem) = seq.next_element()? {
-            flat &= !matches!(elem, JValue::Array(_));
-            vec.push(elem);
-        }
-        Ok(JValue::Array(JArray::new_flat(vec, flat)))
+        with_stack(|| {
+            let mut vec = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+            // Input arrays are never `cons`, so an input array is flat when it
+            // holds no array at all (#196).
+            let mut flat = true;
+            while let Some(elem) = seq.next_element()? {
+                flat &= !matches!(elem, JValue::Array(_));
+                vec.push(elem);
+            }
+            Ok(JValue::Array(JArray::new_flat(vec, flat)))
+        })
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<JValue, A::Error> {
-        let mut m = IndexMap::with_capacity(map.size_hint().unwrap_or(0));
-        while let Some((k, v)) = map.next_entry()? {
-            m.insert(k, v);
-        }
-        Ok(JValue::object(m))
+        with_stack(|| {
+            let mut m = IndexMap::with_capacity(map.size_hint().unwrap_or(0));
+            while let Some((k, v)) = map.next_entry()? {
+                m.insert(k, v);
+            }
+            Ok(JValue::object(m))
+        })
     }
 }
 
@@ -1868,6 +1877,35 @@ mod tests {
         drop(inner);
         assert!(frees_nested(&outer));
         assert!(!frees_nested(&JValue::array(vec![JValue::array(vec![])])));
+    }
+
+    #[test]
+    fn test_from_json_str_deep_input_on_a_small_stack() {
+        // simd-json reads 1024 levels and serde_json 128; neither may
+        // overflow a small thread stack (it used to abort the process on a
+        // 512KB stack, the default for secondary threads on macOS).
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                for depth in [128, 1000, 1024, 1025, 100_000] {
+                    let arrays = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+                    let objects = format!("{}1{}", r#"{"a":"#.repeat(depth), "}".repeat(depth));
+                    for text in [arrays, objects] {
+                        let parsed = JValue::from_json_str(&text);
+                        // Both parsers accept 128 levels; past simd-json's
+                        // 1024 both refuse, with an error rather than a crash.
+                        match depth {
+                            128 => assert!(parsed.is_ok()),
+                            d if d > 1024 => assert!(parsed.is_err()),
+                            _ => {}
+                        }
+                        let _ = serde_json::from_str::<JValue>(&text);
+                    }
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]
