@@ -13,6 +13,7 @@ The crash cases run in a subprocess, since a regression would take the test
 runner down with it.
 """
 
+import ast
 import json
 import subprocess
 import sys
@@ -79,7 +80,6 @@ def test_json_dumps_round_trips_mixed_and_nested_lists():
 )
 @pytest.mark.parametrize("shape", ["arrays", "objects"])
 def test_deep_json_text_on_a_small_thread_stack(call, shape):
-    # 1024 levels is simd-json's limit; 2000 is past it (an error, not a crash).
     proc = _run(
         f"""
         import threading, jsonatapy
@@ -103,4 +103,8 @@ def test_deep_json_text_on_a_small_thread_stack(call, shape):
         """
     )
     assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "['ok', 'ok', 'error']"
+    results = ast.literal_eval(proc.stdout.strip())
+    # simd-json (the default build) reads 1000 and 1024 levels; serde_json
+    # alone stops at 128. Either way it must not crash, and 2000 is refused.
+    assert results[0] in ("ok", "error") and results[1] in ("ok", "error")
+    assert results[2] == "error"

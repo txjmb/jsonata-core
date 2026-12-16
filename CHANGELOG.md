@@ -23,8 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   orjson whenever it was installed, which carried orjson's unpatched flaws disclosed in December
   2026 into jsonatapy. One of them lets crafted JSON be read back under a different key (for
   example a forged `"admin"` field). Both functions now always use Python's standard `json`
-  module, so their output no longer depends on whether orjson is installed (`json_dumps` writes
-  the standard library's `", "` and `": "` separators).
+  module, so their output no longer depends on whether orjson is installed. If you had orjson
+  installed, `json_dumps` now writes the standard library's format (`", "` and `": "`
+  separators, non-ASCII as `\uXXXX`, `NaN` and `Infinity` as bare tokens rather than `null`),
+  and raises `TypeError` for values orjson converted itself, such as `datetime`, `UUID`,
+  dataclasses, enums and numpy values. Call `orjson` or `json` yourself if you need either.
 - **Deeply nested JSON input no longer crashes the process on small thread stacks**: JSON text
   nested 1000 levels deep, a 2KB input, read through `JsonataData.from_json`, `evaluate_json` or
   the C API on a thread with a 512KB stack, overflowed the stack and aborted the process. Reading JSON
