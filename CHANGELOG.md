@@ -19,6 +19,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [2.3.4] - 2026-12-16
+
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
 - **`jsonatapy.json_loads` and `json_dumps` no longer use orjson**: they used to switch to
   orjson whenever it was installed, which carried orjson's unpatched flaws disclosed in December
   2026 into jsonatapy. One of them lets crafted JSON be read back under a different key (for

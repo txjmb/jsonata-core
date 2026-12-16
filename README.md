@@ -96,10 +96,10 @@ let result = Evaluator::new().evaluate(&ast, &data)?;
 ```toml
 # Cargo.toml
 [dependencies]
-jsonata-core = "2.3.3"          # pure Rust, no Python dependency
+jsonata-core = "2.3.4"          # pure Rust, no Python dependency
 
 # Optional: disable SIMD for constrained targets
-jsonata-core = { version = "2.3.3", default-features = false }
+jsonata-core = { version = "2.3.4", default-features = false }
 ```
 
 ---
