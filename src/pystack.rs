@@ -40,10 +40,9 @@ const HOST_MIN_STACK: usize = 2 * 1024 * 1024;
 
 /// The most stack a host call on a fresh segment is given, however much the
 /// caller had: with `ulimit -s unlimited` the stack left is effectively
-/// unbounded, and a segment that size cannot be mapped. A configured stack
-/// up to this size is matched in full (the segment's pages are only touched
-/// as they are used).
-const HOST_MAX_STACK: usize = 1024 * 1024 * 1024;
+/// unbounded, and mapping a huge segment fails on strict-overcommit Linux,
+/// Windows, or 32-bit targets. 16 MiB exceeds typical OS thread stacks (1-8 MiB).
+const HOST_MAX_STACK: usize = 16 * 1024 * 1024;
 
 /// Where an evaluation was entered from Python: the stack pointer and the
 /// stack left there.
@@ -142,34 +141,60 @@ pub(crate) fn with_python_stack<R>(
         // calling Python there.
         return stacker::grow(size, call);
     };
+
+    /// Restores CPython's stack protection bounds on the original stack after
+    /// `stacker::grow` exits — including when `call` panics and unwinds.
+    struct StackProtectionGuard {
+        tstate: *mut ffi::PyThreadState,
+        set: SetStackProtection,
+        reset: ResetStackProtection,
+        armed: std::cell::Cell<bool>,
+    }
+    impl Drop for StackProtectionGuard {
+        fn drop(&mut self) {
+            if !self.armed.get() {
+                return;
+            }
+            PROTECTED.with(|p| {
+                let mut p = p.borrow_mut();
+                p.pop();
+                match p.last() {
+                    Some(&(base, len)) => unsafe {
+                        if (self.set)(self.tstate, base as *mut c_void, len) != 0 {
+                            ffi::PyErr_Clear();
+                            (self.reset)(self.tstate);
+                        }
+                    },
+                    None => unsafe { (self.reset)(self.tstate) },
+                }
+            });
+        }
+    }
+
     // SAFETY (both blocks): the GIL is held (`py`), so the thread state is
     // valid, and the bounds passed are those of the stack in use.
     let tstate = unsafe { ffi::PyThreadState_Get() };
-    let (result, protected) = stacker::grow(size, || {
+    let guard = StackProtectionGuard {
+        tstate,
+        set,
+        reset,
+        armed: std::cell::Cell::new(false),
+    };
+    stacker::grow(size, || {
         let top = approximate_sp();
         let Some(left) = stacker::remaining_stack() else {
-            return (call(), false);
+            return call();
         };
-        let base = top - left;
+        let Some(base) = top.checked_sub(left) else {
+            return call();
+        };
         if unsafe { set(tstate, base as *mut c_void, left) } != 0 {
             // Below CPython's minimum stack size: cannot happen at `size`.
             unsafe { ffi::PyErr_Clear() };
-            return (call(), false);
+            return call();
         }
         PROTECTED.with(|p| p.borrow_mut().push((base, left)));
-        (call(), true)
-    });
-    if protected {
-        PROTECTED.with(|p| {
-            let mut p = p.borrow_mut();
-            p.pop();
-            match p.last() {
-                Some(&(base, len)) => unsafe {
-                    set(tstate, base as *mut c_void, len);
-                },
-                None => unsafe { reset(tstate) },
-            }
-        });
-    }
-    result
+        guard.armed.set(true);
+        call()
+    })
 }

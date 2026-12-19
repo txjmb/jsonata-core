@@ -13,8 +13,6 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write
-  checks: write
 
 jobs:
   rust-format:
@@ -36,9 +34,10 @@ jobs:
 
       - name: Check Rust formatting
         run: |
-          cargo fmt --all -- --check
+          FMT_EXIT=0
+          cargo fmt --all -- --check || FMT_EXIT=$?
 
-          if [ $? -ne 0 ]; then
+          if [ "$FMT_EXIT" -ne 0 ]; then
             echo "## ❌ Rust Formatting Issues Found" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
             echo "Run \`cargo fmt\` to fix formatting issues." >> $GITHUB_STEP_SUMMARY
@@ -213,11 +212,13 @@ jobs:
           fetch-depth: 0
 
       - name: Check commit messages
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           # Get commits in PR (excluding merge commits - the checked-out merge-ref
           # itself shows up as "Merge X into Y", which never matches conventional format)
-          git fetch origin ${{ github.base_ref }}
-          COMMITS=$(git log --no-merges --pretty=format:"%s" origin/${{ github.base_ref }}..HEAD)
+          git fetch origin "$BASE_REF"
+          COMMITS=$(git log --no-merges --pretty=format:"%s" "origin/$BASE_REF..HEAD")
 
           echo "Checking commit messages for conventional commit format..."
           echo ""
@@ -392,6 +393,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
+    permissions:
+      contents: read
+      pull-requests: write
+
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -443,7 +448,7 @@ jobs:
 
               Full coverage report available in workflow artifacts.`;
 
-              github.rest.issues.createComment({
+              await github.rest.issues.createComment({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: context.issue.number,
@@ -504,7 +509,8 @@ jobs:
           # Fail if any required job failed
           if [ "${{ needs.rust-format.result }}" != "success" ] || \
              [ "${{ needs.rust-clippy.result }}" != "success" ] || \
-             [ "${{ needs.python-ruff.result }}" != "success" ]; then
+             [ "${{ needs.python-ruff.result }}" != "success" ] || \
+             [ "${{ needs.reference-stats-check.result }}" != "success" ]; then
             echo "::error::One or more required linting checks failed"
             exit 1
           fi

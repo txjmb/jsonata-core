@@ -268,9 +268,8 @@ pub(crate) fn builtin_may_read_context(name: &str, argc: usize) -> bool {
 /// Shared body for the unary string→string encoding builtins
 /// ($base64encode/$base64decode/$encodeUrl*/$decodeUrl*): arity check, null
 /// and undefined passthrough, then `f` on the string, type error otherwise.
-/// (For the base64 pair, signature validation `<s-:s>` has already rejected
-/// wrong arity/null/non-string, so those arms here are unreachable belt and
-/// braces; the URL four have no declared signature and rely on this.)
+/// Signature validation (`<s-:s>`) already rejects wrong arity/null/non-string
+/// for all six builtins; the checks below serve as belt-and-braces guards.
 fn unary_string_encoding(
     name: &str,
     args: &[JValue],
@@ -336,23 +335,45 @@ pub(crate) fn dispatch_pure(
 /// into their internals; functions here were never spread, only (wrongly)
 /// dropped. Kept out of line so it doesn't grow `dispatch_pure_with`.
 #[inline(never)]
-fn spread_array(arr: &[JValue], options: &EvaluatorOptions) -> Result<JValue, EvaluatorError> {
-    fn spread_into(items: &[JValue], result: &mut Vec<JValue>) -> Result<(), EvaluatorError> {
+fn spread_array(
+    arr: &[JValue],
+    options: &EvaluatorOptions,
+    start_time: Option<std::time::Instant>,
+) -> Result<JValue, EvaluatorError> {
+    fn spread_into(
+        items: &[JValue],
+        result: &mut Vec<JValue>,
+        options: &EvaluatorOptions,
+        start_time: Option<std::time::Instant>,
+    ) -> Result<(), EvaluatorError> {
         for item in items {
+            crate::evaluator::check_loop_timeout(options, start_time)?;
             match crate::evaluator::normalize_lazy(item)? {
                 JValue::Object(obj) => {
+                    crate::evaluator::check_sequence_length(
+                        result.len().saturating_add(obj.len()),
+                        options,
+                    )?;
                     if let JValue::Array(pairs) = crate::functions::object::spread(&obj)? {
                         result.extend(pairs.iter().cloned());
                     }
                 }
-                JValue::Array(inner) => spread_into(&inner, result)?,
-                other => result.push(other),
+                JValue::Array(inner) => {
+                    crate::value::with_stack(|| spread_into(&inner, result, options, start_time))?
+                }
+                other => {
+                    crate::evaluator::check_sequence_length(
+                        result.len().saturating_add(1),
+                        options,
+                    )?;
+                    result.push(other);
+                }
             }
         }
         Ok(())
     }
     let mut result = Vec::new();
-    spread_into(arr, &mut result)?;
+    spread_into(arr, &mut result, options, start_time)?;
     crate::evaluator::check_sequence_length(result.len(), options)?;
     Ok(JValue::array(result))
 }
@@ -638,7 +659,12 @@ pub(crate) fn dispatch_pure_with(
                             ))
                         }
                     };
-                    Ok(functions::string::split(s, &args[1], limit)?)
+                    Ok(functions::string::split_with_limits(
+                        s,
+                        &args[1],
+                        limit,
+                        options.max_sequence_length,
+                    )?)
                 }
                 _ => Err(EvaluatorError::TypeError(
                     "split() requires a string as the first argument".to_string(),
@@ -921,7 +947,9 @@ pub(crate) fn dispatch_pure_with(
                 JValue::Number(num) => {
                     let radix = if args.len() == 2 {
                         match &args[1] {
-                            JValue::Number(r) => Some(r.trunc() as i64),
+                            JValue::Number(r) => {
+                                Some(functions::numeric::round_half_even_f64(*r) as i64)
+                            }
                             _ => {
                                 return Err(EvaluatorError::TypeError(
                                     "formatBase() radix must be a number".to_string(),
@@ -1040,15 +1068,19 @@ pub(crate) fn dispatch_pure_with(
             if matches!(first, JValue::Undefined) {
                 return Ok(second.clone());
             }
-            let arr = match first {
-                JValue::Array(a) => a.to_vec(),
-                other => vec![other.clone()],
+            let first_len = match first {
+                JValue::Array(a) => a.len(),
+                _ => 1,
             };
             let second_len = match second {
                 JValue::Array(a) => a.len(),
                 _ => 1,
             };
-            crate::evaluator::check_sequence_length(arr.len() + second_len, options)?;
+            crate::evaluator::check_sequence_length(first_len.saturating_add(second_len), options)?;
+            let arr = match first {
+                JValue::Array(a) => a.to_vec(),
+                other => vec![other.clone()],
+            };
             Ok(functions::array::append(&arr, second)?)
         }
         "reverse" => match args.first() {
@@ -1112,42 +1144,41 @@ pub(crate) fn dispatch_pure_with(
                 ));
             }
 
-            // Convert arguments to arrays (wrapping non-arrays in single-element arrays)
-            // If any argument is null/undefined, return empty array
-            let mut arrays: Vec<Vec<JValue>> = Vec::with_capacity(args.len());
+            // Determine min_len without cloning inputs up front; if any
+            // argument is null/undefined or an empty array, return [].
+            let mut min_len = usize::MAX;
             for arg in args {
                 match arg {
                     JValue::Array(arr) => {
                         if arr.is_empty() {
-                            // Empty array means result is empty
                             return Ok(JValue::array(vec![]));
                         }
-                        arrays.push(arr.to_vec());
+                        min_len = min_len.min(arr.len());
                     }
                     JValue::Null | JValue::Undefined => {
-                        // Null/undefined means result is empty
                         return Ok(JValue::array(vec![]));
                     }
-                    other => {
-                        // Wrap non-array values in single-element array
-                        arrays.push(vec![other.clone()]);
+                    _ => {
+                        min_len = min_len.min(1);
                     }
                 }
             }
 
-            if arrays.is_empty() {
+            if min_len == 0 || min_len == usize::MAX {
                 return Ok(JValue::array(vec![]));
             }
-
-            // Find the length of the shortest array
-            let min_len = arrays.iter().map(|a| a.len()).min().unwrap_or(0);
+            crate::evaluator::check_sequence_length(min_len, options)?;
 
             // Zip the arrays together
             let mut result = Vec::with_capacity(min_len);
             for i in 0..min_len {
-                let mut tuple = Vec::with_capacity(arrays.len());
-                for array in &arrays {
-                    tuple.push(array[i].clone());
+                crate::evaluator::check_loop_timeout(options, start_time)?;
+                let mut tuple = Vec::with_capacity(args.len());
+                for arg in args {
+                    match arg {
+                        JValue::Array(arr) => tuple.push(arr[i].clone()),
+                        other => tuple.push(other.clone()),
+                    }
                 }
                 result.push(JValue::array(tuple));
             }
@@ -1197,19 +1228,24 @@ pub(crate) fn dispatch_pure_with(
                 crate::evaluator::hof_result_sequence(vec![], options)
             }
             Some(JValue::Object(obj)) => {
+                crate::evaluator::check_sequence_length(obj.len(), options)?;
                 let keys: Vec<JValue> = obj.keys().map(|k| JValue::string(k.clone())).collect();
                 crate::evaluator::hof_result_sequence(keys, options)
             }
             Some(JValue::Array(arr)) => {
+                let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
                 let mut all_keys: Vec<JValue> = Vec::new();
                 for item in arr.iter() {
                     let normalized_item = crate::evaluator::normalize_lazy(item)?;
                     if let JValue::Object(obj) = &normalized_item {
                         for key in obj.keys() {
                             crate::evaluator::check_loop_timeout(options, start_time)?;
-                            let k = JValue::string(key.clone());
-                            if !all_keys.contains(&k) {
-                                all_keys.push(k);
+                            if seen.insert(key.clone()) {
+                                crate::evaluator::check_sequence_length(
+                                    all_keys.len().saturating_add(1),
+                                    options,
+                                )?;
+                                all_keys.push(JValue::string(key.clone()));
                             }
                         }
                     }
@@ -1306,7 +1342,7 @@ pub(crate) fn dispatch_pure_with(
                     if arr.is_empty() {
                         return crate::evaluator::hof_result_sequence(vec![], options);
                     }
-                    spread_array(arr, options)
+                    spread_array(arr, options, start_time)
                 }
                 // Non-objects are returned unchanged
                 other => Ok(other.clone()),

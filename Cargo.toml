@@ -11,7 +11,7 @@ documentation = "https://docs.rs/jsonata-core"
 keywords = ["jsonata", "json", "query", "transform"]
 categories = ["parsing", "data-structures"]
 readme = "README.md"
-rust-version = "1.70"
+rust-version = "1.88"
 exclude = [
     "vendor/*",
     "tests/jsonata-js/*",

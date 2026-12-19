@@ -15,9 +15,35 @@ use crate::vm::{BytecodeProgram, Instr};
 // Compiler state
 // ---------------------------------------------------------------------------
 
+#[derive(Hash, PartialEq, Eq)]
+enum ConstKey {
+    Null,
+    Bool(bool),
+    /// Normalized IEEE-754 bits (`-0.0` canonicalized to `+0.0`).
+    Number(u64),
+    String(String),
+}
+
+impl ConstKey {
+    fn from_value(v: &JValue) -> Option<Self> {
+        match v {
+            JValue::Null => Some(ConstKey::Null),
+            JValue::Bool(b) => Some(ConstKey::Bool(*b)),
+            JValue::Number(n) if !n.is_nan() => {
+                let normalized = if *n == 0.0 { 0.0_f64 } else { *n };
+                Some(ConstKey::Number(normalized.to_bits()))
+            }
+            JValue::String(s) => Some(ConstKey::String(s.to_string())),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) struct BytecodeCompiler {
     instrs: Vec<Instr>,
     const_pool: Vec<JValue>,
+    /// Reverse index for O(1) constant deduplication.
+    const_intern: std::collections::HashMap<ConstKey, u16>,
     string_pool: Vec<String>,
     /// Reverse index for interning: string → pool index.
     string_intern: std::collections::HashMap<String, u16>,
@@ -34,6 +60,7 @@ impl BytecodeCompiler {
         BytecodeCompiler {
             instrs: Vec::with_capacity(32),
             const_pool: Vec::new(),
+            const_intern: std::collections::HashMap::new(),
             string_pool: Vec::new(),
             string_intern: std::collections::HashMap::new(),
             fallback_exprs: Vec::new(),
@@ -52,37 +79,49 @@ impl BytecodeCompiler {
         self.instrs.len()
     }
 
-    /// Intern a `JValue` constant and return its pool index.
-    fn intern_const(&mut self, v: JValue) -> u16 {
-        // Linear scan is fine for small const pools (< 256 entries typical).
-        for (i, c) in self.const_pool.iter().enumerate() {
-            if values_eq(c, &v) {
-                return i as u16;
+    /// Intern a `JValue` constant and return its pool index, or `None` if the
+    /// constant pool exceeds `u16::MAX`.
+    fn intern_const(&mut self, v: JValue) -> Option<u16> {
+        if let Some(key) = ConstKey::from_value(&v) {
+            if let Some(&idx) = self.const_intern.get(&key) {
+                return Some(idx);
             }
+            let idx = u16::try_from(self.const_pool.len()).ok()?;
+            self.const_pool.push(v);
+            self.const_intern.insert(key, idx);
+            return Some(idx);
         }
-        let idx = self.const_pool.len() as u16;
+        let idx = u16::try_from(self.const_pool.len()).ok()?;
         self.const_pool.push(v);
-        idx
+        Some(idx)
     }
 
-    /// Intern a string and return its pool index.
-    fn intern_str(&mut self, s: &str) -> u16 {
+    /// Intern a string and return its pool index, or `None` if the string pool
+    /// exceeds `u16::MAX`.
+    fn intern_str(&mut self, s: &str) -> Option<u16> {
         if let Some(&idx) = self.string_intern.get(s) {
-            return idx;
+            return Some(idx);
         }
-        let idx = self.string_pool.len() as u16;
+        let idx = u16::try_from(self.string_pool.len()).ok()?;
         self.string_pool.push(s.to_string());
         self.string_intern.insert(s.to_string(), idx);
-        idx
+        Some(idx)
     }
 
     /// Store a `CompiledExpr` in the fallback pool and return its index.
     /// Used for `EvalFallback` instructions when an expression is too complex
     /// to lower to flat bytecode directly.
-    fn add_fallback(&mut self, expr: CompiledExpr) -> u16 {
-        let idx = self.fallback_exprs.len() as u16;
+    fn add_fallback(&mut self, expr: CompiledExpr) -> Option<u16> {
+        let idx = u16::try_from(self.fallback_exprs.len()).ok()?;
         self.fallback_exprs.push(expr);
-        idx
+        Some(idx)
+    }
+
+    /// Store a sub-program and return its index.
+    fn add_sub_program(&mut self, prog: BytecodeProgram) -> Option<u16> {
+        let idx = u16::try_from(self.sub_programs.len()).ok()?;
+        self.sub_programs.push(prog);
+        Some(idx)
     }
 
     /// Emit a placeholder jump and return its index for later patching.
@@ -94,25 +133,26 @@ impl BytecodeCompiler {
 
     /// Patch the jump offset at `pos` so it targets `target`.
     /// Offset = target - (pos + 1)  (relative from instruction AFTER the jump).
-    fn patch_jump(&mut self, pos: usize, target: usize) {
-        let offset = target as isize - (pos as isize + 1);
+    fn patch_jump(&mut self, pos: usize, target: usize) -> Option<()> {
+        let offset = i32::try_from(target as isize - (pos as isize + 1)).ok()?;
         let instr = match &self.instrs[pos] {
-            Instr::Jump(_) => Instr::Jump(offset as i16),
-            Instr::JumpIfFalsy(_) => Instr::JumpIfFalsy(offset as i16),
-            Instr::JumpIfTruthy(_) => Instr::JumpIfTruthy(offset as i16),
-            Instr::JumpIfUndef(_) => Instr::JumpIfUndef(offset as i16),
+            Instr::Jump(_) => Instr::Jump(offset),
+            Instr::JumpIfFalsy(_) => Instr::JumpIfFalsy(offset),
+            Instr::JumpIfTruthy(_) => Instr::JumpIfTruthy(offset),
+            Instr::JumpIfUndef(_) => Instr::JumpIfUndef(offset),
             _ => panic!("patch_jump: not a jump instruction at {}", pos),
         };
         self.instrs[pos] = instr;
+        Some(())
     }
 
     // ── Core compilation ─────────────────────────────────────────────────
 
-    fn compile_expr(&mut self, expr: &CompiledExpr) {
+    fn compile_expr(&mut self, expr: &CompiledExpr) -> Option<()> {
         match expr {
             // ── Leaves ────────────────────────────────────────────────
             CompiledExpr::Literal(v) => {
-                let idx = self.intern_const(v.clone());
+                let idx = self.intern_const(v.clone())?;
                 self.emit(Instr::PushConst(idx));
             }
             CompiledExpr::VariableLookup(name) => {
@@ -120,7 +160,7 @@ impl BytecodeCompiler {
                     // `$` = current context
                     self.emit(Instr::PushData);
                 } else {
-                    let idx = self.intern_str(name);
+                    let idx = self.intern_str(name)?;
                     self.emit(Instr::GetVar(idx));
                 }
             }
@@ -128,27 +168,27 @@ impl BytecodeCompiler {
                 // Peephole opportunity: `PushData; GetField` → `GetDataField`
                 // We emit `PushData` then `GetField`; the peephole pass folds them.
                 self.emit(Instr::PushData);
-                let fidx = self.intern_str(field);
+                let fidx = self.intern_str(field)?;
                 self.emit(Instr::GetField(fidx));
             }
             CompiledExpr::NestedFieldLookup(outer, inner) => {
                 self.emit(Instr::PushData);
-                let oidx = self.intern_str(outer);
+                let oidx = self.intern_str(outer)?;
                 self.emit(Instr::GetField(oidx));
-                let iidx = self.intern_str(inner);
+                let iidx = self.intern_str(inner)?;
                 self.emit(Instr::GetField(iidx));
             }
             CompiledExpr::FieldPath { steps, from_dollar } => {
                 if steps.is_empty() {
                     self.emit(Instr::PushData);
-                    return;
+                    return Some(());
                 }
                 if steps.iter().all(|s| s.filter.is_none()) {
                     // Inline the chain. A bare `a.b` starts with `PushData`,
                     // which the peephole folds into `GetDataField`; `$.a.b`
                     // starts with `GetDataItemsField`, which maps over the
                     // items of an array input, the top-level one included.
-                    let first = self.intern_str(&steps[0].field);
+                    let first = self.intern_str(&steps[0].field)?;
                     if *from_dollar {
                         self.emit(Instr::GetDataItemsField(first));
                     } else {
@@ -156,35 +196,34 @@ impl BytecodeCompiler {
                         self.emit(Instr::GetField(first));
                     }
                     for step in &steps[1..] {
-                        let fidx = self.intern_str(&step.field);
+                        let fidx = self.intern_str(&step.field)?;
                         self.emit(Instr::GetField(fidx));
                     }
                 } else if steps.len() == 1 && !*from_dollar && !steps[0].run_on_nothing {
-                    // Single step with filter: `field[predicate]`
-                    // Emit: GetDataField("field") + FilterByBytecode(predicate_prog)
-                    // The predicate is compiled to its own BytecodeProgram and run per
-                    // element with a reusable stack — no per-element Vec allocation.
+                    // Single step with filter: `field[predicate]`.
+                    // Fused into one instruction so non-outer_wrapper arrays
+                    // filter per item rather than flattening before filtering.
                     let step = &steps[0];
-                    let fidx = self.intern_str(&step.field);
-                    self.emit(Instr::GetDataField(fidx));
+                    let fidx = self.intern_str(&step.field)?;
                     if let Some(filter) = &step.filter {
-                        let sub_bc = BytecodeCompiler::compile(filter);
-                        let sidx = self.sub_programs.len() as u16;
-                        self.sub_programs.push(sub_bc);
-                        self.emit(Instr::FilterByBytecode(sidx));
+                        let sub_bc = BytecodeCompiler::compile(filter)?;
+                        let sidx = self.add_sub_program(sub_bc)?;
+                        self.emit(Instr::FilterByBytecode(fidx, sidx));
+                    } else {
+                        self.emit(Instr::GetDataField(fidx));
                     }
                 } else {
                     // Multi-step filtered path: delegate to eval_compiled, which
                     // applies each filter per input item.
-                    let idx = self.add_fallback(expr.clone());
+                    let idx = self.add_fallback(expr.clone())?;
                     self.emit(Instr::EvalFallback(idx));
                 }
             }
 
             // ── Arithmetic ───────────────────────────────────────────
             CompiledExpr::Arithmetic { op, lhs, rhs } => {
-                self.compile_expr(lhs);
-                self.compile_expr(rhs);
+                self.compile_expr(lhs)?;
+                self.compile_expr(rhs)?;
                 let instr = match op {
                     CompiledArithOp::Add => Instr::Add,
                     CompiledArithOp::Sub => Instr::Sub,
@@ -197,8 +236,8 @@ impl BytecodeCompiler {
 
             // ── Comparison ───────────────────────────────────────────
             CompiledExpr::Compare { op, lhs, rhs } => {
-                self.compile_expr(lhs);
-                self.compile_expr(rhs);
+                self.compile_expr(lhs)?;
+                self.compile_expr(rhs)?;
                 let instr = match op {
                     CompiledCmp::Eq => Instr::CmpEq,
                     CompiledCmp::Ne => Instr::CmpNe,
@@ -217,53 +256,53 @@ impl BytecodeCompiler {
             // Result is always Bool, matching eval_compiled_inner semantics.
             CompiledExpr::And(lhs, rhs) => {
                 // compile lhs; if falsy → false; else compile rhs; result = Bool(truthy(rhs))
-                self.compile_expr(lhs);
+                self.compile_expr(lhs)?;
                 let jump_to_false = self.emit_jump_placeholder(Instr::JumpIfFalsy(0));
-                self.compile_expr(rhs);
+                self.compile_expr(rhs)?;
                 let jump_to_false2 = self.emit_jump_placeholder(Instr::JumpIfFalsy(0));
                 // both truthy → true
-                let true_idx = self.intern_const(JValue::Bool(true));
+                let true_idx = self.intern_const(JValue::Bool(true))?;
                 self.emit(Instr::PushConst(true_idx));
                 let jump_to_end = self.emit_jump_placeholder(Instr::Jump(0));
                 // false label
                 let false_label = self.here();
-                self.patch_jump(jump_to_false, false_label);
-                self.patch_jump(jump_to_false2, false_label);
-                let false_idx = self.intern_const(JValue::Bool(false));
+                self.patch_jump(jump_to_false, false_label)?;
+                self.patch_jump(jump_to_false2, false_label)?;
+                let false_idx = self.intern_const(JValue::Bool(false))?;
                 self.emit(Instr::PushConst(false_idx));
                 let end_label = self.here();
-                self.patch_jump(jump_to_end, end_label);
+                self.patch_jump(jump_to_end, end_label)?;
             }
             CompiledExpr::Or(lhs, rhs) => {
                 // compile lhs; if truthy → true; else compile rhs; result = Bool(truthy(rhs))
-                self.compile_expr(lhs);
+                self.compile_expr(lhs)?;
                 let jump_to_true = self.emit_jump_placeholder(Instr::JumpIfTruthy(0));
-                self.compile_expr(rhs);
+                self.compile_expr(rhs)?;
                 let jump_to_true2 = self.emit_jump_placeholder(Instr::JumpIfTruthy(0));
                 // both falsy → false
-                let false_idx = self.intern_const(JValue::Bool(false));
+                let false_idx = self.intern_const(JValue::Bool(false))?;
                 self.emit(Instr::PushConst(false_idx));
                 let jump_to_end = self.emit_jump_placeholder(Instr::Jump(0));
                 // true label
                 let true_label = self.here();
-                self.patch_jump(jump_to_true, true_label);
-                self.patch_jump(jump_to_true2, true_label);
-                let true_idx = self.intern_const(JValue::Bool(true));
+                self.patch_jump(jump_to_true, true_label)?;
+                self.patch_jump(jump_to_true2, true_label)?;
+                let true_idx = self.intern_const(JValue::Bool(true))?;
                 self.emit(Instr::PushConst(true_idx));
                 let end_label = self.here();
-                self.patch_jump(jump_to_end, end_label);
+                self.patch_jump(jump_to_end, end_label)?;
             }
             CompiledExpr::Not(inner) => {
-                self.compile_expr(inner);
+                self.compile_expr(inner)?;
                 self.emit(Instr::Not);
             }
             CompiledExpr::Negate(inner) => {
-                self.compile_expr(inner);
+                self.compile_expr(inner)?;
                 self.emit(Instr::Negate);
             }
             CompiledExpr::Concat(lhs, rhs) => {
-                self.compile_expr(lhs);
-                self.compile_expr(rhs);
+                self.compile_expr(lhs)?;
+                self.compile_expr(rhs)?;
                 self.emit(Instr::Concat);
             }
             // A template appends each part to one buffer, cast before the next
@@ -271,7 +310,7 @@ impl BytecodeCompiler {
             // `Concat` per part would copy the text so far each time, which
             // is quadratic in the number of parts.
             CompiledExpr::Template(_) => {
-                let idx = self.add_fallback(expr.clone());
+                let idx = self.add_fallback(expr.clone())?;
                 self.emit(Instr::EvalFallback(idx));
             }
 
@@ -282,41 +321,41 @@ impl BytecodeCompiler {
                 else_expr,
             } => {
                 // emit condition
-                self.compile_expr(condition);
+                self.compile_expr(condition)?;
                 // JumpIfFalsy → else branch
                 let jump_to_else = self.emit_jump_placeholder(Instr::JumpIfFalsy(0));
                 // then branch
-                self.compile_expr(then_expr);
+                self.compile_expr(then_expr)?;
                 // Jump past else
                 let jump_past_else = self.emit_jump_placeholder(Instr::Jump(0));
                 // else label
                 let else_label = self.here();
-                self.patch_jump(jump_to_else, else_label);
+                self.patch_jump(jump_to_else, else_label)?;
                 // else branch (or Undefined if None)
                 if let Some(e) = else_expr {
-                    self.compile_expr(e);
+                    self.compile_expr(e)?;
                 } else {
                     self.emit(Instr::PushUndefined);
                 }
                 let end_label = self.here();
-                self.patch_jump(jump_past_else, end_label);
+                self.patch_jump(jump_past_else, end_label)?;
             }
 
             // ── Coalesce ─────────────────────────────────────────────
             CompiledExpr::Coalesce(lhs, rhs) => {
                 // Emit lhs
-                self.compile_expr(lhs);
+                self.compile_expr(lhs)?;
                 // JumpIfUndef peeks: if lhs is Undefined, jump to rhs block
                 let jump_to_rhs = self.emit_jump_placeholder(Instr::JumpIfUndef(0));
                 // lhs is defined: jump past rhs
                 let jump_to_end = self.emit_jump_placeholder(Instr::Jump(0));
                 // rhs label: pop the Undefined (JumpIfUndef peeked, didn't pop)
                 let rhs_label = self.here();
-                self.patch_jump(jump_to_rhs, rhs_label);
+                self.patch_jump(jump_to_rhs, rhs_label)?;
                 self.emit(Instr::Pop);
-                self.compile_expr(rhs);
+                self.compile_expr(rhs)?;
                 let end_label = self.here();
-                self.patch_jump(jump_to_end, end_label);
+                self.patch_jump(jump_to_end, end_label)?;
             }
 
             // ── Collections ──────────────────────────────────────────
@@ -328,13 +367,14 @@ impl BytecodeCompiler {
                 // For is_nested=true elements, fall back to eval_compiled.
                 let all_flat = elems.iter().all(|(_, is_nested)| !is_nested);
                 if all_flat {
+                    let count = u16::try_from(elems.len()).ok()?;
                     for (elem, _) in elems {
-                        self.compile_expr(elem);
+                        self.compile_expr(elem)?;
                     }
-                    self.emit(Instr::MakeArray(elems.len() as u16));
+                    self.emit(Instr::MakeArray(count));
                 } else {
                     // Mixed/nested: use eval_compiled fallback for correctness
-                    let idx = self.add_fallback(expr.clone());
+                    let idx = self.add_fallback(expr.clone())?;
                     self.emit(Instr::EvalFallback(idx));
                 }
             }
@@ -342,16 +382,16 @@ impl BytecodeCompiler {
                 // The values run over the constructor's context, which is
                 // not the input when that is an array (`object_context`), so
                 // the body is a program of its own.
+                let count = u16::try_from(pairs.len()).ok()?;
                 let mut body = BytecodeCompiler::new();
                 for (key, val_expr) in pairs {
-                    let kidx = body.intern_const(JValue::string(key.clone()));
+                    let kidx = body.intern_const(JValue::string(key.clone()))?;
                     body.emit(Instr::PushConst(kidx));
-                    body.compile_expr(val_expr);
+                    body.compile_expr(val_expr)?;
                 }
-                body.emit(Instr::MakeObject(pairs.len() as u16));
+                body.emit(Instr::MakeObject(count));
                 body.emit(Instr::Return);
-                let sidx = self.sub_programs.len() as u16;
-                self.sub_programs.push(body.finish());
+                let sidx = self.add_sub_program(body.finish()?)?;
                 self.emit(Instr::ConstructObject(sidx));
             }
 
@@ -360,25 +400,28 @@ impl BytecodeCompiler {
                 let n = exprs.len();
                 if n == 0 {
                     self.emit(Instr::PushUndefined);
-                    return;
+                    return Some(());
                 }
-                for e in exprs {
-                    self.compile_expr(e);
-                }
-                if n > 1 {
-                    self.emit(Instr::BlockEnd(n as u16));
+                for (i, e) in exprs.iter().enumerate() {
+                    self.compile_expr(e)?;
+                    if i + 1 < n {
+                        // Discard intermediate block values immediately instead
+                        // of retaining them on the operand stack until BlockEnd.
+                        self.emit(Instr::Pop);
+                    }
                 }
             }
 
             // ── Builtin call ─────────────────────────────────────────
             CompiledExpr::BuiltinCall { name, args } => {
+                let arg_count = u8::try_from(args.len()).ok()?;
                 for arg in args {
-                    self.compile_expr(arg);
+                    self.compile_expr(arg)?;
                 }
-                let nidx = self.intern_str(name);
+                let nidx = self.intern_str(name)?;
                 self.emit(Instr::CallBuiltin {
                     name_idx: nidx,
-                    arg_count: args.len() as u8,
+                    arg_count,
                 });
             }
 
@@ -390,35 +433,34 @@ impl BytecodeCompiler {
             CompiledExpr::MapCall { .. }
             | CompiledExpr::FilterCall { .. }
             | CompiledExpr::ReduceCall { .. } => {
-                let idx = self.add_fallback(expr.clone());
+                let idx = self.add_fallback(expr.clone())?;
                 self.emit(Instr::EvalFallback(idx));
             }
         }
+        Some(())
     }
 
     // ── Public interface ─────────────────────────────────────────────────
 
     /// Compile a `CompiledExpr` tree into a `BytecodeProgram`.
-    /// Applies peephole optimization before returning.
-    pub(crate) fn compile(expr: &CompiledExpr) -> BytecodeProgram {
+    /// Returns `None` if any pool or jump offset overflows its encoding,
+    /// allowing the caller to fall back cleanly to the tree-walking evaluator.
+    pub(crate) fn compile(expr: &CompiledExpr) -> Option<BytecodeProgram> {
         let mut c = BytecodeCompiler::new();
-        c.compile_expr(expr);
+        c.compile_expr(expr)?;
         c.emit(Instr::Return);
         c.finish()
     }
 
     /// The program compiled so far, peephole-optimized.
-    fn finish(self) -> BytecodeProgram {
-        let c = self;
-        let prog = BytecodeProgram {
-            shape_cache: BytecodeProgram::alloc_shape_cache(c.instrs.len()),
-            instrs: c.instrs,
-            const_pool: c.const_pool,
-            string_pool: c.string_pool,
-            fallback_exprs: c.fallback_exprs,
-            sub_programs: c.sub_programs,
-        };
-        peephole(prog)
+    fn finish(self) -> Option<BytecodeProgram> {
+        peephole(
+            self.instrs,
+            self.const_pool,
+            self.string_pool,
+            self.fallback_exprs,
+            self.sub_programs,
+        )
     }
 }
 
@@ -426,23 +468,19 @@ impl BytecodeCompiler {
 // Peephole optimizations
 // ---------------------------------------------------------------------------
 
-/// Single-pass peephole optimizer on a `BytecodeProgram`.
+/// Single-pass peephole optimizer producing a `BytecodeProgram`.
 ///
-/// Rules applied:
+/// Rules applied (only semantics-preserving local rewrites):
 /// - `PushData; GetField(x)` → `GetDataField(x)`
 /// - `GetVar(v); GetField(f)` → `GetVarField { v, f }`
-/// - `Not; Not` → remove both (double negation)
-/// - `JumpIfFalsy(0)` or `Jump(0)` → remove (no-op jumps)
-pub(crate) fn peephole(prog: BytecodeProgram) -> BytecodeProgram {
-    let BytecodeProgram {
-        instrs,
-        const_pool,
-        string_pool,
-        fallback_exprs,
-        sub_programs,
-        ..
-    } = prog;
-
+/// - `Jump(0)` → remove (no-op unconditional jump)
+fn peephole(
+    instrs: Vec<Instr>,
+    const_pool: Vec<JValue>,
+    string_pool: Vec<String>,
+    fallback_exprs: Vec<CompiledExpr>,
+    sub_programs: Vec<BytecodeProgram>,
+) -> Option<BytecodeProgram> {
     let n = instrs.len();
     let mut out: Vec<Instr> = Vec::with_capacity(n);
 
@@ -469,15 +507,10 @@ pub(crate) fn peephole(prog: BytecodeProgram) -> BytecodeProgram {
                     new_ip += 1;
                     i += 2;
                 }
-                // Not + Not → removed (both old instrs map to the next instruction)
-                (Instr::Not, Some(Instr::Not)) => {
-                    remap[i] = new_ip; // points to whatever comes after
-                    remap[i + 1] = new_ip;
-                    // new_ip NOT incremented
-                    i += 2;
-                }
-                // No-op jumps (single instr removed)
-                (Instr::JumpIfFalsy(0) | Instr::JumpIfTruthy(0) | Instr::Jump(0), _) => {
+                // No-op unconditional jump (single instr removed).
+                // Note: JumpIfFalsy(0) and JumpIfTruthy(0) pop TOS and validate
+                // compiled_boolean, so they are NOT no-ops.
+                (Instr::Jump(0), _) => {
                     remap[i] = new_ip;
                     // new_ip NOT incremented
                     i += 1;
@@ -511,13 +544,8 @@ pub(crate) fn peephole(prog: BytecodeProgram) -> BytecodeProgram {
                 i += 2;
                 continue;
             }
-            // Not + Not → skip both
-            (Instr::Not, Some(Instr::Not)) => {
-                i += 2;
-                continue;
-            }
-            // No-op jumps
-            (Instr::JumpIfFalsy(0) | Instr::JumpIfTruthy(0) | Instr::Jump(0), _) => {
+            // No-op unconditional jump
+            (Instr::Jump(0), _) => {
                 i += 1;
                 continue;
             }
@@ -525,31 +553,16 @@ pub(crate) fn peephole(prog: BytecodeProgram) -> BytecodeProgram {
         }
 
         // For jump instructions: remap the target using the remap table.
+        let remap_offset = |i: usize, off: i32, new_src: usize| -> Option<i32> {
+            let old_target = usize::try_from(i as isize + 1 + off as isize).ok()?;
+            let new_target = *remap.get(old_target.min(n))?;
+            i32::try_from(new_target as isize - new_src as isize - 1).ok()
+        };
         let patched = match &instrs[i] {
-            Instr::Jump(off) => {
-                let old_target = (i as isize + 1 + *off as isize) as usize;
-                let new_target = remap[old_target.min(n)];
-                let new_src = out.len();
-                Instr::Jump((new_target as isize - new_src as isize - 1) as i16)
-            }
-            Instr::JumpIfFalsy(off) => {
-                let old_target = (i as isize + 1 + *off as isize) as usize;
-                let new_target = remap[old_target.min(n)];
-                let new_src = out.len();
-                Instr::JumpIfFalsy((new_target as isize - new_src as isize - 1) as i16)
-            }
-            Instr::JumpIfTruthy(off) => {
-                let old_target = (i as isize + 1 + *off as isize) as usize;
-                let new_target = remap[old_target.min(n)];
-                let new_src = out.len();
-                Instr::JumpIfTruthy((new_target as isize - new_src as isize - 1) as i16)
-            }
-            Instr::JumpIfUndef(off) => {
-                let old_target = (i as isize + 1 + *off as isize) as usize;
-                let new_target = remap[old_target.min(n)];
-                let new_src = out.len();
-                Instr::JumpIfUndef((new_target as isize - new_src as isize - 1) as i16)
-            }
+            Instr::Jump(off) => Instr::Jump(remap_offset(i, *off, out.len())?),
+            Instr::JumpIfFalsy(off) => Instr::JumpIfFalsy(remap_offset(i, *off, out.len())?),
+            Instr::JumpIfTruthy(off) => Instr::JumpIfTruthy(remap_offset(i, *off, out.len())?),
+            Instr::JumpIfUndef(off) => Instr::JumpIfUndef(remap_offset(i, *off, out.len())?),
             other => other.clone(),
         };
         out.push(patched);
@@ -557,28 +570,12 @@ pub(crate) fn peephole(prog: BytecodeProgram) -> BytecodeProgram {
     }
 
     let shape_cache = BytecodeProgram::alloc_shape_cache(out.len());
-    BytecodeProgram {
+    Some(BytecodeProgram {
         instrs: out,
         const_pool,
         string_pool,
         shape_cache,
         fallback_exprs,
         sub_programs,
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/// Structural equality for constant pool deduplication.
-/// Covers only the literal types that appear in `CompiledExpr::Literal`.
-fn values_eq(a: &JValue, b: &JValue) -> bool {
-    match (a, b) {
-        (JValue::Null, JValue::Null) => true,
-        (JValue::Bool(x), JValue::Bool(y)) => x == y,
-        (JValue::Number(x), JValue::Number(y)) => x == y,
-        (JValue::String(x), JValue::String(y)) => x == y,
-        _ => false,
-    }
+    })
 }

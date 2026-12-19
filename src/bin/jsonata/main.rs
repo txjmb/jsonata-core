@@ -46,7 +46,7 @@ pub(crate) struct Cli {
     #[arg(value_name = "EXPRESSION_OR_FILE")]
     pub(crate) positional1: Option<String>,
 
-    /// The input data file (used only when --from-file supplies the expression)
+    /// The input data file (when the expression is supplied inline)
     #[arg(value_name = "FILE")]
     pub(crate) positional2: Option<String>,
 }
@@ -108,7 +108,10 @@ fn run(cli: Cli) -> ExitCode {
     let ast = match parser::parse(&expression) {
         Ok(ast) => ast,
         Err(e) => {
-            eprintln!("{}", e.display_message());
+            eprintln!(
+                "{}",
+                jsonata_core::surrogate::escape_lone_surrogates(&e.display_message())
+            );
             return ExitCode::from(1);
         }
     };
@@ -145,13 +148,26 @@ fn run(cli: Cli) -> ExitCode {
     print_result(&result, cli.compact, cli.raw_output)
 }
 
+fn write_stdout_line(line: &str) -> ExitCode {
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    match writeln!(stdout, "{}", line) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: could not write output: {}", e);
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn print_result(result: &JValue, compact: bool, raw_output: bool) -> ExitCode {
     if raw_output {
         if let JValue::String(s) = result {
             // An unpaired surrogate has no UTF-8 form: print it as U+FFFD,
             // as Node does.
-            println!("{}", jsonata_core::surrogate::replace_lone_surrogates(s));
-            return ExitCode::SUCCESS;
+            let line = jsonata_core::surrogate::replace_lone_surrogates(s);
+            return write_stdout_line(&line);
         }
     }
 
@@ -162,10 +178,7 @@ fn print_result(result: &JValue, compact: bool, raw_output: bool) -> ExitCode {
     };
 
     match text {
-        Ok(s) => {
-            println!("{}", s);
-            ExitCode::SUCCESS
-        }
+        Ok(s) => write_stdout_line(&s),
         Err(e) => {
             eprintln!("error: could not serialize result: {}", e);
             ExitCode::from(1)

@@ -78,6 +78,7 @@ impl ParamType {
     pub fn matches(&self, value: &JValue) -> bool {
         match (self, value) {
             (ParamType::Any, _) => true,
+            (ParamType::Json, v) => !v.is_function() && !v.is_undefined(),
             (ParamType::Null, JValue::Null) => true,
             (ParamType::String, JValue::String(_)) => true,
             (ParamType::Number, JValue::Number(_)) => true,
@@ -86,7 +87,8 @@ impl ParamType {
             #[cfg(feature = "python")]
             (ParamType::Object, JValue::LazyPyDict(_)) => true,
             (ParamType::Function(_), JValue::Lambda { .. })
-            | (ParamType::Function(_), JValue::Builtin { .. }) => true,
+            | (ParamType::Function(_), JValue::Builtin { .. })
+            | (ParamType::Function(_), JValue::Regex { .. }) => true,
             (ParamType::Array(elem_type), JValue::Array(arr)) => {
                 if let Some(expected_elem) = elem_type {
                     // Check all elements match the expected type
@@ -470,14 +472,15 @@ impl Signature {
     }
 
     /// Find the separator colon that divides params from return type,
-    /// skipping over colons that are inside nested angle brackets
+    /// skipping over colons that are inside nested angle brackets.
+    /// Returns a UTF-8 byte offset into `s`.
     fn find_separator_colon(s: &str) -> Option<usize> {
         let mut depth = 0;
-        for (i, c) in s.chars().enumerate() {
+        for (byte_idx, c) in s.char_indices() {
             match c {
                 '<' => depth += 1,
                 '>' => depth -= 1,
-                ':' if depth == 0 => return Some(i),
+                ':' if depth == 0 => return Some(byte_idx),
                 _ => {}
             }
         }
@@ -490,7 +493,7 @@ impl Signature {
         let mut chars = param_str.chars().peekable();
 
         while chars.peek().is_some() {
-            let param_type = Self::parse_type_chars(&mut chars)?;
+            let param_type = Self::parse_type_chars(&mut chars, 0)?;
             let mut regex = Parameter::base_regex(&param_type);
             let mut context = false;
             let mut context_regex = None;
@@ -537,10 +540,18 @@ impl Signature {
         Ok(params)
     }
 
-    /// Parse a type from characters
+    /// Parse a type from characters, bounding nested `a<...>` recursion depth.
     fn parse_type_chars(
         chars: &mut std::iter::Peekable<std::str::Chars>,
+        depth: usize,
     ) -> Result<ParamType, SignatureError> {
+        const MAX_SIGNATURE_DEPTH: usize = 64;
+        if depth >= MAX_SIGNATURE_DEPTH {
+            return Err(SignatureError::InvalidSignature(
+                "Signature type nesting limit exceeded".to_string(),
+            ));
+        }
+
         // Check for union type: (ns) or (nsb)
         if chars.peek() == Some(&'(') {
             chars.next(); // consume '('
@@ -602,7 +613,7 @@ impl Signature {
             match param_type {
                 ParamType::Array(_) => {
                     chars.next(); // consume '<'
-                    let elem_type = Self::parse_type_chars(chars)?;
+                    let elem_type = Self::parse_type_chars(chars, depth + 1)?;
 
                     if chars.next() != Some('>') {
                         return Err(SignatureError::InvalidSignature(
@@ -657,7 +668,7 @@ impl Signature {
     /// Parse a type from string
     fn parse_type(type_str: &str) -> Result<ParamType, SignatureError> {
         let mut chars = type_str.chars().peekable();
-        Self::parse_type_chars(&mut chars)
+        Self::parse_type_chars(&mut chars, 0)
     }
 
     /// Validate argument count

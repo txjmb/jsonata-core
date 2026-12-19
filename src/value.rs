@@ -368,7 +368,7 @@ impl JMap {
                 let at = self
                     .0
                     .keys()
-                    .position(|other| array_index(other).map_or(true, |other| other > index))
+                    .position(|other| array_index(other).is_none_or(|other| other > index))
                     .unwrap_or(self.0.len());
                 self.0.shift_insert(at, key, value);
             }
@@ -713,14 +713,7 @@ impl JValue {
     #[inline]
     pub fn as_i64(&self) -> Option<i64> {
         match self {
-            JValue::Number(n) => {
-                let f = *n;
-                if f.fract() == 0.0 && f >= i64::MIN as f64 && f <= i64::MAX as f64 {
-                    Some(f as i64)
-                } else {
-                    None
-                }
-            }
+            JValue::Number(n) => f64_to_exact_i64(*n),
             _ => None,
         }
     }
@@ -1108,6 +1101,20 @@ impl PartialEq for JValue {
     }
 }
 
+/// Convert an `f64` to an `i64` only when it is a finite whole number that
+/// fits in `i64` without saturation. Note that `i64::MAX as f64` rounds UP to
+/// `2^63` (`9223372036854775808.0`), so the upper bound must be strict `<`
+/// (`< (1u64 << 63) as f64`); `i64::MIN as f64` (`-2^63`) is exact.
+#[inline]
+pub(crate) fn f64_to_exact_i64(f: f64) -> Option<i64> {
+    const I64_MAX_PLUS_ONE: f64 = (1u64 << 63) as f64; // 9223372036854775808.0
+    if f.is_finite() && f.fract() == 0.0 && f >= i64::MIN as f64 && f < I64_MAX_PLUS_ONE {
+        Some(f as i64)
+    } else {
+        None
+    }
+}
+
 // ── Display ──────────────────────────────────────────────────────────────────
 
 impl fmt::Display for JValue {
@@ -1118,7 +1125,7 @@ impl fmt::Display for JValue {
             JValue::Bool(b) => write!(f, "{}", b),
             JValue::Number(n) => format_number(*n, f),
             JValue::String(s) => write!(f, "\"{}\"", escape_json_string(s)),
-            JValue::Array(arr) => {
+            JValue::Array(arr) => with_stack(|| {
                 write!(f, "[")?;
                 for (i, v) in arr.iter().enumerate() {
                     if i > 0 {
@@ -1127,8 +1134,8 @@ impl fmt::Display for JValue {
                     write!(f, "{}", v)?;
                 }
                 write!(f, "]")
-            }
-            JValue::Object(map) => {
+            }),
+            JValue::Object(map) => with_stack(|| {
                 write!(f, "{{")?;
                 for (i, (k, v)) in map.iter().enumerate() {
                     if i > 0 {
@@ -1137,15 +1144,15 @@ impl fmt::Display for JValue {
                     write!(f, "\"{}\":{}", escape_json_string(k), v)?;
                 }
                 write!(f, "}}")
-            }
+            }),
             JValue::Lambda(_) => write!(f, "\"<lambda>\""),
             JValue::Builtin { name } => write!(f, "\"<builtin:{}>\"", name),
             JValue::Regex { pattern, flags } => write!(f, "\"<regex:/{}/{}>\"", pattern, flags),
             #[cfg(feature = "python")]
-            JValue::LazyPyDict(lazy) => match lazy.to_object() {
+            JValue::LazyPyDict(lazy) => with_stack(|| match lazy.to_object() {
                 Ok(map) => write!(f, "{}", JValue::Object(map)),
                 Err(_) => write!(f, "{{}}"),
-            },
+            }),
         }
     }
 }
@@ -1220,8 +1227,8 @@ impl Serialize for JValue {
             JValue::Number(n) => {
                 if n.is_nan() || n.is_infinite() {
                     serializer.serialize_none()
-                } else if n.fract() == 0.0 && *n >= i64::MIN as f64 && *n <= i64::MAX as f64 {
-                    serializer.serialize_i64(*n as i64)
+                } else if let Some(i) = f64_to_exact_i64(*n) {
+                    serializer.serialize_i64(i)
                 } else {
                     serializer.serialize_f64(*n)
                 }
@@ -1247,7 +1254,7 @@ impl Serialize for JValue {
                 serializer.serialize_str("")
             }
             #[cfg(feature = "python")]
-            JValue::LazyPyDict(lazy) => match lazy.to_object() {
+            JValue::LazyPyDict(lazy) => with_stack(|| match lazy.to_object() {
                 Ok(map) => {
                     let mut m = serializer.serialize_map(Some(map.len()))?;
                     for (k, v) in map.iter() {
@@ -1256,7 +1263,7 @@ impl Serialize for JValue {
                     m.end()
                 }
                 Err(e) => Err(serde::ser::Error::custom(e.0)),
-            },
+            }),
         }
     }
 }
@@ -1376,21 +1383,43 @@ impl JValue {
     pub fn from_json_str(s: &str) -> Result<JValue, serde_json::Error> {
         #[cfg(feature = "simd")]
         {
+            /// Maximum scratch byte buffer capacity retained in thread-local
+            /// storage between parses. Payloads larger than this release their
+            /// buffers immediately after parsing so a single large document
+            /// cannot permanently pin memory on long-lived worker threads.
+            const MAX_RETAINED_SCRATCH_BYTES: usize = 4 * 1024 * 1024;
+
             thread_local! {
                 static SCRATCH: std::cell::RefCell<(Vec<u8>, simd_json::Buffers)> =
                     std::cell::RefCell::new((Vec::new(), simd_json::Buffers::new(0)));
             }
 
             let result = SCRATCH.with(|scratch| {
-                let (bytes, buffers) = &mut *scratch.borrow_mut();
-                bytes.clear();
-                bytes.extend_from_slice(s.as_bytes());
+                struct ScratchCapGuard<'a>(&'a mut (Vec<u8>, simd_json::Buffers));
+                impl Drop for ScratchCapGuard<'_> {
+                    fn drop(&mut self) {
+                        if self.0 .0.capacity() > MAX_RETAINED_SCRATCH_BYTES {
+                            self.0 .0 = Vec::new();
+                            self.0 .1 = simd_json::Buffers::new(0);
+                        } else {
+                            self.0 .0.clear();
+                        }
+                    }
+                }
+
+                let mut borrow = scratch.borrow_mut();
+                let guard = ScratchCapGuard(&mut borrow);
+                guard.0 .0.clear();
+                guard.0 .0.extend_from_slice(s.as_bytes());
+                let (bytes, buffers) = (&mut guard.0 .0, &mut guard.0 .1);
                 simd_json::serde::from_slice_with_buffers::<JValue>(bytes, buffers)
             });
             if let Ok(value) = result {
                 return Ok(value);
             }
-            // Fall back to serde_json if simd-json fails (e.g., unsupported CPU)
+            // Fall back to serde_json if simd-json fails (producing a standard
+            // serde_json::Error with line/column diagnostics and handling any
+            // simd-json edge cases).
         }
         serde_json::from_str(s)
     }
@@ -1405,7 +1434,7 @@ impl From<serde_json::Value> for JValue {
             serde_json::Value::Bool(b) => JValue::Bool(b),
             serde_json::Value::Number(n) => JValue::Number(n.as_f64().unwrap_or(0.0)),
             serde_json::Value::String(s) => JValue::String(s.into()),
-            serde_json::Value::Array(arr) => {
+            serde_json::Value::Array(arr) => with_stack(|| {
                 let mut flat = true;
                 let items = arr
                     .into_iter()
@@ -1415,12 +1444,12 @@ impl From<serde_json::Value> for JValue {
                     })
                     .collect();
                 JValue::Array(JArray::new_flat(items, flat))
-            }
-            serde_json::Value::Object(map) => {
+            }),
+            serde_json::Value::Object(map) => with_stack(|| {
                 let m: IndexMap<String, JValue> =
                     map.into_iter().map(|(k, v)| (k, JValue::from(v))).collect();
                 JValue::object(m)
-            }
+            }),
         }
     }
 }
@@ -1440,21 +1469,21 @@ impl From<&JValue> for serde_json::Value {
                 }
             }
             JValue::String(s) => serde_json::Value::String(s.to_string()),
-            JValue::Array(arr) => {
+            JValue::Array(arr) => with_stack(|| {
                 serde_json::Value::Array(arr.iter().map(serde_json::Value::from).collect())
-            }
-            JValue::Object(map) => {
+            }),
+            JValue::Object(map) => with_stack(|| {
                 let m: serde_json::Map<String, serde_json::Value> = map
                     .iter()
                     .map(|(k, v)| (k.clone(), serde_json::Value::from(v)))
                     .collect();
                 serde_json::Value::Object(m)
-            }
+            }),
             JValue::Lambda { .. } | JValue::Builtin { .. } | JValue::Regex { .. } => {
                 serde_json::Value::Null
             }
             #[cfg(feature = "python")]
-            JValue::LazyPyDict(lazy) => match lazy.to_object() {
+            JValue::LazyPyDict(lazy) => with_stack(|| match lazy.to_object() {
                 Ok(map) => {
                     let m: serde_json::Map<String, serde_json::Value> = map
                         .iter()
@@ -1463,7 +1492,7 @@ impl From<&JValue> for serde_json::Value {
                     serde_json::Value::Object(m)
                 }
                 Err(_) => serde_json::Value::Object(serde_json::Map::new()),
-            },
+            }),
         }
     }
 }
@@ -1887,15 +1916,16 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(|| {
-                for depth in [128, 1000, 1024, 1025, 100_000] {
+                for depth in [127, 128, 1000, 1024, 1025, 100_000] {
                     let arrays = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
                     let objects = format!("{}1{}", r#"{"a":"#.repeat(depth), "}".repeat(depth));
                     for text in [arrays, objects] {
                         let parsed = JValue::from_json_str(&text);
-                        // Both parsers accept 128 levels; past simd-json's
-                        // 1024 both refuse, with an error rather than a crash.
+                        // Both parsers accept 127 nested containers + leaf
+                        // (serde_json rejects depth 128 objects at its 128 limit);
+                        // past simd-json's 1024 both refuse with an error rather than a crash.
                         match depth {
-                            128 => assert!(parsed.is_ok()),
+                            127 => assert!(parsed.is_ok()),
                             d if d > 1024 => assert!(parsed.is_err()),
                             _ => {}
                         }
@@ -1935,5 +1965,22 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    #[test]
+    fn test_i64_max_f64_boundary_does_not_saturate() {
+        let two_pow_63 = (1u64 << 63) as f64; // 9223372036854775808.0
+        assert_eq!(JValue::Number(two_pow_63).as_i64(), None);
+        let serialized = JValue::Number(two_pow_63).to_json_string().unwrap();
+        assert_ne!(serialized, "9223372036854775807");
+
+        // Largest representable f64 strictly below 2^63 fits in i64 exactly.
+        let largest_exact_i64_f64 = 9223372036854774784.0_f64;
+        assert_eq!(
+            JValue::Number(largest_exact_i64_f64).as_i64(),
+            Some(9223372036854774784)
+        );
+        // i64::MIN (-2^63) is exact in f64.
+        assert_eq!(JValue::Number(i64::MIN as f64).as_i64(), Some(i64::MIN));
     }
 }

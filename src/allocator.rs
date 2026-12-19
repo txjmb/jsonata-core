@@ -44,7 +44,7 @@ pub struct SmallAlignMiMalloc;
 /// multiple of it (Rust type layouts always are).
 #[inline]
 fn mi_malloc_fits(align: usize, size: usize) -> bool {
-    align <= MI_MALLOC_ALIGN && size >= align && size % align == 0
+    align <= MI_MALLOC_ALIGN && size >= align && size.is_multiple_of(align)
 }
 
 // SAFETY: every method returns memory from mimalloc that satisfies `layout`.

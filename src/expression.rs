@@ -59,7 +59,7 @@ pub(crate) fn run_compiled(
     if !force_tree_walker() {
         let bytecode = bytecode.get_or_init(|| {
             evaluator::try_compile_expr(ast)
-                .map(|ce| crate::compiler::BytecodeCompiler::compile(&ce))
+                .and_then(|ce| crate::compiler::BytecodeCompiler::compile(&ce))
         });
         if let Some(bc) = bytecode {
             return crate::vm::Vm::with_options(bc, options).run(data, None);

@@ -190,7 +190,8 @@ pub mod _bench {
     /// the top level). In that case, fall back to `Evaluator::new().evaluate()`.
     pub fn compile(ast: &AstNode) -> Option<CompiledProgram> {
         crate::evaluator::try_compile_expr(ast)
-            .map(|ce| CompiledProgram(crate::compiler::BytecodeCompiler::compile(&ce)))
+            .and_then(|ce| crate::compiler::BytecodeCompiler::compile(&ce))
+            .map(CompiledProgram)
     }
 
     /// Execute a compiled program against `data`.
@@ -409,18 +410,8 @@ impl JsonataExpression {
             )));
         }
         // Validate the collision rule now (fail at register-time, not evaluate-time)
-        // by exercising the same core registration on a throwaway evaluator.
-        let mut probe = evaluator::Evaluator::new();
-        probe
-            .register_fn(
-                name.clone(),
-                pyhost::PyHostFn {
-                    func: func.clone_ref(py),
-                    arity: None,
-                    entry: None,
-                },
-            )
-            .map_err(evaluator_error_to_py)?;
+        // directly against the static built-in tables without allocating an Evaluator.
+        evaluator::validate_host_fn_name(&name, false).map_err(evaluator_error_to_py)?;
         self.host_fns.retain(|r| r.name != name);
         let arity = pyhost::python_arity(func.bind(py));
         self.host_fns.push(HostFnReg {
@@ -442,17 +433,7 @@ impl JsonataExpression {
                 "host function '{name}' must be callable"
             )));
         }
-        let mut probe = evaluator::Evaluator::new();
-        probe
-            .register_fn_override(
-                name.clone(),
-                pyhost::PyHostFn {
-                    func: func.clone_ref(py),
-                    arity: None,
-                    entry: None,
-                },
-            )
-            .map_err(evaluator_error_to_py)?;
+        evaluator::validate_host_fn_name(&name, true).map_err(evaluator_error_to_py)?;
         self.host_fns.retain(|r| r.name != name);
         let arity = pyhost::python_arity(func.bind(py));
         self.host_fns.push(HostFnReg {
@@ -720,9 +701,9 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
         JValue::Bool(b) => Ok(b.into_pyobject(py).unwrap().to_owned().into_any().unbind()),
 
         JValue::Number(n) => {
-            // If it's a whole number that fits in i64, return as Python int
-            if n.fract() == 0.0 && n.is_finite() && *n >= i64::MIN as f64 && *n <= i64::MAX as f64 {
-                Ok((*n as i64).into_pyobject(py).unwrap().into_any().unbind())
+            // If it's a whole number that fits in i64 without saturation, return as Python int.
+            if let Some(i) = value::f64_to_exact_i64(*n) {
+                Ok(i.into_pyobject(py).unwrap().into_any().unbind())
             } else {
                 Ok(n.into_pyobject(py).unwrap().into_any().unbind())
             }
@@ -733,6 +714,9 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
         JValue::Array(arr) => value::with_stack(|| {
             // Array of objects with shared keys: intern first object's keys as
             // Python strings to avoid repeated UTF-8 -> PyString conversion.
+            // If the objects turn out to be heterogeneous (low key overlap),
+            // abandon interning and fall back to direct per-object iteration so
+            // we avoid redundant map probes on every element.
             let all_objects =
                 arr.len() >= 2 && arr.iter().all(|item| matches!(item, JValue::Object(_)));
             if all_objects {
@@ -741,37 +725,56 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
                     _ => unreachable!("all_objects guard ensures first element is an object"),
                 };
 
-                // Intern keys: store (&str, Py<PyString>) — no String clone needed
-                // since first_obj borrows from arr which outlives this block
-                let interned_keys: Vec<(&str, Py<PyString>)> = first_obj
-                    .keys()
-                    .map(|k| Ok((k.as_str(), str_to_python(py, k)?.unbind())))
-                    .collect::<PyResult<_>>()?;
+                if !first_obj.is_empty() {
+                    // Intern keys: store (&str, Py<PyString>) — no String clone needed
+                    // since first_obj borrows from arr which outlives this block.
+                    let interned_keys: Vec<(&str, Py<PyString>)> = first_obj
+                        .keys()
+                        .map(|k| Ok((k.as_str(), str_to_python(py, k)?.unbind())))
+                        .collect::<PyResult<_>>()?;
 
-                let items: Vec<Py<PyAny>> = arr
-                    .iter()
-                    .map(|item| {
-                        // Safe to unwrap: all_objects guarantees every element is Object
+                    let mut items: Vec<Py<PyAny>> = Vec::with_capacity(arr.len());
+                    let mut use_interning = true;
+                    for item in arr.iter() {
                         let obj = match item {
                             JValue::Object(obj) => obj,
                             _ => unreachable!(),
                         };
                         let dict = PyDict::new(py);
-                        for (key_str, py_key) in &interned_keys {
-                            if let Some(value) = obj.get(*key_str) {
-                                dict.set_item(py_key.bind(py), json_to_python(py, value)?)?;
+                        if use_interning {
+                            let mut hits = 0usize;
+                            for (key_str, py_key) in &interned_keys {
+                                if let Some(value) = obj.get(*key_str) {
+                                    hits += 1;
+                                    dict.set_item(py_key.bind(py), json_to_python(py, value)?)?;
+                                }
                             }
-                        }
-                        // Handle any extra keys not in first object
-                        for (key, value) in obj.iter() {
-                            if !first_obj.contains_key(key) {
+                            // Only scan for extra keys when the object has keys
+                            // beyond those already matched in `interned_keys`.
+                            if hits < obj.len() {
+                                for (key, value) in obj.iter() {
+                                    if !first_obj.contains_key(key) {
+                                        dict.set_item(
+                                            str_to_python(py, key)?,
+                                            json_to_python(py, value)?,
+                                        )?;
+                                    }
+                                }
+                            }
+                            // If fewer than half of the interned keys matched,
+                            // switch subsequent objects to direct iteration.
+                            if hits * 2 < interned_keys.len() {
+                                use_interning = false;
+                            }
+                        } else {
+                            for (key, value) in obj.iter() {
                                 dict.set_item(str_to_python(py, key)?, json_to_python(py, value)?)?;
                             }
                         }
-                        Ok(dict.unbind().into())
-                    })
-                    .collect::<PyResult<Vec<_>>>()?;
-                return Ok(PyList::new(py, &items)?.unbind().into());
+                        items.push(dict.unbind().into());
+                    }
+                    return Ok(PyList::new(py, &items)?.unbind().into());
+                }
             }
 
             // General array: batch construction
