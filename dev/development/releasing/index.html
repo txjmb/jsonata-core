@@ -1486,10 +1486,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#dispatching-a-release" class="md-nav__link">
+  <a href="#rehearse-and-publish" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Dispatching a release
+        Rehearse and publish
       
     </span>
   </a>
@@ -1497,10 +1497,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-the-workflow-does-automatically" class="md-nav__link">
+  <a href="#what-the-workflow-verifies" class="md-nav__link">
     <span class="md-ellipsis">
       
-        What the workflow does automatically
+        What the workflow verifies
       
     </span>
   </a>
@@ -1508,10 +1508,32 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#after-a-release" class="md-nav__link">
+  <a href="#recover-a-partial-release" class="md-nav__link">
     <span class="md-ellipsis">
       
-        After a release
+        Recover a partial release
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#after-publication" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        After publication
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verify-the-published-release" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verify the published release
       
     </span>
   </a>
@@ -1717,10 +1739,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#dispatching-a-release" class="md-nav__link">
+  <a href="#rehearse-and-publish" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Dispatching a release
+        Rehearse and publish
       
     </span>
   </a>
@@ -1728,10 +1750,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-the-workflow-does-automatically" class="md-nav__link">
+  <a href="#what-the-workflow-verifies" class="md-nav__link">
     <span class="md-ellipsis">
       
-        What the workflow does automatically
+        What the workflow verifies
       
     </span>
   </a>
@@ -1739,10 +1761,32 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#after-a-release" class="md-nav__link">
+  <a href="#recover-a-partial-release" class="md-nav__link">
     <span class="md-ellipsis">
       
-        After a release
+        Recover a partial release
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#after-publication" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        After publication
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verify-the-published-release" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verify the published release
       
     </span>
   </a>
@@ -1776,47 +1820,52 @@
 <li><strong>Keep <code>CHANGELOG.md</code>'s <code>[Unreleased]</code> section current as you go</strong>, not just at release
    time — add an entry under <code>### Added</code>/<code>### Changed</code>/<code>### Fixed</code>/etc. as part of the PR that
    introduces the change, the same way you'd update tests. The release workflow enforces this: it
-   refuses to release if <code>[Unreleased]</code> has no entries (see below), but a changelog written
+   refuses to release if <code>[Unreleased]</code> has no entries, but a changelog written
    after-the-fact from a commit-message dump is much lower quality than one written when the
    change was still fresh in your head.</li>
-<li>Confirm <code>cargo test --all-features</code>, <code>cargo clippy --all-targets --all-features -- -D
-   warnings</code>, <code>cargo fmt --check</code>, and the Python reference suite are all green on <code>main</code>.</li>
-<li>Decide the version number. This project's release versions track the jsonata-js major/minor
-   version they target (patch numbers are independent — see the README) to reduce
-   API-compatibility confusion for adopters. E.g. a release whose features/fixes target
-   jsonata-js <code>2.2.x</code> should itself be numbered <code>2.2.x</code>, not a simple patch-increment of whatever
-   the previous jsonatapy release happened to be.</li>
+<li>Choose a version. The major and minor numbers track the upstream jsonata-js line.
+   Patch numbers are independent. The workflow accepts the current version for retries
+   or a single patch, minor or major increment with lower components reset.</li>
+<li>Check that <strong>Test Suite</strong>, <strong>Code Quality</strong> and <strong>Security Scanning</strong> passed on
+   the exact branch commit. In the latest push or manual run of each workflow, the
+   gate job (<strong>All Tests Passed</strong>, <strong>Lint Summary</strong>, <strong>Security Summary</strong>) must have
+   succeeded. Missing, cancelled and pending results block release.</li>
 </ol>
-<h2 id="dispatching-a-release">Dispatching a release<a class="headerlink" href="#dispatching-a-release" title="Permanent link">&para;</a></h2>
-<p>Trigger the <a href="../../.github/workflows/release.yml"><code>Release</code> workflow</a> manually
-(<code>workflow_dispatch</code>) from the Actions tab, or via <code>gh workflow run release.yml -f version=X.Y.Z</code>.
-Set <code>dry_run: true</code> first if you want to exercise the build/test/publish steps without actually
-publishing to PyPI/crates.io.</p>
-<h2 id="what-the-workflow-does-automatically">What the workflow does automatically<a class="headerlink" href="#what-the-workflow-does-automatically" title="Permanent link">&para;</a></h2>
+<h2 id="rehearse-and-publish">Rehearse and publish<a class="headerlink" href="#rehearse-and-publish" title="Permanent link">&para;</a></h2>
+<p>Use <a href="../../.github/workflows/release.yml">Release</a> in Actions or run the following
+commands from the repository. Replace <code>X.Y.Z</code> with the intended version.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>gh<span class="w"> </span>workflow<span class="w"> </span>run<span class="w"> </span>release.yml<span class="w"> </span>--ref<span class="w"> </span>main<span class="w"> </span>-f<span class="w"> </span><span class="nv">version</span><span class="o">=</span>X.Y.Z<span class="w"> </span>-f<span class="w"> </span><span class="nv">dry_run</span><span class="o">=</span><span class="nb">true</span>
+</span></code></pre></div>
+<p>A rehearsal prepares a local version commit and runs the release checks. It leaves
+the remote branch, tags, registries and GitHub Releases unchanged. Inspect the
+dry-run summary and changelog preview. To publish, start a new run on the same
+revision with the same inputs and dry run disabled.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>gh<span class="w"> </span>workflow<span class="w"> </span>run<span class="w"> </span>release.yml<span class="w"> </span>--ref<span class="w"> </span>main<span class="w"> </span>-f<span class="w"> </span><span class="nv">version</span><span class="o">=</span>X.Y.Z<span class="w"> </span>-f<span class="w"> </span><span class="nv">dry_run</span><span class="o">=</span><span class="nb">false</span>
+</span></code></pre></div>
+<p>The optional <code>release_name</code> appears in the changelog and GitHub Release title.</p>
+<h2 id="what-the-workflow-verifies">What the workflow verifies<a class="headerlink" href="#what-the-workflow-verifies" title="Permanent link">&para;</a></h2>
+<ol>
+<li>The preparation job updates the manifests, lockfiles, README and changelog locally.
+   It shares the new commit as a Git bundle. Each consumer verifies its SHA. An
+   existing tag must point to the dispatched commit and have release notes.</li>
+<li>Both modes build wheels, the Python source distribution and CLI binaries, test the
+   wheels, generate the release notes and verify the packaged crate with <code>cargo package</code>.
+   A failed prerequisite stops the release before any push or publication.</li>
+<li>A real run pushes the commit and annotated tag together. If the branch advanced
+   during the build, the push fails without creating the tag. Both registries wait
+   for this step. The GitHub Release requires both publishers to succeed.</li>
+</ol>
+<h2 id="recover-a-partial-release">Recover a partial release<a class="headerlink" href="#recover-a-partial-release" title="Permanent link">&para;</a></h2>
+<p>Use <strong>Re-run failed jobs</strong> on the original workflow run while its artifacts are
+available. This keeps the original candidate and CI evidence. Registry uploads
+that already succeeded can be skipped.</p>
+<p>For a new dispatch, check that the branch still points to the tagged release commit.
+GitHub normally skips push workflows for commits pushed with <code>GITHUB_TOKEN</code>. If
+the bump has no checks, run <code>test.yml</code>, <code>lint.yml</code> and <code>security.yml</code> manually on
+that branch, wait for success, then dispatch the same version. If the tag points
+elsewhere, stop and reconcile the release history. Never move a published tag.</p>
+<h2 id="after-publication">After publication<a class="headerlink" href="#after-publication" title="Permanent link">&para;</a></h2>
 <ul>
-<li>Validates the version string is well-formed semver.</li>
-<li>Bumps <code>Cargo.toml</code>/<code>pyproject.toml</code>/<code>Cargo.lock</code>/<code>uv.lock</code> to the new version, and the <code>jsonata-core = "…"</code>
-  install snippet in <code>README.md</code> (it warns, without failing, if that snippet no longer matches).</li>
-<li><strong>Bumps <code>CHANGELOG.md</code></strong>: renames the accumulated <code>## [Unreleased]</code> section to
-  <code>## [$VERSION] - $DATE</code> and inserts a fresh, empty <code>[Unreleased]</code> template above it
-  (<code>scripts/bump-changelog.sh</code>). This step <strong>fails the release</strong> if <code>[Unreleased]</code> has no
-  bullet entries — that's a strong signal the changelog wasn't kept current during development
-  (see step 1 above). If you hit this and the release genuinely has nothing user-facing to note,
-  add a bullet by hand (e.g. "Internal maintenance release, no user-facing changes.") rather than
-  bypassing the check.</li>
-<li>Commits the version bump (including the updated <code>CHANGELOG.md</code> and <code>README.md</code>) and creates the <code>vX.Y.Z</code> tag —
-  idempotently: re-dispatching the same version after a partial failure reuses the existing
-  commit/tag/changelog entry instead of duplicating them, but <strong>fails loudly</strong> (does not silently
-  proceed) if the tag already exists at a <em>different</em> commit than the one this run would release,
-  since that's previously caused stale-commit bugs in benchmark/build jobs that all check out
-  <code>refs/tags/v$VERSION</code> explicitly.</li>
-<li>Builds wheels for all target platforms, builds the sdist, runs the test suite against the
-  built wheels, and (unless <code>dry_run: true</code>) publishes to PyPI and crates.io, then creates the
-  GitHub Release. <strong>The release notes are this version's <code>CHANGELOG.md</code> section</strong>
-  (<code>scripts/release-notes.sh</code>, with empty subheadings dropped), followed by a link to the full
-  commit comparison and the install instructions. What you write in the changelog is what
-  readers see on the release page, so write it for them. The notes are generated before
-  anything is published, and the release fails if the section is missing or empty.</li>
 <li><strong>Runs the performance benchmark suite on the self-hosted Mac Mini runner</strong> (not a GitHub-hosted
   runner — single-sample wall-clock benchmarks on shared/virtualized cloud runners are dominated
   by noise, confirmed empirically: identical code measured twice swung -66% to +120%), records the
@@ -1834,7 +1883,7 @@ publishing to PyPI/crates.io.</p>
     run against a Mac Mini release baseline would be exactly the apples-to-oranges mismatch this
     setup exists to avoid.</li>
 </ul>
-<h2 id="after-a-release">After a release<a class="headerlink" href="#after-a-release" title="Permanent link">&para;</a></h2>
+<h2 id="verify-the-published-release">Verify the published release<a class="headerlink" href="#verify-the-published-release" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Verify the new version on PyPI/crates.io and that <code>import jsonatapy;
   print(jsonatapy.__version__)</code> reports the expected version.</li>
