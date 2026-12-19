@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Restore the previous focus and tuple bindings when a grouping key or value raises an error.
+
 - **IEEE-754 `i64::MAX` boundary rounding**: `9223372036854775808.0` (`2^63`) is no longer silently
   truncated to `9223372036854775807` (`i64::MAX`) when converting to Python integers, `JValue::as_i64`,
   or serializing JSON.
