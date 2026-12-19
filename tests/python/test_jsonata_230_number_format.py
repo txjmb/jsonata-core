@@ -9,7 +9,6 @@ those tests. Every case runs on the default path and on the forced tree-walker.
 import jsonatapy
 import pytest
 
-
 # Arabic-Indic digits, U+0660 to U+0669, written as escapes to keep the source ASCII.
 _ARABIC = str.maketrans("0123456789", "".join(chr(0x660 + d) for d in range(10)))
 

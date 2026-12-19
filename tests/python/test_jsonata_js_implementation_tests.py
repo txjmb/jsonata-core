@@ -15,7 +15,6 @@ import time
 import jsonatapy
 import pytest
 
-
 TESTDATA1 = {
     "foo": {
         "bar": 42,

@@ -103,7 +103,7 @@ jobs:
         shell: bash
         run: |
           uv run pytest tests/python/ \
-            -v \
+            -qq \
             --ignore=tests/python/test_reference_suite.py \
             --tb=short \
             -n auto
@@ -112,7 +112,7 @@ jobs:
         shell: bash
         run: |
           uv run pytest tests/python/test_reference_suite.py \
-            -v \
+            -qq \
             --tb=short \
             --maxfail=50 \
             --junit-xml=test-results.xml
