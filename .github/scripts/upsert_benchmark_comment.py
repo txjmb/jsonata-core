@@ -28,12 +28,12 @@ def call(method: str, url: str, payload: dict | None = None) -> object:
         },
         method=method,
     )
-    with urllib.request.urlopen(request) as response:
+    with urllib.request.urlopen(request, timeout=30) as response:
         return json.loads(response.read() or b"null")
 
 
 def main() -> None:
-    with open(sys.argv[1]) as f:
+    with open(sys.argv[1], encoding="utf-8") as f:
         body = f.read()
     if MARKER not in body:
         body = f"{MARKER}\n{body}"
@@ -44,13 +44,13 @@ def main() -> None:
     existing = None
     page = 1
     while existing is None:
-        comments = call(
-            "GET", f"{api}/repos/{repo}/issues/{pr}/comments?per_page=100&page={page}"
-        )
+        comments = call("GET", f"{api}/repos/{repo}/issues/{pr}/comments?per_page=100&page={page}")
         if not comments:
             break
         for comment in comments:
-            if comment["body"].startswith(MARKER) and comment["user"]["type"] == "Bot":
+            comment_body = comment.get("body") or ""
+            comment_user = comment.get("user") or {}
+            if comment_body.startswith(MARKER) and comment_user.get("type") == "Bot":
                 existing = comment
                 break
         page += 1

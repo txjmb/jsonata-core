@@ -16,9 +16,6 @@ concurrency:
 
 permissions:
   contents: read
-  security-events: write
-  pull-requests: write
-  actions: read
 
 jobs:
   cargo-audit:
@@ -211,8 +208,14 @@ jobs:
         run: |
           FAIL=0
 
-          if [ -f pip-audit.json ]; then
-            VULN_COUNT=$(jq '[.dependencies[] | select((.vulns | length) > 0)] | length' pip-audit.json 2>/dev/null || echo "0")
+          if [ ! -f pip-audit.json ]; then
+            echo "::error::pip-audit.json was not generated"
+            FAIL=1
+          elif ! VULN_COUNT=$(jq -e '[.dependencies[] | select((.vulns | length) > 0)] | length' pip-audit.json); then
+            echo "::error::Could not parse vulnerability count from pip-audit.json"
+            cat pip-audit.txt || true
+            FAIL=1
+          else
             echo "Found $VULN_COUNT vulnerabilities in the installed environment"
 
             if [ "$VULN_COUNT" -gt "0" ]; then
@@ -227,8 +230,14 @@ jobs:
             fi
           fi
 
-          if [ -f pip-audit-lock.json ]; then
-            LOCK_VULN_COUNT=$(jq '[.dependencies[] | select((.vulns | length) > 0)] | length' pip-audit-lock.json 2>/dev/null || echo "0")
+          if [ ! -f pip-audit-lock.json ]; then
+            echo "::error::pip-audit-lock.json was not generated"
+            FAIL=1
+          elif ! LOCK_VULN_COUNT=$(jq -e '[.dependencies[] | select((.vulns | length) > 0)] | length' pip-audit-lock.json); then
+            echo "::error::Could not parse vulnerability count from pip-audit-lock.json"
+            cat pip-audit-lock.txt || true
+            FAIL=1
+          else
             echo "Found $LOCK_VULN_COUNT vulnerabilities in uv.lock"
 
             if [ "$LOCK_VULN_COUNT" -gt "0" ]; then
@@ -245,7 +254,7 @@ jobs:
             fi
           fi
 
-          # Fail the job if either audit found something
+          # Fail the job if either audit found something or failed to produce valid output
           exit $FAIL
 
       - name: Upload audit results
@@ -292,6 +301,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
+    permissions:
+      contents: read
+      pull-requests: write
+
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -319,6 +332,7 @@ jobs:
         run: |
           gitleaks detect \
             --source . \
+            --redact \
             --verbose \
             --report-format json \
             --report-path gitleaks-report.json \
@@ -337,7 +351,7 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
-            github.rest.issues.createComment({
+            await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,
@@ -380,6 +394,7 @@ jobs:
       - name: Check for failures
         run: |
           if [ "${{ needs.cargo-audit.result }}" != "success" ] || \
+             [ "${{ needs.cargo-deny.result }}" != "success" ] || \
              [ "${{ needs.python-audit.result }}" != "success" ] || \
              [ "${{ needs.secret-scanning.result }}" != "success" ]; then
             echo "::error::One or more security checks failed"

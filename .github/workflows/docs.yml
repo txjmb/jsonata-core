@@ -60,6 +60,11 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
       - name: Deploy docs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_ALIAS: ${{ github.event.inputs.alias }}
+          INPUT_SET_DEFAULT: ${{ github.event.inputs.set_default }}
         run: |
           # A push to main publishes the `dev` version ONLY. The released
           # line (2.x, aliased `stable`, which is the site default and so
@@ -74,9 +79,9 @@ jobs:
           # The dispatch inputs make refreshing a released line a one-click
           # operation instead of requiring a release or a hand-run
           # `mike deploy` against gh-pages.
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-            ALIAS="${{ github.event.inputs.alias }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION="$INPUT_VERSION"
+            ALIAS="$INPUT_ALIAS"
           else
             VERSION="dev"
             ALIAS=""
@@ -90,7 +95,7 @@ jobs:
             mike deploy "$VERSION" --push
           fi
 
-          if [ "${{ github.event.inputs.set_default }}" = "true" ]; then
+          if [ "$INPUT_SET_DEFAULT" = "true" ]; then
             if [ -z "$ALIAS" ]; then
               echo "::error::set_default was requested without an alias - nothing to set as default"
               exit 1
