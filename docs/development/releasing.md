@@ -7,15 +7,16 @@ How to cut a new jsonatapy/jsonata-core release.
 1. **Keep `CHANGELOG.md`'s `[Unreleased]` section current as you go**, not just at release
    time — add an entry under `### Added`/`### Changed`/`### Fixed`/etc. as part of the PR that
    introduces the change, the same way you'd update tests. The release workflow enforces this: it
-   refuses to release if `[Unreleased]` has no entries (see below), but a changelog written
+   refuses to release if `[Unreleased]` has no entries, but a changelog written
    after-the-fact from a commit-message dump is much lower quality than one written when the
    change was still fresh in your head.
 2. Choose a version. The major and minor numbers track the upstream jsonata-js line.
    Patch numbers are independent. The workflow accepts the current version for retries
    or a single patch, minor or major increment with lower components reset.
-3. Check that **Test Suite**, **Code Quality** and **Security Scanning** succeeded on
-   the exact branch commit. For each workflow the latest push or manual run must
-   have completed successfully. Missing, cancelled and pending results block release.
+3. Check that **Test Suite**, **Code Quality** and **Security Scanning** passed on
+   the exact branch commit. In the latest push or manual run of each workflow, the
+   gate job (**All Tests Passed**, **Lint Summary**, **Security Summary**) must have
+   succeeded. Missing, cancelled and pending results block release.
 
 ## Rehearse and publish
 

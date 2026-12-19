@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 JOBS = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
 ACTION = yaml.safe_load((ROOT / ".github/actions/release-candidate/action.yml").read_text())
 LOAD = ACTION["runs"]["steps"][-1]["run"]
+GATES = ("All Tests Passed", "Lint Summary", "Security Summary")
 
 
 class ReleaseChecks(unittest.TestCase):
@@ -34,26 +35,36 @@ class ReleaseChecks(unittest.TestCase):
     def test_ci_must_pass_on_dispatch_sha(self):
         # Feed recorded response shapes to the workflow shell without calling GitHub.
         script = JOBS["check-quality"]["steps"][0]["run"]
-        good = {"id": 1, "head_sha": "abc", "event": "push", "conclusion": "success"}
-        for runs, ok in [
-            ([good], True),
-            ([dict(good, event="workflow_dispatch")], True),
-            ([], False),
-            ([dict(good, head_sha="other")], False),
-            ([dict(good, event="pull_request")], False),
-            ([dict(good, id=2, conclusion="failure"), good], False),
-            ([good, dict(good, id=2, conclusion=None)], False),
+        good = {
+            "id": 1, "head_sha": "abc", "event": "push",
+            "status": "completed", "conclusion": "success",
+        }
+        passed = [{"name": name, "conclusion": "success"} for name in GATES]
+        for runs, jobs, ok in [
+            ([good], passed, True),
+            ([dict(good, event="workflow_dispatch")], passed, True),
+            # The hosted macOS job never got a runner: the run fails, its gate passes.
+            ([dict(good, conclusion="failure")], passed, True),
+            ([], passed, False),
+            ([dict(good, head_sha="other")], passed, False),
+            ([dict(good, event="pull_request")], passed, False),
+            ([good, dict(good, id=2, status="in_progress", conclusion=None)], passed, False),
+            ([good], [], False),
+            ([good], [dict(job, conclusion="failure") for job in passed], False),
+            ([good], [dict(job, conclusion="cancelled") for job in passed], False),
         ]:
-            with self.subTest(runs=runs):
+            with self.subTest(runs=runs, jobs=jobs):
                 env = dict(
                     os.environ,
                     GITHUB_SHA="abc",
                     GITHUB_REPOSITORY="test/repo",
                     GITHUB_REF_TYPE="branch",
-                    RESPONSE=json.dumps({"workflow_runs": runs}),
+                    RUNS=json.dumps({"workflow_runs": runs}),
+                    JOBS=json.dumps({"jobs": jobs}),
                 )
+                stub = 'gh() { if [[ "$2" == */jobs* ]]; then echo "$JOBS"; else echo "$RUNS"; fi; }\n'
                 result = subprocess.run(
-                    ["bash", "-c", 'gh() { echo "$RESPONSE"; }\n' + script],
+                    ["bash", "-c", stub + script],
                     env=env,
                     capture_output=True,
                     text=True,

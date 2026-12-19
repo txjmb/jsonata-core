@@ -43,17 +43,30 @@ jobs:
             echo "::error::Dispatch Release from a branch."
             exit 1
           fi
-          for workflow in test.yml lint.yml security.yml; do
+          # Each workflow's gate job decides, not the run's overall result. Test
+          # Suite fails overall when no hosted macOS runner picks up the allocator
+          # job, while its gate only warns about that and still succeeds.
+          for gate in "test.yml:All Tests Passed" "lint.yml:Lint Summary" "security.yml:Security Summary"; do
+            workflow=${gate%%:*} job=${gate#*:}
             # Query each workflow by file and exact revision. PR runs can test a
             # synthetic merge commit, so only accept push or manual runs here.
             runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&per_page=100")
-            status=$(jq -r --arg sha "$GITHUB_SHA" '
+            run=$(jq -r --arg sha "$GITHUB_SHA" '
               [.workflow_runs[] | select(.head_sha == $sha and
                 (.event == "push" or .event == "workflow_dispatch"))]
-              | max_by(.id) | .conclusion // "missing or incomplete"
+              | max_by(.id) // empty
+              | if .status == "completed" then .id else "incomplete" end
             ' <<< "$runs")
+            if [[ -z "$run" || "$run" == incomplete ]]; then
+              echo "::error::$workflow on $GITHUB_SHA is ${run:-missing}. Run it on this revision before releasing."
+              exit 1
+            fi
+            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100")
+            status=$(jq -r --arg job "$job" '
+              [.jobs[] | select(.name == $job)][0].conclusion // "missing"
+            ' <<< "$jobs")
             if [[ "$status" != success ]]; then
-              echo "::error::$workflow on $GITHUB_SHA is $status. Run it on this revision before releasing."
+              echo "::error::$job in $workflow on $GITHUB_SHA is $status. Fix or re-run it before releasing."
               exit 1
             fi
           done
