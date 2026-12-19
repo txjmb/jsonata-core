@@ -462,6 +462,8 @@ fn compiled_builtin_names(expr: &CompiledExpr, out: &mut Vec<&'static str>) {
 pub(crate) struct CompiledBody {
     expr: CompiledExpr,
     builtins: Box<[&'static str]>,
+    /// `ast_height` of the body, for `Evaluator::compiled_fits`.
+    height: usize,
 }
 
 impl CompiledBody {
@@ -478,7 +480,7 @@ impl CompiledBody {
         }
         let var_refs: Vec<&str> = params.iter().map(|s| s.as_str()).collect();
         let expr = try_compile_expr_with_allowed_vars(body, &var_refs)?;
-        Some(CompiledBody::new(expr))
+        Some(CompiledBody::new(expr, body))
     }
 
     /// Compile a path step's body (an object constructor or the expression
@@ -487,15 +489,16 @@ impl CompiledBody {
     fn compile_step(body: &AstNode) -> Option<CompiledBody> {
         #[cfg(test)]
         STEP_COMPILES.with(|n| n.set(n.get() + 1));
-        try_compile_expr(body).map(CompiledBody::new)
+        try_compile_expr(body).map(|expr| CompiledBody::new(expr, body))
     }
 
-    fn new(expr: CompiledExpr) -> CompiledBody {
+    fn new(expr: CompiledExpr, body: &AstNode) -> CompiledBody {
         let mut builtins = Vec::new();
         compiled_builtin_names(&expr, &mut builtins);
         CompiledBody {
             expr,
             builtins: builtins.into_boxed_slice(),
+            height: ast_height(body),
         }
     }
 }
@@ -648,6 +651,75 @@ const MAX_COMPILED_DEPTH: usize = 128;
 
 thread_local! {
     static COMPILE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Nesting height of `node`: 1 for a leaf, plus the tallest child. Counts
+/// every child the tree-walker can evaluate (path steps and their stages,
+/// object keys and values, lambda bodies). Callers bound the tree-walker's
+/// depth for a compilable expression with `compiled_depth_bound`, so only
+/// call this on an AST that compiled (at most `MAX_COMPILED_DEPTH` deep).
+fn ast_height(node: &AstNode) -> usize {
+    fn tallest<'a>(nodes: impl IntoIterator<Item = &'a AstNode>) -> usize {
+        nodes.into_iter().map(ast_height).max().unwrap_or(0)
+    }
+    let children = match node {
+        AstNode::Path { steps } => steps
+            .iter()
+            .map(|step| {
+                let stages = step.stages.iter().map(|stage| match stage {
+                    Stage::Filter(pred) => ast_height(pred),
+                    Stage::KeepArray | Stage::Index(_) => 0,
+                });
+                ast_height(&step.node).max(stages.max().unwrap_or(0))
+            })
+            .max()
+            .unwrap_or(0),
+        AstNode::Binary { lhs, rhs, .. } => ast_height(lhs).max(ast_height(rhs)),
+        AstNode::Unary { operand, .. } => ast_height(operand),
+        AstNode::Function { args, .. } => tallest(args),
+        AstNode::Call { procedure, args } => ast_height(procedure).max(tallest(args)),
+        AstNode::Lambda { body, .. } => ast_height(body),
+        AstNode::Array(items)
+        | AstNode::Block(items)
+        | AstNode::Template(items)
+        | AstNode::ArrayGroup(items) => tallest(items),
+        AstNode::Object(pairs) => tallest(pairs.iter().flat_map(|(k, v)| [k, v])),
+        AstNode::ObjectTransform { input, pattern } => {
+            ast_height(input).max(tallest(pattern.iter().flat_map(|(k, v)| [k, v])))
+        }
+        AstNode::Conditional {
+            condition,
+            then_branch,
+            else_branch,
+        } => ast_height(condition)
+            .max(ast_height(then_branch))
+            .max(else_branch.as_deref().map_or(0, ast_height)),
+        AstNode::FunctionApplication(inner) => ast_height(inner),
+        AstNode::Sort { input, terms } => {
+            ast_height(input).max(tallest(terms.iter().map(|(t, _)| t)))
+        }
+        AstNode::Transform {
+            location,
+            update,
+            delete,
+        } => ast_height(location)
+            .max(ast_height(update))
+            .max(delete.as_deref().map_or(0, ast_height)),
+        AstNode::String(_)
+        | AstNode::Name(_)
+        | AstNode::Number(_)
+        | AstNode::Boolean(_)
+        | AstNode::Null
+        | AstNode::Undefined
+        | AstNode::Placeholder
+        | AstNode::Regex { .. }
+        | AstNode::Variable(_)
+        | AstNode::ParentVariable(_)
+        | AstNode::Wildcard
+        | AstNode::Descendant
+        | AstNode::Parent(_) => 0,
+    };
+    children + 1
 }
 
 /// True when `node` is an array constructor in jsonata-js's terms: a `[...]`,
@@ -4730,11 +4802,32 @@ pub(crate) fn hof_result_sequence(
 }
 
 impl EvaluatorOptions {
-    /// A compiled body has no AST checkpoints. A tighter depth limit needs
-    /// the tree-walker even inside a path step, predicate or callback.
+    /// Whether a configured depth limit is tighter than the built-in
+    /// backstop. Compiled code has no depth checkpoints, so it then runs only
+    /// where `compiled_depth_bound` shows the limit cannot be reached.
     pub(crate) fn tracks_depth(&self) -> bool {
         self.max_stack_depth.is_some_and(|n| n < MAX_EVAL_DEPTH)
     }
+
+    /// Whether a whole compilable expression `ast` (bytecode or compiled)
+    /// can run without depth checkpoints under these options.
+    pub(crate) fn compiled_fits(&self, ast: &AstNode) -> bool {
+        match self.max_stack_depth {
+            Some(limit) if limit < MAX_EVAL_DEPTH => compiled_depth_bound(ast_height(ast)) <= limit,
+            _ => true,
+        }
+    }
+}
+
+/// An upper bound on the depth the tree-walker reaches evaluating a
+/// compilable AST of `height`. Compilable expressions call no user function
+/// and so cannot recurse: each nested evaluation is a child node, and the
+/// tree-walker counts at most one level per node on the way down (a lambda
+/// body adds one for the call). Across the compilable expressions in the
+/// jsonata-js suite the measured depth never exceeds the height; doubling it
+/// leaves a margin for evaluation paths the suite does not reach.
+fn compiled_depth_bound(height: usize) -> usize {
+    height.saturating_mul(2).saturating_add(2)
 }
 
 /// Mirror evaluateUnary's distinction between push and append. Return whether
@@ -11476,6 +11569,20 @@ impl Evaluator {
             .all(|name| self.builtin_unshadowed(name, self.context.lookup(name)))
     }
 
+    /// Whether a compiled body of `height` may run here under the depth
+    /// budget. A compiled body has no depth checkpoints, so it runs only when
+    /// the tree-walker could not raise D1011 inside it either.
+    fn compiled_fits(&self, height: usize) -> bool {
+        match self.options.max_stack_depth {
+            Some(limit) if limit < MAX_EVAL_DEPTH => {
+                self.recursion_depth
+                    .saturating_add(compiled_depth_bound(height))
+                    <= limit
+            }
+            _ => true,
+        }
+    }
+
     /// Compile `node` to run right here, in the current scope: `None` if it
     /// does not compile or calls a builtin a binding here shadows. Every
     /// evaluator site that compiles part of an expression goes through this
@@ -11486,13 +11593,13 @@ impl Evaluator {
         node: &AstNode,
         allowed_vars: Option<&[&str]>,
     ) -> Option<CompiledExpr> {
-        if self.options.tracks_depth() {
-            return None;
-        }
         let compiled = match allowed_vars {
             Some(vars) => try_compile_expr_with_allowed_vars(node, vars)?,
             None => try_compile_expr(node)?,
         };
+        if self.options.tracks_depth() && !self.compiled_fits(ast_height(node)) {
+            return None;
+        }
         let mut names = Vec::new();
         compiled_builtin_names(&compiled, &mut names);
         self.builtins_unshadowed_here(&names).then_some(compiled)
@@ -11507,9 +11614,6 @@ impl Evaluator {
     /// runs (one call of a function may bind `$string`, the next not), so
     /// that is checked on every use, as `compile_in_scope` does.
     fn cached_step_body(&mut self, step: &PathStep) -> Option<Rc<CompiledBody>> {
-        if self.options.tracks_depth() {
-            return None;
-        }
         let body = match &step.node {
             AstNode::Object(_) => &step.node,
             AstNode::FunctionApplication(expr) => &**expr,
@@ -11518,7 +11622,7 @@ impl Evaluator {
         let compiled = self
             .step_bodies
             .get_or_compile(step.id.get(), || CompiledBody::compile_step(body))?;
-        self.builtins_unshadowed_here(&compiled.builtins)
+        (self.compiled_fits(compiled.height) && self.builtins_unshadowed_here(&compiled.builtins))
             .then_some(compiled)
     }
 
@@ -11527,10 +11631,10 @@ impl Evaluator {
     /// defined -- by what it captured, its own name, or a binding made since
     /// in its defining scope -- as its body would resolve it.
     fn usable_compiled_body<'a>(&self, stored: &'a StoredLambda) -> Option<&'a CompiledExpr> {
-        if self.options.tracks_depth() {
+        let body = stored.compiled_body.as_ref()?;
+        if !self.compiled_fits(body.height) {
             return None;
         }
-        let body = stored.compiled_body.as_ref()?;
         let unshadowed = body.builtins.iter().all(|&name| {
             if stored.self_name.as_deref() == Some(name) {
                 return false;
