@@ -553,10 +553,10 @@ impl Lexer {
             | Some(Token::QuestionColon) => true,
             Some(Token::Dot) | Some(Token::DotDot) | Some(Token::Pipe) => true,
             Some(Token::And) | Some(Token::Or) | Some(Token::In) => true,
-            // Deliberately NOT Token::Function: a lambda's next token is
-            // always `(`, so a `/` can only follow `function`/`λ` when they
-            // are a bare name -- a value, after which `/` divides.
-            Some(Token::Identifier(s)) if s == "and" || s == "or" || s == "in" => true,
+            // Deliberately NOT Token::Function or Token::Identifier("and"|"or"|"in"):
+            // binary `and`/`or`/`in` already set `after_binary_operator = true` in
+            // `parse_expression_impl`, so reaching here with an identifier means it
+            // was parsed as a field name (a value), after which `/` divides.
             _ => false, // After values, an operator
         }
     }
@@ -1254,6 +1254,13 @@ impl Parser {
                     )));
                 }
             }
+        }
+
+        if depth > 0 {
+            return Err(ParserError::Coded {
+                code: "S0203",
+                message: "Expected \">\" before end of expression".to_string(),
+            });
         }
 
         signature.push('>');

@@ -465,6 +465,9 @@ pub(crate) fn resolve_ancestry(ast: AstNode) -> Result<AstNode, AstTransformErro
     if !transformed.pending.is_empty() || matches!(transformed.node, AstNode::Parent(_)) {
         return Err(coded("S0217", S0217_MESSAGE));
     }
+    if state.aliases.is_empty() {
+        return Ok(transformed.node);
+    }
     // Depth 0 again: substitute_labels is a SEPARATE, independent counter --
     // cycle 1+3's frames are gone by now (transform_node above already
     // returned), so this is not a continuation of the depth above.
@@ -1097,13 +1100,16 @@ fn process_path(
     // limit, as the passes after this one recurse through it.
     let mut nesting = 0;
     while let Some(op) = ops.pop() {
-        let wraps = match &op {
-            PathOp::Sort(_) => true,
-            PathOp::Group(_) => !proc.is_path,
-            _ => false,
+        let added_nesting = match &op {
+            PathOp::Sort(_) => 2,
+            PathOp::Group(_) if !proc.is_path => 2,
+            // `apply_map` calls `group_as_block` when `proc.is_path && proc.group.is_some()`,
+            // wrapping the accumulated path in Path -> Block -> ObjectTransform (3 levels).
+            PathOp::Map(_) if proc.is_path && proc.group.is_some() => 3,
+            _ => 0,
         };
-        if wraps {
-            nesting += 2;
+        if added_nesting > 0 {
+            nesting += added_nesting;
             if let Err(e) = check_transform_depth(depth + nesting) {
                 op.drop_iteratively();
                 ops.into_iter().for_each(PathOp::drop_iteratively);

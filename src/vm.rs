@@ -82,13 +82,13 @@ pub(crate) enum Instr {
 
     // ── Control flow (relative signed offsets from instruction AFTER jump) ──
     /// Unconditional jump by `offset`.
-    Jump(i16),
+    Jump(i32),
     /// Jump by `offset` if TOS is falsy (pops TOS).
-    JumpIfFalsy(i16),
+    JumpIfFalsy(i32),
     /// Jump by `offset` if TOS is truthy (pops TOS).
-    JumpIfTruthy(i16),
+    JumpIfTruthy(i32),
     /// Jump by `offset` if TOS is Undefined (does NOT pop TOS).
-    JumpIfUndef(i16),
+    JumpIfUndef(i32),
     /// Pop and discard TOS.
     Pop,
 
@@ -103,8 +103,6 @@ pub(crate) enum Instr {
     /// `MakeObject`, over the constructor's context (`object_context`), and
     /// push the object.
     ConstructObject(u16),
-    /// Pop `n` values and push the last one (sequential block evaluation).
-    BlockEnd(u16),
 
     // ── Builtins ─────────────────────────────────────────────────────────
     /// Call the builtin named `string_pool[name_idx]` with `arg_count` stack args.
@@ -115,14 +113,13 @@ pub(crate) enum Instr {
     },
 
     // ── Array filtering ──────────────────────────────────────────────────
-    /// Pop TOS (must be Array or Undefined), run `sub_programs[idx]` for each element
-    /// with the element as `data`, keep elements where result is truthy.
-    /// Pushes the filtered array (or Undefined if empty).
-    /// The sub-program runs with a reusable stack (no per-element allocation).
-    /// Filter the value on the stack by a sub-program, following jsonata-js
-    /// `evaluateFilter`: a numeric (or numeric-array) result selects by
-    /// position, anything else by truthiness.
-    FilterByBytecode(u16),
+    /// Fused single-step filtered field path `field[predicate]`: looks up
+    /// `string_pool[field_idx]` on `data` (per-item when `data` is a
+    /// non-`outer_wrapper` array) and filters each result with
+    /// `sub_programs[pred_idx]` following jsonata-js `evaluateFilter`
+    /// (numeric / numeric-array selects by position; anything else by
+    /// truthiness), reusing a single sub-stack.
+    FilterByBytecode(u16, u16),
 
     // ── Fallback ─────────────────────────────────────────────────────────
     /// Evaluate `fallback_exprs[idx]` via `eval_compiled` (tree-IR fallback).
@@ -148,15 +145,15 @@ pub(crate) struct BytecodeProgram {
     pub const_pool: Vec<JValue>,
     /// String interning pool (field names, variable names, builtin names).
     pub string_pool: Vec<String>,
-    /// Per-`GetField`/`GetDataField`/`GetVarField` inline shape cache.
-    /// One slot per instruction (indexed by `ip`); `None` = cold/polymorphic.
-    /// `Cell` provides interior mutability without `Mutex` (GIL guarantees single-thread access).
+    /// Per-`GetField`/`GetDataField`/`GetVarField`/`FilterByBytecode` inline
+    /// shape cache. One slot per instruction (indexed by `ip`); `None` =
+    /// cold/polymorphic. `Cell` makes `BytecodeProgram: !Sync` so single-thread
+    /// interior mutability needs no lock.
     pub shape_cache: Vec<Cell<Option<usize>>>,
     /// Fallback `CompiledExpr` pool for `EvalFallback` instructions.
     /// Contains expressions too complex to lower to flat bytecode.
     pub fallback_exprs: Vec<CompiledExpr>,
-    /// Sub-programs for `FilterByBytecode` instructions.
-    /// Each sub-program is a compiled predicate to be run per array element.
+    /// Sub-programs for `FilterByBytecode` and `ConstructObject` instructions.
     pub sub_programs: Vec<BytecodeProgram>,
 }
 
@@ -180,10 +177,10 @@ pub(crate) struct Vm<'prog> {
 }
 
 impl<'prog> Vm<'prog> {
-    /// Construct a `Vm` with guardrail options (timeout/sequence-length; stack
-    /// depth is not meaningful here — the VM is an iterative flat-instruction
-    /// loop, not native recursion, and self-recursive user lambdas can't
-    /// compile to bytecode in the first place, see design-spec Phase 2 notes).
+    /// Construct a `Vm` with guardrail options (timeout, cancellation, and
+    /// sequence-length; recursive sub-programs and nested array field lookups
+    /// grow the stack via `value::with_stack`, and self-recursive user lambdas
+    /// never compile to bytecode).
     pub(crate) fn with_options(prog: &'prog BytecodeProgram, options: EvaluatorOptions) -> Self {
         Vm {
             prog,
@@ -245,8 +242,14 @@ fn run_inner(
     let sub_programs = &prog.sub_programs;
 
     let mut ip: usize = 0;
+    let mut tick: u32 = 0;
 
     loop {
+        if (tick & 0xFF) == 0 && (options.cancel.is_some() || start_time.is_some()) {
+            check_loop_timeout(options, start_time)?;
+        }
+        tick = tick.wrapping_add(1);
+
         // SAFETY: BytecodeCompiler guarantees well-formed programs
         // (each jump lands on a valid instruction, last instr is Return).
         match &instrs[ip] {
@@ -270,6 +273,7 @@ fn run_inner(
                     field,
                     &shape_cache[ip],
                     options,
+                    start_time,
                     true,
                 )?);
                 ip += 1;
@@ -282,6 +286,7 @@ fn run_inner(
                     field,
                     &shape_cache[ip],
                     options,
+                    start_time,
                     per_item,
                 )?);
                 ip += 1;
@@ -293,6 +298,7 @@ fn run_inner(
                     field,
                     &shape_cache[ip],
                     options,
+                    start_time,
                     true,
                 )?);
                 ip += 1;
@@ -310,18 +316,17 @@ fn run_inner(
             Instr::GetVarField { var_idx, field_idx } => {
                 let var_name = &string_pool[*var_idx as usize];
                 let obj = match vars {
-                    Some(m) => m.get(var_name.as_str()).copied().cloned(),
+                    Some(m) => m.get(var_name.as_str()).copied(),
                     None => None,
-                }
-                .unwrap_or(JValue::Undefined);
+                };
                 let field = &string_pool[*field_idx as usize];
-                stack.push(get_field_cached(
-                    &obj,
-                    field,
-                    &shape_cache[ip],
-                    options,
-                    true,
-                )?);
+                let out = match obj {
+                    Some(val) => {
+                        get_field_cached(val, field, &shape_cache[ip], options, start_time, true)?
+                    }
+                    None => JValue::Undefined,
+                };
+                stack.push(out);
                 ip += 1;
             }
 
@@ -467,7 +472,7 @@ fn run_inner(
             }
             Instr::JumpIfUndef(offset) => {
                 // Peek (do not pop): jump if TOS is Undefined, keep TOS otherwise
-                let is_undef = stack.last().map_or(true, |v| v.is_undefined());
+                let is_undef = stack.last().is_none_or(|v| v.is_undefined());
                 if is_undef {
                     ip = (ip as isize + 1 + *offset as isize) as usize;
                 } else {
@@ -483,11 +488,10 @@ fn run_inner(
             Instr::MakeArray(n) => {
                 let n = *n as usize;
                 let start = stack.len().saturating_sub(n);
-                let raw: Vec<JValue> = stack.drain(start..).collect();
                 // Implements JSONata array constructor semantics (is_nested=false):
                 // skip undefined elements; flatten nested arrays one level.
-                let mut elems: Vec<JValue> = Vec::with_capacity(raw.len());
-                for v in raw {
+                let mut elems: Vec<JValue> = Vec::with_capacity(stack.len() - start);
+                for v in stack.drain(start..) {
                     match v {
                         JValue::Undefined => {}
                         JValue::Array(arr) => elems.extend(arr.iter().cloned()),
@@ -500,12 +504,14 @@ fn run_inner(
             Instr::MakeObject(n) => {
                 let n = *n as usize;
                 let start = stack.len().saturating_sub(n * 2);
-                let pairs: Vec<JValue> = stack.drain(start..).collect();
-                let mut obj = indexmap::IndexMap::new();
-                for chunk in pairs.chunks(2) {
-                    if let [JValue::String(k), val] = chunk {
-                        if !val.is_undefined() {
-                            obj.insert(k.to_string(), val.clone());
+                let mut obj = indexmap::IndexMap::with_capacity(n);
+                {
+                    let mut iter = stack.drain(start..);
+                    while let (Some(k), Some(val)) = (iter.next(), iter.next()) {
+                        if let JValue::String(key) = k {
+                            if !val.is_undefined() {
+                                obj.insert(key.to_string(), val);
+                            }
                         }
                     }
                 }
@@ -516,26 +522,17 @@ fn run_inner(
                 // The body leaves the stack as it found it but for the
                 // object it pushes, which `run_inner` pops and returns.
                 let context = object_context(data);
-                let object = run_inner(
-                    &sub_programs[*idx as usize],
-                    &context,
-                    vars,
-                    stack,
-                    options,
-                    start_time,
-                )?;
+                let object = crate::value::with_stack(|| {
+                    run_inner(
+                        &sub_programs[*idx as usize],
+                        &context,
+                        vars,
+                        stack,
+                        options,
+                        start_time,
+                    )
+                })?;
                 stack.push(object);
-                ip += 1;
-            }
-            Instr::BlockEnd(n) => {
-                // Keep only the last element of a block (sequential evaluation)
-                let n = *n as usize;
-                if n > 1 && stack.len() >= n {
-                    let last = stack.pop().unwrap();
-                    let start = stack.len().saturating_sub(n - 1);
-                    stack.drain(start..);
-                    stack.push(last);
-                }
                 ip += 1;
             }
 
@@ -547,72 +544,160 @@ fn run_inner(
                 let name = &string_pool[*name_idx as usize];
                 let n = *arg_count as usize;
                 let start = stack.len().saturating_sub(n);
-                let args: Vec<JValue> = stack.drain(start..).collect();
-                stack
-                    .push(dispatch_pure(name, &args, data, options, start_time)?.unwrap_sequence());
+                let out = dispatch_pure(name, &stack[start..], data, options, start_time)?
+                    .unwrap_sequence();
+                stack.truncate(start);
+                stack.push(out);
                 ip += 1;
             }
 
             // ── Array filtering ─────────────────────────────────────
-            Instr::FilterByBytecode(idx) => {
-                let sub_prog = &sub_programs[*idx as usize];
-                let src = stack.pop().unwrap_or(JValue::Undefined);
-                // Allocate one reusable sub-stack for all element evaluations.
+            Instr::FilterByBytecode(field_idx, pred_idx) => {
+                let field = &string_pool[*field_idx as usize];
+                let sub_prog = &sub_programs[*pred_idx as usize];
                 let mut sub_stack: Vec<JValue> = Vec::with_capacity(8);
-                let result = match src {
-                    JValue::Array(arr) => {
-                        let mut kept: Vec<JValue> = Vec::with_capacity(arr.len());
-                        let len = arr.len();
-                        for (index, item) in arr.iter().enumerate() {
-                            check_loop_timeout(options, start_time)?;
-                            let test = run_inner(
-                                sub_prog,
-                                item,
-                                vars,
-                                &mut sub_stack,
-                                options,
-                                start_time,
-                            )?;
-                            let repeats =
-                                match predicate_index_match(reject_infinite(&test)?, index, len) {
+
+                let filter_one = |src: JValue,
+                                  sub_stack: &mut Vec<JValue>|
+                 -> Result<JValue, EvaluatorError> {
+                    match src {
+                        JValue::Array(arr) => {
+                            let cap = match options.max_sequence_length {
+                                Some(max) => arr.len().min(max),
+                                None => arr.len(),
+                            };
+                            let mut kept: Vec<JValue> = Vec::with_capacity(cap);
+                            let len = arr.len();
+                            for (index, item) in arr.iter().enumerate() {
+                                check_loop_timeout(options, start_time)?;
+                                let test = crate::value::with_stack(|| {
+                                    run_inner(sub_prog, item, vars, sub_stack, options, start_time)
+                                })?;
+                                let repeats = match predicate_index_match(
+                                    reject_infinite(&test)?,
+                                    index,
+                                    len,
+                                ) {
                                     Some(n) => n,
                                     None => usize::from(compiled_is_truthy(&test)),
                                 };
-                            for _ in 0..repeats {
-                                kept.push(item.clone());
+                                if repeats > 0 {
+                                    check_sequence_length(
+                                        kept.len().saturating_add(repeats),
+                                        options,
+                                    )?;
+                                    for _ in 0..repeats {
+                                        kept.push(item.clone());
+                                    }
+                                }
                             }
+                            Ok(match kept.len() {
+                                0 => JValue::Undefined,
+                                1 => kept.pop().unwrap(),
+                                _ => JValue::sequence(kept),
+                            })
                         }
-                        match kept.len() {
-                            0 => JValue::Undefined,
-                            1 => {
-                                check_sequence_length(1, options)?;
-                                kept.pop().unwrap()
+                        JValue::Undefined => Ok(JValue::Undefined),
+                        other => {
+                            check_loop_timeout(options, start_time)?;
+                            // A non-array is a singleton sequence: index 0, length 1.
+                            let test = crate::value::with_stack(|| {
+                                run_inner(sub_prog, &other, vars, sub_stack, options, start_time)
+                            })?;
+                            let repeats = match predicate_index_match(reject_infinite(&test)?, 0, 1)
+                            {
+                                Some(n) => n,
+                                None => usize::from(compiled_is_truthy(&test)),
+                            };
+                            if repeats > 0 {
+                                check_sequence_length(repeats, options)?;
                             }
-                            _ => {
-                                check_sequence_length(kept.len(), options)?;
-                                JValue::sequence(kept)
-                            }
+                            Ok(if repeats > 1 {
+                                JValue::sequence(vec![other; repeats])
+                            } else if repeats == 1 {
+                                other
+                            } else {
+                                JValue::Undefined
+                            })
                         }
                     }
-                    JValue::Undefined => JValue::Undefined,
-                    other => {
-                        // A non-array is a singleton sequence: index 0, length 1.
-                        let test =
-                            run_inner(sub_prog, &other, vars, &mut sub_stack, options, start_time)?;
-                        let repeats = match predicate_index_match(reject_infinite(&test)?, 0, 1) {
-                            Some(n) => n,
-                            None => usize::from(compiled_is_truthy(&test)),
-                        };
-                        // A singleton sequence repeats like any other when the
-                        // selector names position 0 more than once.
-                        if repeats > 1 {
-                            JValue::sequence(vec![other; repeats])
-                        } else if repeats == 1 {
-                            other
+                };
+
+                let result = if let JValue::Array(arr) = data {
+                    if !arr.outer_wrapper {
+                        // Non-outer_wrapper array context (e.g. inside an object
+                        // constructor over an array): filter each item's field
+                        // individually, then combine with the per-item step rule,
+                        // matching `compiled_eval_field_path` and jsonata-js.
+                        let mut values: Vec<JValue> = Vec::new();
+                        for item in arr.iter() {
+                            check_loop_timeout(options, start_time)?;
+                            let field_val = get_field_cached(
+                                item,
+                                field,
+                                &shape_cache[ip],
+                                options,
+                                start_time,
+                                false,
+                            )?;
+                            if field_val.is_undefined() {
+                                continue;
+                            }
+                            let filtered = filter_one(field_val, &mut sub_stack)?;
+                            if !filtered.is_undefined() {
+                                values.push(filtered);
+                            }
+                        }
+                        if values.len() == 1
+                            && matches!(&values[0], JValue::Array(a) if !a.sequence)
+                        {
+                            if let JValue::Array(a) = &values[0] {
+                                check_sequence_length(a.len(), options)?;
+                            }
+                            values.pop().expect("length checked")
                         } else {
-                            JValue::Undefined
+                            let mut results: Vec<JValue> = Vec::new();
+                            let mut flat = true;
+                            for v in values {
+                                match v {
+                                    JValue::Array(inner) if !inner.cons => {
+                                        flat = false;
+                                        check_sequence_length(
+                                            results.len().saturating_add(inner.len()),
+                                            options,
+                                        )?;
+                                        results.extend(inner.iter().cloned());
+                                    }
+                                    other => {
+                                        check_sequence_length(
+                                            results.len().saturating_add(1),
+                                            options,
+                                        )?;
+                                        results.push(other);
+                                    }
+                                }
+                            }
+                            match results.len() {
+                                0 => JValue::Undefined,
+                                1 => results.pop().unwrap(),
+                                _ => JValue::sequence_flat(results, flat),
+                            }
                         }
+                    } else {
+                        let src = get_field_cached(
+                            data,
+                            field,
+                            &shape_cache[ip],
+                            options,
+                            start_time,
+                            false,
+                        )?;
+                        filter_one(src, &mut sub_stack)?
                     }
+                } else {
+                    let src =
+                        get_field_cached(data, field, &shape_cache[ip], options, start_time, true)?;
+                    filter_one(src, &mut sub_stack)?
                 };
                 stack.push(result);
                 ip += 1;
@@ -661,6 +746,7 @@ fn get_field_cached(
     field: &str,
     cache: &Cell<Option<usize>>,
     options: &EvaluatorOptions,
+    start_time: Option<std::time::Instant>,
     per_item: bool,
 ) -> Result<JValue, EvaluatorError> {
     match val {
@@ -674,12 +760,9 @@ fn get_field_cached(
                     // Cache miss (schema changed) — fall through
                 }
             }
-            // Cold path: hash lookup
-            if let Some(v) = obj.get(field) {
-                // Prime cache with positional index
-                if let Some(idx) = obj.get_index_of(field) {
-                    cache.set(Some(idx));
-                }
+            // Cold path: single hash lookup retrieving both index and value.
+            if let Some((idx, _, v)) = obj.get_full(field) {
+                cache.set(Some(idx));
                 Ok(v.clone())
             } else {
                 Ok(JValue::Undefined)
@@ -687,10 +770,11 @@ fn get_field_cached(
         }
         #[cfg(feature = "python")]
         JValue::LazyPyDict(lazy) => Ok(lazy.get_field(field)?),
-        JValue::Array(arr) => {
+        JValue::Array(arr) => crate::value::with_stack(|| {
             let mut values: Vec<JValue> = Vec::with_capacity(arr.len());
             for item in arr.iter() {
-                let v = get_field_cached(item, field, cache, options, false)?;
+                check_loop_timeout(options, start_time)?;
+                let v = get_field_cached(item, field, cache, options, start_time, false)?;
                 if !v.is_undefined() {
                     values.push(v);
                 }
@@ -699,9 +783,16 @@ fn get_field_cached(
                 && values.len() == 1
                 && matches!(&values[0], JValue::Array(a) if !a.sequence)
             {
+                if let JValue::Array(a) = &values[0] {
+                    check_sequence_length(a.len(), options)?;
+                }
                 return Ok(values.pop().expect("length checked"));
             }
-            let mut results: Vec<JValue> = Vec::with_capacity(values.len());
+            let cap = match options.max_sequence_length {
+                Some(max) => values.len().min(max),
+                None => values.len(),
+            };
+            let mut results: Vec<JValue> = Vec::with_capacity(cap);
             // Flat (#196) when no array was flattened in: what is pushed is
             // then a non-array, or a `cons` array a step keeps whole.
             let mut flat = true;
@@ -709,18 +800,21 @@ fn get_field_cached(
                 match v {
                     JValue::Array(inner) if !(per_item && inner.cons) => {
                         flat = false;
-                        results.extend(inner.iter().cloned())
+                        check_sequence_length(results.len().saturating_add(inner.len()), options)?;
+                        results.extend(inner.iter().cloned());
                     }
-                    other => results.push(other),
+                    other => {
+                        check_sequence_length(results.len().saturating_add(1), options)?;
+                        results.push(other);
+                    }
                 }
             }
-            check_sequence_length(results.len(), options)?;
             Ok(match results.len() {
                 0 => JValue::Undefined,
                 1 => results.pop().unwrap(),
                 _ => JValue::sequence_flat(results, flat),
             })
-        }
+        }),
         _ => Ok(JValue::Undefined),
     }
 }
@@ -751,7 +845,7 @@ mod tests {
         let compiled = try_compile_expr(&ast).unwrap_or_else(|| {
             panic!("expected `{expr_src}` to compile to a CompiledExpr, got None")
         });
-        let prog = BytecodeCompiler::compile(&compiled);
+        let prog = BytecodeCompiler::compile(&compiled).expect("compile to bytecode");
         assert!(
             prog.instrs
                 .iter()
