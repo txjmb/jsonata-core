@@ -1162,17 +1162,25 @@ pub mod string {
 
     /// $trim(str) - Normalize and trim whitespace
     ///
-    /// Normalizes whitespace by replacing runs of whitespace characters (space, tab, newline, etc.)
-    /// with a single space, then strips leading and trailing spaces.
+    /// Normalizes runs of `[ \t\n\r]` to a single ASCII space and strips
+    /// leading and trailing `[ \t\n\r]`, matching jsonata-js (`functions.js`).
     pub fn trim(s: &str) -> Result<JValue, FunctionError> {
-        use regex::Regex;
-        use std::sync::OnceLock;
-
-        static WS_REGEX: OnceLock<Regex> = OnceLock::new();
-        let ws_regex = WS_REGEX.get_or_init(|| Regex::new(r"[ \t\n\r]+").unwrap());
-
-        let normalized = ws_regex.replace_all(s, " ");
-        Ok(JValue::string(normalized.trim()))
+        let is_ws = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r');
+        let trimmed = s.trim_matches(is_ws);
+        let mut out = String::with_capacity(trimmed.len());
+        let mut in_ws = false;
+        for c in trimmed.chars() {
+            if is_ws(c) {
+                if !in_ws {
+                    out.push(' ');
+                    in_ws = true;
+                }
+            } else {
+                out.push(c);
+                in_ws = false;
+            }
+        }
+        Ok(JValue::string(out))
     }
 
     /// $contains(str, pattern) - Check if string contains substring or matches regex
@@ -1203,6 +1211,28 @@ pub mod string {
         separator: &JValue,
         limit: Option<usize>,
     ) -> Result<JValue, FunctionError> {
+        split_with_limits(s, separator, limit, None)
+    }
+
+    /// $split with optional `max_sequence_length` enforcement (D2015).
+    pub(crate) fn split_with_limits(
+        s: &str,
+        separator: &JValue,
+        limit: Option<usize>,
+        max_sequence_length: Option<usize>,
+    ) -> Result<JValue, FunctionError> {
+        let check_len = |len: usize| -> Result<(), FunctionError> {
+            if let Some(max) = max_sequence_length {
+                if len > max {
+                    return Err(FunctionError::RuntimeError(format!(
+                        "D2015: The maximum sequence length of {} was exceeded.",
+                        max
+                    )));
+                }
+            }
+            Ok(())
+        };
+
         // Check if separator is a regex
         if let Some((pattern, flags)) = extract_regex(separator) {
             let re = build_regex(&pattern, &flags)?;
@@ -1219,12 +1249,14 @@ pub mod string {
                     if limit.is_some_and(|lim| count >= lim) {
                         break;
                     }
+                    check_len(parts.len() + 1)?;
                     parts.push(JValue::string(matches.piece(start, found.byte_start)));
                     start = found.byte_end;
                     current = matches.next_match()?;
                     count += 1;
                 }
-                if limit.map_or(true, |lim| count < lim) {
+                if limit.is_none_or(|lim| count < lim) {
+                    check_len(parts.len() + 1)?;
                     parts.push(JValue::string(matches.piece(start, matches.text().len())));
                 }
             }
@@ -1247,47 +1279,59 @@ pub mod string {
         };
 
         if sep.is_empty() {
-            // Split into individual characters
-            let chars: Vec<JValue> = s.chars().map(|c| JValue::string(c.to_string())).collect();
-            // Truncate to limit if specified
-            let result = if let Some(lim) = limit {
-                chars.into_iter().take(lim).collect()
-            } else {
-                chars
-            };
+            // Split into individual characters, applying `limit` lazily so we
+            // don't materialize millions of chars only to take a prefix.
+            let mut buf = [0u8; 4];
+            let mut result = Vec::new();
+            let iter = s.chars().take(limit.unwrap_or(usize::MAX));
+            for c in iter {
+                check_len(result.len() + 1)?;
+                result.push(JValue::string(c.encode_utf8(&mut buf) as &str));
+            }
             return Ok(JValue::array(result));
         }
 
-        let parts: Vec<JValue> = s.split(sep).map(JValue::string).collect();
-
-        // Truncate to limit if specified (limit is max number of results)
-        let result = if let Some(lim) = limit {
-            parts.into_iter().take(lim).collect()
-        } else {
-            parts
-        };
-
+        let mut result = Vec::new();
+        for part in s.split(sep).take(limit.unwrap_or(usize::MAX)) {
+            check_len(result.len() + 1)?;
+            result.push(JValue::string(part));
+        }
         Ok(JValue::array(result))
     }
 
     /// $join(array, separator) - Join array into string
     pub fn join(arr: &[JValue], separator: Option<&str>) -> Result<JValue, FunctionError> {
         let sep = separator.unwrap_or("");
-        let parts: Result<Vec<String>, FunctionError> = arr
-            .iter()
-            .map(|v| match v {
-                JValue::String(s) => Ok(s.to_string()),
-                JValue::Number(n) => Ok(format_join_number(*n)),
-                JValue::Bool(b) => Ok(b.to_string()),
-                JValue::Null => Ok(String::new()),
-                _ => Err(FunctionError::TypeError(
-                    "Cannot join array containing objects or nested arrays".to_string(),
-                )),
-            })
-            .collect();
-
-        let parts = parts?;
-        Ok(JValue::string(parts.join(sep)))
+        // Validate elements and compute exact capacity in one pass for strings,
+        // avoiding an intermediate Vec<String> allocation.
+        let mut total_bytes = sep.len().saturating_mul(arr.len().saturating_sub(1));
+        for v in arr {
+            match v {
+                JValue::String(s) => total_bytes = total_bytes.saturating_add(s.len()),
+                JValue::Number(_) => total_bytes = total_bytes.saturating_add(16),
+                JValue::Bool(b) => total_bytes = total_bytes.saturating_add(if *b { 4 } else { 5 }),
+                JValue::Null => {}
+                _ => {
+                    return Err(FunctionError::TypeError(
+                        "Cannot join array containing objects or nested arrays".to_string(),
+                    ))
+                }
+            }
+        }
+        let mut out = String::with_capacity(total_bytes);
+        for (i, v) in arr.iter().enumerate() {
+            if i > 0 {
+                out.push_str(sep);
+            }
+            match v {
+                JValue::String(s) => out.push_str(s),
+                JValue::Number(n) => out.push_str(&format_join_number(*n)),
+                JValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+                JValue::Null => {}
+                _ => unreachable!("validated above"),
+            }
+        }
+        Ok(JValue::string(out))
     }
 
     /// Format a number for $join. Unreachable through validated dispatch —
@@ -1632,6 +1676,17 @@ pub mod string {
         s: &str,
         limit: Option<usize>,
     ) -> Result<JValue, FunctionError> {
+        match_regex_with_limits(re, s, limit, None)
+    }
+
+    /// `$match` with optional `max_sequence_length` enforcement (D2015) and
+    /// per-match timeout/cancellation checks.
+    pub(crate) fn match_regex_with_limits(
+        re: &JsRegex,
+        s: &str,
+        limit: Option<usize>,
+        max_sequence_length: Option<usize>,
+    ) -> Result<JValue, FunctionError> {
         let mut results = Vec::new();
         if limit == Some(0) {
             return Ok(JValue::sequence(results));
@@ -1639,6 +1694,15 @@ pub mod string {
         let mut matches = RegexMatches::new(re, s).counting_utf16();
         let mut current = matches.next_match()?;
         while let Some(found) = current {
+            check_regex_interrupt()?;
+            if let Some(max) = max_sequence_length {
+                if results.len() + 1 > max {
+                    return Err(FunctionError::RuntimeError(format!(
+                        "D2015: The maximum sequence length of {} was exceeded.",
+                        max
+                    )));
+                }
+            }
             let (index, _) = found.utf16_span.expect("counting UTF-16 offsets");
             let mut match_obj = IndexMap::with_capacity(3);
             match_obj.insert("match".to_string(), JValue::string(&*found.text));
@@ -1773,7 +1837,13 @@ pub mod boolean {
     pub fn boolean(value: &JValue) -> Result<JValue, FunctionError> {
         crate::evaluator::compiled_boolean(value)
             .map(JValue::Bool)
-            .map_err(|_| FunctionError::RuntimeError("D1001: Number out of range".to_string()))
+            .map_err(|e| match e {
+                #[cfg(feature = "python")]
+                crate::evaluator::EvaluatorError::PyConversionError(m) => {
+                    FunctionError::PyConversionError(m)
+                }
+                other => FunctionError::RuntimeError(other.message().to_string()),
+            })
     }
 }
 
@@ -1922,46 +1992,53 @@ pub mod numeric {
             JValue::String(s) => {
                 let trimmed = s.trim();
 
-                // Try hex, octal, or binary format first (0x, 0o, 0b)
+                // Try hex, octal, or binary format first (0x, 0o, 0b).
+                // Reject '+'/'-' after the prefix (unlike i64::from_str_radix)
+                // to match JS Number("0x+10") -> NaN -> D3030, and parse into
+                // u128 so large hex literals (> i64::MAX) work.
+                let parse_prefixed =
+                    |stripped: &str, radix: u32| -> Result<JValue, FunctionError> {
+                        if stripped.is_empty() || !stripped.chars().all(|c| c.is_digit(radix)) {
+                            return Err(FunctionError::RuntimeError(format!(
+                                "D3030: Cannot convert '{}' to number",
+                                s
+                            )));
+                        }
+                        let val = if let Ok(n) = u128::from_str_radix(stripped, radix) {
+                            n as f64
+                        } else {
+                            // Overflowed u128: accumulate as f64
+                            let r = radix as f64;
+                            let mut acc = 0.0_f64;
+                            for c in stripped.chars() {
+                                acc = acc * r + c.to_digit(radix).unwrap_or(0) as f64;
+                            }
+                            acc
+                        };
+                        if !val.is_finite() {
+                            return Err(FunctionError::RuntimeError(format!(
+                                "D3030: Cannot convert '{}' to number",
+                                s
+                            )));
+                        }
+                        Ok(JValue::Number(val))
+                    };
+
                 if let Some(stripped) = trimmed
                     .strip_prefix("0x")
                     .or_else(|| trimmed.strip_prefix("0X"))
                 {
-                    // Hexadecimal
-                    return i64::from_str_radix(stripped, 16)
-                        .map(|n| JValue::Number(n as f64))
-                        .map_err(|_| {
-                            FunctionError::RuntimeError(format!(
-                                "D3030: Cannot convert '{}' to number",
-                                s
-                            ))
-                        });
+                    return parse_prefixed(stripped, 16);
                 } else if let Some(stripped) = trimmed
                     .strip_prefix("0o")
                     .or_else(|| trimmed.strip_prefix("0O"))
                 {
-                    // Octal
-                    return i64::from_str_radix(stripped, 8)
-                        .map(|n| JValue::Number(n as f64))
-                        .map_err(|_| {
-                            FunctionError::RuntimeError(format!(
-                                "D3030: Cannot convert '{}' to number",
-                                s
-                            ))
-                        });
+                    return parse_prefixed(stripped, 8);
                 } else if let Some(stripped) = trimmed
                     .strip_prefix("0b")
                     .or_else(|| trimmed.strip_prefix("0B"))
                 {
-                    // Binary
-                    return i64::from_str_radix(stripped, 2)
-                        .map(|n| JValue::Number(n as f64))
-                        .map_err(|_| {
-                            FunctionError::RuntimeError(format!(
-                                "D3030: Cannot convert '{}' to number",
-                                s
-                            ))
-                        });
+                    return parse_prefixed(stripped, 2);
                 }
 
                 // Try decimal format
@@ -2425,50 +2502,54 @@ pub mod numeric {
         // value is rounded to an integer and no separator is shown:
         // `$formatNumber(1.5, "0.")` is "2", not "1.5" (#136).
 
-        // Find grouping positions in integer part
+        // Find grouping positions in integer part in a single O(N) reverse pass.
         let mut grouping_positions = Vec::new();
-        let int_chars: Vec<char> = integer_part.chars().collect();
-        for (i, &c) in int_chars.iter().enumerate() {
+        let mut digits_to_right = 0usize;
+        for c in integer_part.chars().rev() {
             if c == grouping_sep {
-                // Count digits to the right of this separator
-                let digits_to_right = int_chars[i + 1..]
-                    .iter()
-                    .filter(|&&ch| is_digit_in_family(ch, zero_digit) || ch == digit_char)
-                    .count();
                 grouping_positions.push(digits_to_right);
+            } else if is_digit_in_family(c, zero_digit) || c == digit_char {
+                digits_to_right += 1;
             }
         }
+        grouping_positions.reverse();
 
-        // Check if grouping is regular (same interval)
+        // Check if grouping is regular (all multiples 1..=k of GCD).
         let regular_grouping = if grouping_positions.is_empty() {
             0
-        } else if grouping_positions.len() == 1 {
-            grouping_positions[0]
         } else {
-            // Check if all intervals are the same
-            let first_interval = grouping_positions[0];
-            if grouping_positions.iter().all(|&p| {
-                grouping_positions.iter().filter(|&&x| x == p).count()
-                    == grouping_positions.len() / first_interval
-                    || (p % first_interval == 0 && grouping_positions.contains(&first_interval))
-            }) {
-                first_interval
+            fn gcd(mut a: usize, mut b: usize) -> usize {
+                while b != 0 {
+                    let t = b;
+                    b = a % b;
+                    a = t;
+                }
+                a
+            }
+            let factor = grouping_positions.iter().copied().fold(0usize, gcd);
+            if factor == 0 {
+                0
             } else {
-                0 // Irregular grouping
+                let pos_set: std::collections::HashSet<usize> =
+                    grouping_positions.iter().copied().collect();
+                if pos_set.len() == grouping_positions.len()
+                    && (1..=grouping_positions.len()).all(|k| pos_set.contains(&(k * factor)))
+                {
+                    factor
+                } else {
+                    0 // Irregular grouping
+                }
             }
         };
 
-        // Find grouping positions in fractional part
+        // Find grouping positions in fractional part in a single O(N) pass.
         let mut fractional_grouping_positions = Vec::new();
-        let frac_chars: Vec<char> = fractional_part.chars().collect();
-        for (i, &c) in frac_chars.iter().enumerate() {
+        let mut digits_to_left = 0usize;
+        for c in fractional_part.chars() {
             if c == grouping_sep {
-                // For fractional part, count digits to the left of this separator
-                let digits_to_left = frac_chars[..i]
-                    .iter()
-                    .filter(|&&ch| is_digit_in_family(ch, zero_digit) || ch == digit_char)
-                    .count();
                 fractional_grouping_positions.push(digits_to_left);
+            } else if is_digit_in_family(c, zero_digit) || c == digit_char {
+                digits_to_left += 1;
             }
         }
 
@@ -2547,88 +2628,69 @@ pub mod numeric {
                 *e += 1;
             }
         }
-        let mut num_str = decimal::decimal_digits_to_string(&rounded, parts.max_fractional_digits);
+        let num_str = decimal::decimal_digits_to_string(&rounded, parts.max_fractional_digits);
 
-        // Replace '.' with decimal separator
-        if decimal_sep != '.' {
-            num_str = num_str.replace('.', &decimal_sep.to_string());
-        }
-
-        // Split into integer and fractional parts
-        let decimal_pos = num_str.find(decimal_sep).unwrap_or(num_str.len());
-        let mut integer_str = num_str[..decimal_pos].to_string();
-        let mut fractional_str = if decimal_pos < num_str.len() {
-            num_str[decimal_pos + 1..].to_string()
+        // Split into integer and fractional parts on ASCII '.' before applying
+        // `decimal_sep` (which may be a multi-byte UTF-8 character).
+        let (int_slice, frac_slice) = match num_str.split_once('.') {
+            Some((int_s, frac_s)) => (int_s, frac_s),
+            None => (num_str.as_str(), ""),
+        };
+        let int_trimmed = int_slice.trim_start_matches('0');
+        let int_trimmed = if int_trimmed.is_empty() {
+            "0"
         } else {
+            int_trimmed
+        };
+        let mut integer_str = if int_trimmed == "0" && parts.min_integer_digits == 0 {
             String::new()
+        } else if int_trimmed.len() < parts.min_integer_digits {
+            let pad = parts.min_integer_digits - int_trimmed.len();
+            let mut s = String::with_capacity(parts.min_integer_digits);
+            for _ in 0..pad {
+                s.push('0');
+            }
+            s.push_str(int_trimmed);
+            s
+        } else {
+            int_trimmed.to_string()
         };
 
-        // The digits are ASCII until the zero-digit family is applied below,
-        // so trim and pad with ASCII '0': comparing against a custom zero
-        // digit never matched, and `$formatNumber(0.5, "#.\u{660}",
-        // {"zero-digit":"\u{660}"})` kept a leading zero jsonata-js drops.
-        // Strip leading zeros from integer part
-        while integer_str.len() > 1 && integer_str.starts_with('0') {
-            integer_str.remove(0);
-        }
-        // Whether a lone zero is shown is decided by the *minimum* integer
-        // digit count, not by whether the picture had an integer part at all.
-        // `"#.#"` has an integer part, but `#` is optional and the F&O
-        // adjustments leave the minimum at zero, so `$formatNumber(0.25,
-        // "#.#")` is ".2" -- no leading zero. `"#"` alone is different: the
-        // adjustment raises its minimum to 1, so it keeps the "0".
-        if integer_str == "0" && parts.min_integer_digits == 0 {
-            integer_str.clear();
-        }
-        if integer_str.is_empty() && parts.min_integer_digits > 0 {
-            integer_str.push('0');
-        }
-
-        // Strip trailing zeros from fractional part
-        while !fractional_str.is_empty() && fractional_str.ends_with('0') {
-            fractional_str.pop();
-        }
-
-        // Pad integer part to minimum size
-        while integer_str.len() < parts.min_integer_digits {
-            integer_str.insert(0, '0');
-        }
-
-        // Pad fractional part to minimum size
-        while fractional_str.len() < parts.min_fractional_digits {
-            fractional_str.push('0');
-        }
-
-        // Trim trailing zeros beyond minimum (for optional # digits)
-        while fractional_str.len() > parts.min_fractional_digits {
-            if fractional_str.ends_with('0') {
-                fractional_str.pop();
-            } else {
-                break;
+        // Strip trailing zeros from fractional part, then pad to minimum size.
+        let mut fractional_str = frac_slice.trim_end_matches('0').to_string();
+        if fractional_str.len() < parts.min_fractional_digits {
+            let pad = parts.min_fractional_digits - fractional_str.len();
+            fractional_str.reserve(pad);
+            for _ in 0..pad {
+                fractional_str.push('0');
             }
         }
 
         // Add grouping separators to integer part
-        if parts.regular_grouping > 0 {
+        if let Some(est_seps) = integer_str.len().checked_div(parts.regular_grouping) {
             // Regular grouping (e.g., every 3 digits for "#,###")
-            let mut grouped = String::new();
             let chars: Vec<char> = integer_str.chars().collect();
+            let mut grouped =
+                String::with_capacity(integer_str.len() + est_seps * grouping_sep.len_utf8());
             for (i, &c) in chars.iter().enumerate() {
                 grouped.push(c);
                 let pos_from_right = chars.len() - i - 1;
-                if pos_from_right > 0 && pos_from_right % parts.regular_grouping == 0 {
+                if pos_from_right > 0 && pos_from_right.is_multiple_of(parts.regular_grouping) {
                     grouped.push(grouping_sep);
                 }
             }
             integer_str = grouped;
         } else if !parts.grouping_positions.is_empty() {
             // Irregular grouping (e.g., "9,99,999")
-            let mut grouped = String::new();
+            let pos_set: std::collections::HashSet<usize> =
+                parts.grouping_positions.iter().copied().collect();
             let chars: Vec<char> = integer_str.chars().collect();
+            let mut grouped =
+                String::with_capacity(integer_str.len() + pos_set.len() * grouping_sep.len_utf8());
             for (i, &c) in chars.iter().enumerate() {
                 grouped.push(c);
                 let pos_from_right = chars.len() - i - 1;
-                if parts.grouping_positions.contains(&pos_from_right) {
+                if pos_set.contains(&pos_from_right) {
                     grouped.push(grouping_sep);
                 }
             }
@@ -2637,13 +2699,20 @@ pub mod numeric {
 
         // Add grouping separators to fractional part
         if !parts.fractional_grouping_positions.is_empty() {
-            let mut grouped = String::new();
+            let pos_set: std::collections::HashSet<usize> = parts
+                .fractional_grouping_positions
+                .iter()
+                .copied()
+                .collect();
             let chars: Vec<char> = fractional_str.chars().collect();
+            let mut grouped = String::with_capacity(
+                fractional_str.len() + pos_set.len() * grouping_sep.len_utf8(),
+            );
             for (i, &c) in chars.iter().enumerate() {
                 grouped.push(c);
                 // For fractional grouping, positions are counted from the left
                 let pos_from_left = i + 1;
-                if parts.fractional_grouping_positions.contains(&pos_from_left) {
+                if pos_set.contains(&pos_from_left) {
                     grouped.push(grouping_sep);
                 }
             }
@@ -2726,12 +2795,20 @@ pub mod numeric {
         scaling_factor: usize,
     }
 
+    /// Round a finite f64 to the nearest integer using round-half-to-even
+    /// (banker's rounding), matching jsonata-js's `round(n, 0)`.
+    pub(crate) fn round_half_even_f64(value: f64) -> f64 {
+        let rounded = value.round_ties_even();
+        if rounded == 0.0 {
+            0.0
+        } else {
+            rounded
+        }
+    }
+
     /// $formatBase(value, radix) - Convert number to string in specified base
     /// radix defaults to 10, must be between 2 and 36
     pub fn format_base(value: f64, radix: Option<i64>) -> Result<JValue, FunctionError> {
-        // Round to integer
-        let int_value = value.round() as i64;
-
         // Default radix is 10
         let radix = radix.unwrap_or(10);
 
@@ -2743,30 +2820,52 @@ pub mod numeric {
             )));
         }
 
-        // Handle negative numbers
-        let is_negative = int_value < 0;
-        let abs_value = int_value.unsigned_abs();
+        if !value.is_finite() {
+            return Ok(JValue::string(if value.is_nan() {
+                "NaN"
+            } else if value.is_sign_negative() {
+                "-Infinity"
+            } else {
+                "Infinity"
+            }));
+        }
 
-        // Convert to string in specified base
-        let digits = "0123456789abcdefghijklmnopqrstuvwxyz";
-        let mut result = String::new();
-        let mut val = abs_value;
+        // Round to nearest integer using banker's rounding (round-half-to-even),
+        // matching jsonata-js `functions.js:formatBase`.
+        let rounded = round_half_even_f64(value);
+        let is_negative = rounded < 0.0;
+        let abs_f = rounded.abs();
 
-        if val == 0 {
-            result.push('0');
-        } else {
+        // Convert to string in specified base without O(N^2) insert(0, ...)
+        // and without i64 saturation for large values.
+        const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+        let mut buf: Vec<u8> = Vec::new();
+
+        if abs_f == 0.0 {
+            buf.push(b'0');
+        } else if abs_f < (1u128 << 127) as f64 {
+            let mut val = abs_f as u128;
+            let base = radix as u128;
             while val > 0 {
-                let digit = (val % radix as u64) as usize;
-                result.insert(0, digits.chars().nth(digit).unwrap());
-                val /= radix as u64;
+                let digit = (val % base) as usize;
+                buf.push(DIGITS[digit]);
+                val /= base;
+            }
+        } else {
+            let base = radix as f64;
+            let mut val = abs_f;
+            while val >= 1.0 {
+                let digit = (val % base) as usize;
+                buf.push(DIGITS[digit.min(35)]);
+                val = (val / base).floor();
             }
         }
 
-        // Add negative sign if needed
         if is_negative {
-            result.insert(0, '-');
+            buf.push(b'-');
         }
-
+        buf.reverse();
+        let result = String::from_utf8(buf).expect("ASCII base digits");
         Ok(JValue::string(result))
     }
 }
@@ -2809,9 +2908,9 @@ pub mod array {
             result.sort_by(|a, b| {
                 let a_num = a.as_f64().unwrap();
                 let b_num = b.as_f64().unwrap();
-                a_num
-                    .partial_cmp(&b_num)
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                // Use total_cmp so NaN values satisfy strict weak ordering and
+                // cannot trigger a driftsort comparator-consistency panic.
+                a_num.total_cmp(&b_num)
             });
         } else if all_strings {
             result.sort_by(|a, b| {
@@ -3026,7 +3125,6 @@ pub mod encoding {
     use super::*;
     use base64::{engine::general_purpose, Engine as _};
 
-    /// $base64encode(string) - Encode string to base64
     /// Decode base64 the way Node's `Buffer.from(str, 'base64')` does, which
     /// is what jsonata-js delegates to.
     ///

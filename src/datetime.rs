@@ -15,8 +15,9 @@ fn iso8601_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"^(\d{4})(?:-([01]\d))?(?:-([0-3]\d))?(?:T([0-2]\d):([0-5]\d):([0-5]\d))?(?:\.(\d+))?(Z|[+-][0-2]\d:?[0-5]\d)?$"
-        ).unwrap()
+            r"^([0-9]{4})(?:-([01][0-9]))?(?:-([0-3][0-9]))?(?:T([0-2][0-9]):([0-5][0-9]):([0-5][0-9]))?(?:\.([0-9]+))?(Z|[+-][0-2][0-9]:?[0-5][0-9])?$",
+        )
+        .unwrap()
     })
 }
 
@@ -393,6 +394,9 @@ const MAGNITUDES: [&str; 4] = ["Thousand", "Million", "Billion", "Trillion"];
 // unbounded. The magnitude clamp to MAGNITUDES.len() keeps recursion depth and the
 // literal word list finite regardless.
 fn words_lookup(num: f64, prev: bool, ord: bool) -> String {
+    if !num.is_finite() {
+        return String::new();
+    }
     if num <= 19.0 {
         format!(
             "{}{}",
@@ -458,9 +462,9 @@ fn words_lookup(num: f64, prev: bool, ord: bool) -> String {
 
 /// Converts a number into English words
 fn number_to_words(value: f64, ordinal: bool) -> String {
-    if value.is_nan() {
-        // A component of an out-of-range date: empty, as in roman numerals
-        // and letters (jsonata-js 2.3.0).
+    if !value.is_finite() {
+        // NaN (out-of-range date) or Infinity (overflowed parse): empty string
+        // instead of recursing infinitely in `words_lookup`.
         return String::new();
     }
     words_lookup(value, false, ordinal)
@@ -852,14 +856,20 @@ fn format_integer_value(value: f64, format: &IntegerFormat) -> Result<String, Da
     let value = value.abs();
 
     let mut formatted = match format.primary {
-        PrimaryFormat::Letters => decimal_to_letters(
-            value as i64,
-            if format.case == TCase::Upper {
-                'A'
+        PrimaryFormat::Letters => {
+            if !value.is_finite() {
+                String::new()
             } else {
-                'a'
-            },
-        ),
+                decimal_to_letters(
+                    value as i64,
+                    if format.case == TCase::Upper {
+                        'A'
+                    } else {
+                        'a'
+                    },
+                )
+            }
+        }
         // There is no numeral larger than M, so a large number would be a
         // long run of them (1e15 is 1e12 Ms). Like jsonata-js 2.3.0, numbers
         // above ten thousand Ms are formatted as plain decimal digits, from
@@ -911,24 +921,53 @@ fn format_integer_value(value: f64, format: &IntegerFormat) -> Result<String, Da
                     .map(|c| char::from_u32(c as u32 + format.zero_code - 0x30).unwrap_or(c))
                     .collect();
             }
-            // Insert the grouping-separator-signs, if any.
-            let mut chars: Vec<char> = digits.chars().collect();
+            // Insert the grouping-separator-signs in O(N + M) time.
             if format.regular {
                 let sep = &format.grouping_separators[0];
-                let n = chars.len().saturating_sub(1) / sep.position;
-                for ii in (1..=n).rev() {
-                    let pos = chars.len() - ii * sep.position;
-                    chars.insert(pos, sep.character);
+                let chars: Vec<char> = digits.chars().collect();
+                let mut out = String::with_capacity(
+                    digits.len()
+                        + chars.len().saturating_sub(1) / sep.position * sep.character.len_utf8(),
+                );
+                for (idx, &ch) in chars.iter().enumerate() {
+                    if idx > 0 && (chars.len() - idx).is_multiple_of(sep.position) {
+                        out.push(sep.character);
+                    }
+                    out.push(ch);
                 }
+                out
+            } else if format.grouping_separators.is_empty() {
+                digits
             } else {
-                let mut seps = format.grouping_separators.clone();
-                seps.reverse();
-                for sep in seps {
-                    let pos = chars.len().saturating_sub(sep.position);
-                    chars.insert(pos, sep.character);
+                // `grouping_separators` is ordered right-to-left (non-decreasing
+                // `position`), so iterating in reverse produces non-increasing
+                // `position` values and monotonically non-decreasing insertion
+                // indices `total_len.saturating_sub(sep.position)`. A two-stack
+                // gap buffer performs every insertion in amortized O(1).
+                let mut right: Vec<char> = digits.chars().rev().collect();
+                let mut left: Vec<char> =
+                    Vec::with_capacity(right.len() + format.grouping_separators.len());
+                for sep in format.grouping_separators.iter().rev() {
+                    let target = (left.len() + right.len()).saturating_sub(sep.position);
+                    while left.len() < target {
+                        if let Some(ch) = right.pop() {
+                            left.push(ch);
+                        } else {
+                            break;
+                        }
+                    }
+                    right.push(sep.character);
                 }
+                let mut out =
+                    String::with_capacity(digits.len() + format.grouping_separators.len());
+                for ch in left {
+                    out.push(ch);
+                }
+                for ch in right.into_iter().rev() {
+                    out.push(ch);
+                }
+                out
             }
-            chars.into_iter().collect()
         }
         PrimaryFormat::Sequence => {
             return Err(coded("D3130", format.token.clone().unwrap_or_default()));
@@ -1067,6 +1106,7 @@ fn analyse_date_time_picture(picture: &str) -> Result<Vec<PictureItem>, DateTime
                 return Err(coded("D3135", "empty component specifier"));
             }
             let component = marker.chars().next().unwrap();
+            let comp_len = component.len_utf8();
 
             let comma = marker.rfind(',');
             let (pres_mod, width) = if let Some(comma_idx) = comma {
@@ -1104,7 +1144,7 @@ fn analyse_date_time_picture(picture: &str) -> Result<Vec<PictureItem>, DateTime
                     None => (parse_width(width_mod)?, None),
                 };
                 (
-                    marker[1..comma_idx].to_string(),
+                    marker[comp_len..comma_idx].to_string(),
                     Some(WidthSpec {
                         min: min.filter(|w| *w >= 0.0).map(|w| w as usize),
                         max: max.filter(|w| *w >= 0.0).map(|w| w as usize),
@@ -1114,7 +1154,7 @@ fn analyse_date_time_picture(picture: &str) -> Result<Vec<PictureItem>, DateTime
                     }),
                 )
             } else {
-                (marker[1..].to_string(), None)
+                (marker[comp_len..].to_string(), None)
             };
 
             let mut m = MarkerSpec {
@@ -1648,26 +1688,36 @@ fn format_fractional_seconds(millis: i64, marker: &MarkerSpec) -> Result<String,
     while fraction.len() < min_digits {
         fraction.push('0');
     }
-    let mut digits: Vec<String> = fraction
+    let digits: Vec<char> = fraction
         .chars()
         .take(max_digits)
         .map(|d| {
             let code = format.zero_code + d.to_digit(10).unwrap_or(0);
-            char::from_u32(code).unwrap_or(d).to_string()
+            char::from_u32(code).unwrap_or(d)
         })
         .collect();
     // Grouping positions count from the left. The output never exceeds the
     // adjusted picture's width, so separators never need extrapolating.
+    // Collect prefixes per digit slot in O(N) (emitted in reverse to match
+    // repeated prepending if multiple non-digit chars appear at one slot).
+    let mut prefixes: Vec<Vec<char>> = vec![Vec::new(); digits.len()];
     let mut position = 0;
     for character in picture {
         let code = character as u32;
         if character == '#' || (code >= format.zero_code && code <= format.zero_code + 9) {
             position += 1;
         } else if position < digits.len() {
-            digits[position] = format!("{character}{}", digits[position]);
+            prefixes[position].push(character);
         }
     }
-    Ok(digits.concat())
+    let mut out = String::with_capacity(digits.len());
+    for (pref, d) in prefixes.into_iter().zip(digits) {
+        for ch in pref.into_iter().rev() {
+            out.push(ch);
+        }
+        out.push(d);
+    }
+    Ok(out)
 }
 
 fn iso_default_picture_spec() -> &'static Vec<PictureItem> {
@@ -2457,8 +2507,13 @@ fn literal_positions(literal: &[char], text: &[char], stride: usize) -> Vec<bool
 /// leaving the bare digit string the reference's `matcher.parse` works on.
 fn decimal_digits(fmt: &IntegerFormat, captured: &str) -> String {
     let mut digits = captured.to_string();
-    if fmt.ordinal && digits.len() >= 2 {
-        digits.truncate(digits.len() - 2);
+    if fmt.ordinal {
+        // Strip the trailing 2-character ordinal suffix ("st"/"nd"/"rd"/"th")
+        // by Unicode scalar value count rather than byte count so multi-byte
+        // UTF-8 inputs cannot panic on a mid-character boundary.
+        if let Some((byte_idx, _)) = digits.char_indices().rev().nth(1) {
+            digits.truncate(byte_idx);
+        }
     }
     // Every grouping separator of the picture, regular or not, in one pass
     // (jsonata-js 2.3.0 `removeGroupingSeparators`; 2.2 stripped only ','
@@ -2593,7 +2648,6 @@ fn parse_date_time(timestamp: &str, picture: &str, now: i64) -> Result<Option<f6
     // an error.
     // Lengths in UTF-16 code units, as JavaScript's `length` counts them.
     let max_length = timestamp.encode_utf16().count();
-    let timestamp: Vec<char> = timestamp.chars().collect();
     let min_length: usize = spec
         .iter()
         .map(|item| match item {
@@ -2604,6 +2658,8 @@ fn parse_date_time(timestamp: &str, picture: &str, now: i64) -> Result<Option<f6
     if min_length > max_length || spec.len().saturating_mul(max_length + 1) > MAX_MATCH_SIZE {
         return Ok(None);
     }
+
+    let timestamp: Vec<char> = timestamp.chars().collect();
 
     let parts = build_matcher_parts(&spec)?;
     let Some(info) = match_parts(&parts, &timestamp) else {
