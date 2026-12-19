@@ -29,56 +29,30 @@ jobs:
   check-quality:
     name: Check Required Workflows
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 10
-
     permissions:
-      contents: read
-      checks: read
+      actions: read
 
     steps:
-      - name: Check Security and Code Quality workflows
+      - name: Require successful CI for the dispatched commit
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COMMIT_SHA: ${{ github.sha }}
-          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "Checking required workflows for commit: $COMMIT_SHA"
-
-          # Check latest Security Scanning workflow run
-          SECURITY_STATUS=$(gh api \
-            "/repos/$REPO/commits/$COMMIT_SHA/check-runs" \
-            --jq '.check_runs | map(select(.name == "Security Summary")) | sort_by(.id) | last | .conclusion // "not_found"' \
-            || echo "not_found")
-
-          # Check latest Code Quality workflow run
-          LINT_STATUS=$(gh api \
-            "/repos/$REPO/commits/$COMMIT_SHA/check-runs" \
-            --jq '.check_runs | map(select(.name == "Lint Summary")) | sort_by(.id) | last | .conclusion // "not_found"' \
-            || echo "not_found")
-
-          echo "Security workflow status: $SECURITY_STATUS"
-          echo "Code Quality workflow status: $LINT_STATUS"
-
-          # Check if workflows passed
-          FAILED=0
-
-          if [ "$SECURITY_STATUS" != "success" ]; then
-            echo "::error::Security Scanning workflow has not passed (status: $SECURITY_STATUS)"
-            FAILED=1
-          fi
-
-          if [ "$LINT_STATUS" != "success" ]; then
-            echo "::error::Code Quality workflow has not passed (status: $LINT_STATUS)"
-            FAILED=1
-          fi
-
-          if [ $FAILED -eq 1 ]; then
-            echo "::error::Required workflows must pass before release. Run security and lint workflows on this commit first."
-            exit 1
-          fi
-
-          echo "✅ All required workflows passed"
+          set -euo pipefail
+          for workflow in test.yml lint.yml security.yml; do
+            # Query each workflow by file and exact revision. PR runs can test a
+            # synthetic merge commit, so only accept push or manual runs here.
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&per_page=100")
+            status=$(jq -r --arg sha "$GITHUB_SHA" '
+              [.workflow_runs[] | select(.head_sha == $sha and
+                (.event == "push" or .event == "workflow_dispatch"))]
+              | max_by(.id) | .conclusion // "missing or incomplete"
+            ' <<< "$runs")
+            if [[ "$status" != success ]]; then
+              echo "::error::$workflow on $GITHUB_SHA is $status. Run it on this revision before releasing."
+              exit 1
+            fi
+          done
 
   validate-version:
     name: Validate Version
@@ -651,10 +625,17 @@ jobs:
           path: changelog.md
           retention-days: 7
 
+  release-ready:
+    name: Check release artifacts
+    runs-on: ubuntu-latest
+    needs: [test-wheels, build-cli-binaries, build-sdist, generate-changelog]
+    steps:
+      - run: echo "All release prerequisites passed."
+
   publish-pypi:
     name: Publish to PyPI
     runs-on: ubuntu-latest
-    needs: [validate-version, test-wheels, build-cli-binaries, generate-changelog]
+    needs: [validate-version, release-ready]
     if: github.event.inputs.dry_run != 'true'
     timeout-minutes: 15
     environment:
@@ -692,7 +673,7 @@ jobs:
   publish-crates:
     name: Publish to crates.io
     runs-on: ubuntu-latest
-    needs: [validate-version, test-wheels, build-cli-binaries]
+    needs: [validate-version, release-ready]
     if: github.event.inputs.dry_run != 'true'
     timeout-minutes: 20
 
@@ -807,7 +788,7 @@ jobs:
   dry-run-summary:
     name: Dry Run Summary
     runs-on: ubuntu-latest
-    needs: [validate-version, test-wheels, generate-changelog]
+    needs: [validate-version, release-ready]
     if: github.event.inputs.dry_run == 'true'
     timeout-minutes: 5
 
