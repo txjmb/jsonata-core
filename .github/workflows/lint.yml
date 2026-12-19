@@ -109,6 +109,9 @@ jobs:
       - name: Install Ruff
         run: uv pip install --system ruff
 
+      - name: Test release workflow in disposable Git repositories
+        run: uv run --no-project --with pyyaml==6.0.3 python .github/scripts/test_release.py -v
+
       - name: Check Python formatting
         run: |
           ruff format --check python/ tests/ benchmarks/ 2>&1 | tee ruff-format-output.txt

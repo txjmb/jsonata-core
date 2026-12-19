@@ -1,0 +1,25 @@
+name: Load release candidate
+description: Apply the prepared version commit to a checkout of the dispatch SHA
+inputs:
+  sha:
+    description: Exact commit prepared by update-version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v8
+      if: inputs.sha != github.sha
+      with:
+        name: release-candidate
+        path: ${{ runner.temp }}/candidate
+    - shell: bash
+      env:
+        CANDIDATE: ${{ inputs.sha }}
+      run: |
+        set -euo pipefail
+        if [[ "$CANDIDATE" != "$GITHUB_SHA" ]]; then
+          git fetch --no-tags "$RUNNER_TEMP/candidate/release.bundle" HEAD
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git checkout --detach "$CANDIDATE"
+        fi
+        test "$(git rev-parse HEAD)" = "$CANDIDATE"

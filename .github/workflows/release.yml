@@ -13,7 +13,7 @@ on:
         type: string
         default: ''
       dry_run:
-        description: 'Dry run (skip publishing)'
+        description: 'Build and test without pushing commits, tags or packages'
         required: false
         type: boolean
         default: false
@@ -39,6 +39,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" != branch ]]; then
+            echo "::error::Dispatch Release from a branch."
+            exit 1
+          fi
           for workflow in test.yml lint.yml security.yml; do
             # Query each workflow by file and exact revision. PR runs can test a
             # synthetic merge commit, so only accept push or manual runs here.
@@ -54,185 +58,46 @@ jobs:
             fi
           done
 
-  validate-version:
-    name: Validate Version
+  update-version:
+    name: Prepare release candidate
     runs-on: ubuntu-latest
     needs: check-quality
-    timeout-minutes: 5
-
-    outputs:
-      version: ${{ steps.validate.outputs.version }}
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Validate version
-        id: validate
-        env:
-          VERSION: ${{ github.event.inputs.version }}
-        run: |
-          # Checks the shape AND that the version is a legal successor of the one in
-          # the manifests. Shape alone is not enough: this input is free text and the
-          # publish steps downstream are irreversible, so a fat-fingered "2.8.8" for
-          # 2.2.8 passes a semver regex and would have tagged and published 2.8.8.
-          ./scripts/check-release-version.sh "$VERSION"
-
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-          echo "Release version: $VERSION"
-
-  update-version:
-    name: Update Version Files
-    runs-on: ubuntu-latest
-    needs: validate-version
     timeout-minutes: 10
-
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.prepare.outputs.version }}
+      sha: ${{ steps.prepare.outputs.sha }}
+      reference: ${{ steps.prepare.outputs.reference }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
-
-      - name: Set up Git
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-      - name: Update Cargo.toml
-        run: |
-          VERSION="${{ needs.validate-version.outputs.version }}"
-          sed -i "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
-
-          echo "Updated Cargo.toml:"
-          grep "^version = " Cargo.toml
-
-      - name: Update pyproject.toml
-        run: |
-          VERSION="${{ needs.validate-version.outputs.version }}"
-          sed -i "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
-
-          echo "Updated pyproject.toml:"
-          grep "^version = " pyproject.toml
-
-      - name: Update Cargo.lock
-        run: |
-          cargo update -p jsonata-core
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-
-      # Keep uv.lock's own jsonatapy entry at the new version. Without this the
-      # lock trails pyproject.toml after every release, and `uv sync --locked`
-      # fails until someone re-locks by hand. Plain `uv lock` keeps every
-      # existing pin; it only re-resolves what pyproject.toml changed.
-      - name: Update uv.lock
-        run: |
-          uv lock
-
-      - name: Update README.md install snippet
-        run: |
-          VERSION="${{ needs.validate-version.outputs.version }}"
-          # The README's Cargo example pins the crate version. Without this step it went
-          # stale on every release and needed a manual follow-up commit, which then
-          # showed up in the next release's commit history.
-          sed -i -E \
-            -e "s/^(jsonata-core = \")[0-9]+\.[0-9]+\.[0-9]+(\")/\1$VERSION\2/" \
-            -e "s/^(jsonata-core = \{ version = \")[0-9]+\.[0-9]+\.[0-9]+(\")/\1$VERSION\2/" \
-            README.md
-
-          # Warn rather than fail: a reworded README snippet should not block a release,
-          # but it should not go silently stale either.
-          if ! grep -q "^jsonata-core = \"$VERSION\"" README.md; then
-            echo "::warning::README.md has no 'jsonata-core = \"$VERSION\"' line after the update. Update the install snippet by hand, or fix this step's pattern."
-          fi
-
-          echo "README.md install snippet:"
-          grep -n "^jsonata-core = " README.md || true
-
-      - name: Bump CHANGELOG.md
+          submodules: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - name: Validate and prepare local version commit
+        id: prepare
         env:
-          VERSION: ${{ needs.validate-version.outputs.version }}
-          RELEASE_NAME: ${{ github.event.inputs.release_name }}
+          VERSION: ${{ inputs.version }}
+          RELEASE_NAME: ${{ inputs.release_name }}
         run: |
-          # Re-run safety, matching "Commit version bump" below: if a prior attempt
-          # at this same version already flushed [Unreleased] into [$VERSION] and
-          # pushed it, [Unreleased] is now legitimately empty - re-running the bump
-          # script would fail loudly on that (by design, for the FIRST run), so skip
-          # entirely once the version's own entry already exists. The same guard covers
-          # a changelog section finalised by hand before dispatch.
-          #
-          # Match the heading prefix only, NOT "] - $DATE": a named release writes
-          # "## [2.2.8] \"Conform-ata\" - 2026-08-25", so anchoring on " - " would miss it,
-          # run the bump anyway, and emit a SECOND, duplicate heading for the same version.
-          if grep -q "^## \[$VERSION\]" CHANGELOG.md; then
-            echo "CHANGELOG.md already has a [$VERSION] entry - skipping (re-run case)"
-          else
-            ./scripts/bump-changelog.sh "$VERSION"
-          fi
-
-          echo "Updated CHANGELOG.md:"
-          head -30 CHANGELOG.md
-
-      - name: Commit version bump
-        env:
-          VERSION: ${{ needs.validate-version.outputs.version }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          git add Cargo.toml pyproject.toml Cargo.lock uv.lock CHANGELOG.md README.md
-
-          # Skip commit if nothing changed (re-run case)
-          if git diff --cached --quiet; then
-            echo "Version files already at $VERSION, skipping commit"
-          else
-            git commit -m "chore: Bump version to $VERSION"
-            git push origin "HEAD:$REF_NAME"
-          fi
-
-          # Create the tag if it doesn't exist yet. If it already exists, verify it points at
-          # the commit this run is actually releasing before treating that as a no-op --
-          # silently reusing a tag that predates this run's commit is exactly how three
-          # separate release-benchmark runs ended up measuring stale code in the past: the
-          # workflow's job graph and matrix come from whatever ref triggered this dispatch, but
-          # every build/test/benchmark job checks out `refs/tags/v$VERSION` explicitly, so a
-          # stale tag silently overrides the intent of the dispatch.
-          CURRENT_SHA=$(git rev-parse HEAD)
-          REMOTE_REFS=$(git ls-remote origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}" || true)
-
-          if [ -z "$REMOTE_REFS" ]; then
-            echo "Tag v$VERSION does not exist yet on origin - creating it"
-            git tag -a "v$VERSION" -m "Release v$VERSION"
-            git push origin "v$VERSION"
-          else
-            # Prefer the peeled (^{}) line for annotated tags -- it's the actual commit the tag
-            # points at, not the tag object's own SHA.
-            REMOTE_TAG_SHA=$(echo "$REMOTE_REFS" | awk '$2 ~ /\^\{\}$/ {print $1}')
-            if [ -z "$REMOTE_TAG_SHA" ]; then
-              REMOTE_TAG_SHA=$(echo "$REMOTE_REFS" | awk '{print $1}' | head -1)
-            fi
-
-            if [ "$REMOTE_TAG_SHA" = "$CURRENT_SHA" ]; then
-              echo "Tag v$VERSION already exists and already points at the current commit ($CURRENT_SHA) - nothing to do"
-            else
-              echo "::error::Tag v$VERSION already exists but points at $REMOTE_TAG_SHA, not the commit this run is releasing ($CURRENT_SHA)."
-              echo "::error::Building, testing, publishing, or benchmarking would silently use the stale commit instead of $CURRENT_SHA -- this has happened before."
-              echo "::error::If you deliberately want to re-point v$VERSION at $CURRENT_SHA (e.g. re-running a release-time job after merging a fix on the same version), delete and recreate the tag yourself first, then re-dispatch this workflow:"
-              echo "::error::  git tag -d v$VERSION && git push origin :refs/tags/v$VERSION && git tag -a v$VERSION -m 'Release v$VERSION' $CURRENT_SHA && git push origin v$VERSION"
-              echo "::error::Otherwise, use a new version number for this release."
-              exit 1
-            fi
-          fi
-
-          echo "tag=v$VERSION" >> $GITHUB_ENV
+          bash scripts/prepare-release.sh "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          reference=$(jq -er .version tests/jsonata-js/package.json)
+          echo "reference=$reference" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.prepare.outputs.sha != github.sha
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release.bundle
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   build-wheels:
     name: Build wheels on ${{ matrix.platform.os }} for ${{ matrix.platform.target }}
     runs-on: ${{ matrix.platform.runner }}
-    needs: [validate-version, update-version]
+    needs: update-version
     timeout-minutes: 60
 
     strategy:
@@ -257,8 +122,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/v${{ needs.validate-version.outputs.version }}
           submodules: true
+      - uses: ./.github/actions/release-candidate
+        with:
+          sha: ${{ needs.update-version.outputs.sha }}
 
       # actions/setup-python needs sudo to run its .pkg installer, and the
       # self-hosted macOS runner has no interactive terminal for that password
@@ -333,13 +200,14 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.platform.os }}-${{ matrix.platform.target }}
+          if-no-files-found: error
           path: dist
           retention-days: 7
 
   build-cli-binaries:
     name: Build CLI binary on ${{ matrix.platform.os }} for ${{ matrix.platform.target }}
     runs-on: ${{ matrix.platform.runner }}
-    needs: [validate-version, update-version]
+    needs: update-version
     timeout-minutes: 60
 
     strategy:
@@ -358,8 +226,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/v${{ needs.validate-version.outputs.version }}
           submodules: true
+      - uses: ./.github/actions/release-candidate
+        with:
+          sha: ${{ needs.update-version.outputs.sha }}
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -390,7 +260,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist-cli
-          tar czf dist-cli/jsonata-v${{ needs.validate-version.outputs.version }}-${{ matrix.platform.target }}.tar.gz \
+          tar czf dist-cli/jsonata-v${{ needs.update-version.outputs.version }}-${{ matrix.platform.target }}.tar.gz \
             -C target/${{ matrix.platform.target }}/release jsonata
 
       - name: Package binary (Windows)
@@ -399,27 +269,30 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist-cli
           Compress-Archive -Path target/${{ matrix.platform.target }}/release/jsonata.exe `
-            -DestinationPath dist-cli/jsonata-v${{ needs.validate-version.outputs.version }}-${{ matrix.platform.target }}.zip
+            -DestinationPath dist-cli/jsonata-v${{ needs.update-version.outputs.version }}-${{ matrix.platform.target }}.zip
 
       - name: Upload CLI binary
         uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.platform.os }}-${{ matrix.platform.target }}
+          if-no-files-found: error
           path: dist-cli
           retention-days: 7
 
   build-sdist:
     name: Build source distribution
     runs-on: ubuntu-latest
-    needs: [validate-version, update-version]
+    needs: update-version
     timeout-minutes: 10
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/v${{ needs.validate-version.outputs.version }}
           submodules: true
+      - uses: ./.github/actions/release-candidate
+        with:
+          sha: ${{ needs.update-version.outputs.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -436,13 +309,14 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: sdist
+          if-no-files-found: error
           path: dist
           retention-days: 7
 
   test-wheels:
     name: Test wheels on ${{ matrix.platform.os }} with Python ${{ matrix.python }}
     runs-on: ${{ matrix.platform.runner }}
-    needs: build-wheels
+    needs: [build-wheels, update-version]
     timeout-minutes: 30
 
     strategy:
@@ -459,6 +333,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: true
+      - uses: ./.github/actions/release-candidate
+        with:
+          sha: ${{ needs.update-version.outputs.sha }}
 
       # Same sudo/no-terminal issue as build-wheels (see the comment there) --
       # actions/setup-python doesn't work on the self-hosted macOS runner.
@@ -549,26 +426,21 @@ jobs:
   generate-changelog:
     name: Generate Changelog
     runs-on: ubuntu-latest
-    needs: [validate-version, test-wheels]
+    needs: update-version
     timeout-minutes: 10
 
-    outputs:
-      changelog: ${{ steps.changelog.outputs.changelog }}
-
     steps:
-      # Check out the release tag, like the build jobs do. The dispatched ref is the
-      # commit BEFORE update-version's bump, where CHANGELOG.md still says
-      # [Unreleased]; the tag carries the finalised [$VERSION] section.
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/v${{ needs.validate-version.outputs.version }}
           fetch-depth: 0
+      - uses: ./.github/actions/release-candidate
+        with:
+          sha: ${{ needs.update-version.outputs.sha }}
 
       - name: Generate changelog
-        id: changelog
         run: |
-          VERSION="v${{ needs.validate-version.outputs.version }}"
+          VERSION="v${{ needs.update-version.outputs.version }}"
           PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
 
           # The release notes are this version's curated CHANGELOG.md section, not a
@@ -578,7 +450,7 @@ jobs:
           {
             echo "## Release $VERSION"
             echo
-            ./scripts/release-notes.sh "${{ needs.validate-version.outputs.version }}"
+            ./scripts/release-notes.sh "${{ needs.update-version.outputs.version }}"
             echo
             if [ -n "$PREV_TAG" ]; then
               echo "**Full commit list:** https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${VERSION}"
@@ -597,46 +469,68 @@ jobs:
           ### Installation
 
           \`\`\`bash
-          pip install jsonatapy==${{ needs.validate-version.outputs.version }}
+          pip install jsonatapy==${{ needs.update-version.outputs.version }}
           \`\`\`
 
           \`\`\`toml
           # Cargo.toml
-          jsonata-core = "${{ needs.validate-version.outputs.version }}"
+          jsonata-core = "${{ needs.update-version.outputs.version }}"
           \`\`\`
 
           ### Verification
 
           \`\`\`python
           import jsonatapy
-          print(jsonatapy.__version__)  # Should print: ${{ needs.validate-version.outputs.version }}
+          print(jsonatapy.__version__)  # Should print: ${{ needs.update-version.outputs.version }}
           \`\`\`
           EOF
-
-          # Save to output (escaped)
-          echo "changelog<<CHANGELOG_EOF" >> $GITHUB_OUTPUT
-          cat changelog.md >> $GITHUB_OUTPUT
-          echo "CHANGELOG_EOF" >> $GITHUB_OUTPUT
 
       - name: Upload changelog
         uses: actions/upload-artifact@v7
         with:
           name: changelog
+          if-no-files-found: error
           path: changelog.md
           retention-days: 7
 
   release-ready:
-    name: Check release artifacts
+    name: Verify release package and prerequisites
     runs-on: ubuntu-latest
-    needs: [test-wheels, build-cli-binaries, build-sdist, generate-changelog]
+    needs: [update-version, test-wheels, build-cli-binaries, build-sdist, generate-changelog]
+    timeout-minutes: 20
     steps:
-      - run: echo "All release prerequisites passed."
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/release-candidate
+        with:
+          sha: ${{ needs.update-version.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo package
+
+  push-release:
+    name: Push verified release commit and tag
+    runs-on: ubuntu-latest
+    needs: [update-version, release-ready]
+    if: ${{ !inputs.dry_run }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/release-candidate
+        with:
+          sha: ${{ needs.update-version.outputs.sha }}
+      - name: Publish Git refs together
+        env:
+          VERSION: ${{ needs.update-version.outputs.version }}
+        run: bash scripts/push-release.sh "$VERSION"
 
   publish-pypi:
     name: Publish to PyPI
     runs-on: ubuntu-latest
-    needs: [validate-version, release-ready]
-    if: github.event.inputs.dry_run != 'true'
+    needs: [update-version, push-release]
+    if: ${{ !inputs.dry_run }}
     timeout-minutes: 15
     environment:
       name: pypi
@@ -673,15 +567,15 @@ jobs:
   publish-crates:
     name: Publish to crates.io
     runs-on: ubuntu-latest
-    needs: [validate-version, release-ready]
-    if: github.event.inputs.dry_run != 'true'
+    needs: [update-version, push-release]
+    if: ${{ !inputs.dry_run }}
     timeout-minutes: 20
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/v${{ needs.validate-version.outputs.version }}
+          ref: ${{ needs.update-version.outputs.sha }}
           submodules: true
 
       - name: Set up Rust
@@ -693,7 +587,7 @@ jobs:
       - name: Publish to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-          VERSION: ${{ needs.validate-version.outputs.version }}
+          VERSION: ${{ needs.update-version.outputs.version }}
         run: |
           # Re-dispatch safety: if an earlier attempt already published this
           # version to crates.io and a downstream job failed, skip publishing
@@ -708,20 +602,13 @@ jobs:
             echo "::error::Unexpected HTTP status ${STATUS} checking crates.io for jsonata-core ${VERSION}"
             exit 1
           fi
-          cargo publish --no-verify
+          cargo publish
 
   create-github-release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [validate-version, test-wheels, build-cli-binaries, generate-changelog, publish-pypi, publish-crates]
-    if: >-
-      !cancelled() &&
-      github.event.inputs.dry_run != 'true' &&
-      needs.test-wheels.result == 'success' &&
-      needs.build-cli-binaries.result == 'success' &&
-      needs.generate-changelog.result == 'success' &&
-      needs.publish-pypi.result == 'success' &&
-      needs.publish-crates.result == 'success'
+    needs: [update-version, publish-pypi, publish-crates]
+    if: ${{ !inputs.dry_run }}
     timeout-minutes: 10
 
     permissions:
@@ -746,8 +633,8 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ needs.validate-version.outputs.version }}
-          name: ${{ github.event.inputs.release_name != '' && format('Release v{0} - "{1}"', needs.validate-version.outputs.version, github.event.inputs.release_name) || format('Release v{0}', needs.validate-version.outputs.version) }}
+          tag_name: v${{ needs.update-version.outputs.version }}
+          name: ${{ github.event.inputs.release_name != '' && format('Release v{0} - "{1}"', needs.update-version.outputs.version, github.event.inputs.release_name) || format('Release v{0}', needs.update-version.outputs.version) }}
           body_path: changelog.md
           draft: false
           prerelease: false
@@ -761,17 +648,17 @@ jobs:
       - name: Add release summary
         run: |
           cat >> $GITHUB_STEP_SUMMARY << EOF
-          # Release v${{ needs.validate-version.outputs.version }} Published! 🎉
+          # Release v${{ needs.update-version.outputs.version }} Published! 🎉
 
-          - **Version:** ${{ needs.validate-version.outputs.version }}
-          - **JSONata Compatibility:** 2.1.0 (100% test suite compatibility)
-          - **PyPI:** [jsonatapy ${{ needs.validate-version.outputs.version }}](https://pypi.org/project/jsonatapy/${{ needs.validate-version.outputs.version }}/)
-          - **GitHub:** [Release v${{ needs.validate-version.outputs.version }}](https://github.com/${{ github.repository }}/releases/tag/v${{ needs.validate-version.outputs.version }})
+          - **Version:** ${{ needs.update-version.outputs.version }}
+          - **JSONata reference:** ${{ needs.update-version.outputs.reference }}
+          - **PyPI:** [jsonatapy ${{ needs.update-version.outputs.version }}](https://pypi.org/project/jsonatapy/${{ needs.update-version.outputs.version }}/)
+          - **GitHub:** [Release v${{ needs.update-version.outputs.version }}](https://github.com/${{ github.repository }}/releases/tag/v${{ needs.update-version.outputs.version }})
 
           ## Installation
 
           \`\`\`bash
-          pip install jsonatapy==${{ needs.validate-version.outputs.version }}
+          pip install jsonatapy==${{ needs.update-version.outputs.version }}
           \`\`\`
 
           ## CLI binary
@@ -788,8 +675,8 @@ jobs:
   dry-run-summary:
     name: Dry Run Summary
     runs-on: ubuntu-latest
-    needs: [validate-version, release-ready]
-    if: github.event.inputs.dry_run == 'true'
+    needs: [update-version, release-ready]
+    if: inputs.dry_run
     timeout-minutes: 5
 
     steps:
@@ -803,14 +690,15 @@ jobs:
           cat >> $GITHUB_STEP_SUMMARY << EOF
           # Dry Run Complete ✅
 
-          This was a **dry run** - no publishing occurred.
+          No branch, tag, package or GitHub Release was published.
 
           ## Version Information
-          - **Version:** ${{ needs.validate-version.outputs.version }}
-          - **JSONata Compatibility:** 2.1.0 (100% test suite compatibility)
+          - **Version:** ${{ needs.update-version.outputs.version }}
+          - **JSONata reference:** ${{ needs.update-version.outputs.reference }}
 
           ## Build Results
-          - ✅ Wheels built successfully
+          - ✅ Wheels, sdist and CLI binaries built successfully
+          - ✅ Cargo package verified
           - ✅ Tests passed
           - ✅ Changelog generated
 
@@ -839,8 +727,8 @@ jobs:
     # hardware, but dedicated, non-virtualized hardware removes the root
     # cause instead of just averaging around it.
     runs-on: [self-hosted, macOS, ARM64]
-    needs: [validate-version, create-github-release]
-    if: needs.create-github-release.result == 'success' && github.event.inputs.dry_run != 'true'
+    needs: [update-version, create-github-release]
+    if: needs.create-github-release.result == 'success' && !inputs.dry_run
     timeout-minutes: 30
 
     permissions:
@@ -848,10 +736,10 @@ jobs:
       issues: write
 
     steps:
-      - name: Checkout release tag
+      - name: Checkout verified release commit
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/v${{ needs.validate-version.outputs.version }}
+          ref: ${{ needs.update-version.outputs.sha }}
           submodules: true
           fetch-depth: 0
 
@@ -945,8 +833,7 @@ jobs:
           # Uses a separate worktree against a fresh fetch of main, same
           # pattern as "Record results to benchmark-data" below, rather than
           # switching this job's own checkout (currently a detached HEAD at
-          # refs/tags/v${{ needs.validate-version.outputs.version }}) to a
-          # different branch mid-job.
+          # the verified commit) to a different branch mid-job.
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
@@ -979,7 +866,7 @@ jobs:
             echo "performance docs unchanged - skipping commit"
           else
             git add docs/performance.md README.md docs/assets
-            git commit -m "docs(benchmarks): update performance.md and README chart for v${{ needs.validate-version.outputs.version }}"
+            git commit -m "docs(benchmarks): update performance.md and README chart for v${{ needs.update-version.outputs.version }}"
             git push origin HEAD:main
           fi
 
@@ -988,7 +875,7 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p benchmarks/baseline
-          VERSION="${{ needs.validate-version.outputs.version }}"
+          VERSION="${{ needs.update-version.outputs.version }}"
           git fetch origin benchmark-data
 
           # Results are namespaced under results/macos-arm64/ (not the old
@@ -1041,7 +928,7 @@ jobs:
 
       - name: Record results to benchmark-data
         run: |
-          VERSION="${{ needs.validate-version.outputs.version }}"
+          VERSION="${{ needs.update-version.outputs.version }}"
           RESULTS_FILE="$(pwd)/benchmarks/${{ steps.run_benchmark.outputs.results_file }}"
 
           git config user.name "github-actions[bot]"
@@ -1079,7 +966,7 @@ jobs:
           script: |
             const fs = require('fs');
             const comparison = JSON.parse(fs.readFileSync('benchmarks/comparison.json', 'utf8'));
-            const version = '${{ needs.validate-version.outputs.version }}';
+            const version = '${{ needs.update-version.outputs.version }}';
 
             let baseline = 'the previous release';
             try {
@@ -1111,18 +998,18 @@ jobs:
     # pre-benchmark tag content. `!cancelled()` keeps a failed or skipped
     # benchmark from blocking the docs publish - docs still go out, just
     # with whatever performance page main currently has.
-    needs: [validate-version, create-github-release, benchmark-and-record]
-    if: ${{ !cancelled() && needs.create-github-release.result == 'success' && github.event.inputs.dry_run != 'true' }}
+    needs: [update-version, create-github-release, benchmark-and-record]
+    if: ${{ !cancelled() && needs.create-github-release.result == 'success' && !inputs.dry_run }}
     timeout-minutes: 10
 
     permissions:
       contents: write
 
     steps:
-      - name: Checkout release tag
+      - name: Checkout verified release commit
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/v${{ needs.validate-version.outputs.version }}
+          ref: ${{ needs.update-version.outputs.sha }}
           fetch-depth: 0
 
       # The tag can never contain this release's own performance numbers:
@@ -1163,7 +1050,7 @@ jobs:
 
       - name: Deploy versioned docs
         run: |
-          VERSION="${{ needs.validate-version.outputs.version }}"
+          VERSION="${{ needs.update-version.outputs.version }}"
           MAJOR_MINOR="${VERSION%.*}"
           mike deploy "$MAJOR_MINOR" stable --update-aliases --push
           mike set-default stable --push

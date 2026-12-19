@@ -193,16 +193,16 @@ So `fix(parser): handle trailing comma` passes; `feat!: ...`, `Fix bug`, and
 - Versions follow jsonata-js's major.minor (a release targeting jsonata-js
   2.3.x is 2.3.x); patch numbers are this project's own. Releases without a
   conformance change can carry a name (the `release_name` input).
-- Don't bump versions by hand. `release.yml` (manual dispatch with
-  `version`, optional `release_name`, `dry_run`) bumps `Cargo.toml`,
-  `pyproject.toml`, `Cargo.lock`, `uv.lock` and the README snippet, rolls the changelog,
-  tags `vX.Y.Z`, builds wheels, sdist and CLI binaries, tests the wheels,
-  publishes to PyPI and crates.io, creates the GitHub release, deploys the
-  versioned docs as `stable`, then benchmarks on the self-hosted runner and
-  commits the new `docs/performance.md` to main. Re-dispatching the same
-  version after a partial failure is safe. Try `dry_run: true` first.
-- Full detail: `docs/development/releasing.md`. Releases are run by the
-  maintainers; an agent should not dispatch one unless asked.
+- Don't bump versions by hand. Dispatch `release.yml` on a branch after Test Suite,
+  Code Quality and Security Scanning pass on the exact commit. A dry run builds
+  and tests the local version commit without pushing refs or publishing packages.
+  A real run pushes the verified commit and tag together, then publishes.
+- After partial publication, prefer **Re-run failed jobs** on the original run.
+  For a fresh dispatch on the bot's version commit, run the three CI workflows
+  manually first if that commit has no push checks.
+- Run `uv run --no-project --with pyyaml==6.0.3 python .github/scripts/test_release.py -v`
+  to test release guards with local repositories. Full release instructions
+  are in `docs/development/releasing.md`. Only dispatch a release when asked.
 
 ## Docs and playground deployment
 
