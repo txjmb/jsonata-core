@@ -120,13 +120,6 @@ def _outcome(fn):
         return ("error", str(exc))
 
 
-@pytest.fixture(params=[False, True], ids=["vm_preferred", "forced_tree_walker"])
-def engine(request):
-    jsonatapy._set_force_tree_walker(request.param)
-    yield request.param
-    jsonatapy._set_force_tree_walker(False)
-
-
 @pytest.mark.parametrize("dataset", sorted(DATASETS), ids=sorted(DATASETS))
 @pytest.mark.parametrize("expr", EXPRESSIONS)
 def test_dict_route_matches_json_route(expr, dataset, engine):

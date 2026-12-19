@@ -45,8 +45,7 @@ def load_test_cases() -> list[tuple[str, str, dict[str, Any]]]:
     groups_dir = Path(__file__).parent.parent / "jsonata-js/test/test-suite/groups"
 
     if not groups_dir.exists():
-        print(f"Warning: Test suite directory not found: {groups_dir}")
-        return test_cases
+        raise FileNotFoundError(f"Initialize the jsonata-js submodule: {groups_dir}")
 
     for group_dir in sorted(groups_dir.iterdir()):
         if not group_dir.is_dir():
@@ -69,7 +68,7 @@ def load_test_cases() -> list[tuple[str, str, dict[str, Any]]]:
                     test_cases.append((test_id, group_name, test_spec))
 
             except Exception as e:
-                print(f"Warning: Could not load test case {case_file}: {e}")
+                raise ValueError(f"Could not load test case {case_file}") from e
 
     return test_cases
 
@@ -86,12 +85,7 @@ def extract_error_code(error_msg: str) -> str | None:
     Returns:
         The error code if found, None otherwise
     """
-    # Not anchored. Our messages are not uniformly "CODE: text" -- many carry a
-    # prefix ("Runtime error: D3030: ...", "Parse error: Invalid syntax:
-    # S0209: ..."). An anchored match read all of those as *uncoded*, and the
-    # caller accepts an uncoded error for any expected code, so 36 cases that
-    # emit exactly the right code were passing without it ever being compared
-    # -- and one case emitting the WRONG code passed the same way.
+    # Codes can follow a prefix such as "Runtime error: " or "Parse error: ".
     match = re.search(r"\b([TDUS]\d{4})\b", str(error_msg))
     return match.group(1) if match else None
 
@@ -101,10 +95,6 @@ def extract_error_code(error_msg: str) -> str | None:
 # removed from here. Empty: the jsonata-js 2.3.2 cases built on an unpaired
 # surrogate, the last entries, pass now that the parser keeps one as a
 # stand-in character (see src/surrogate.rs).
-#
-# Note what does NOT belong here: a case we satisfy only because our error
-# carries no code for the suite to compare. That is not a known divergence, it
-# is an unverified case -- counted by UNVERIFIED_ERROR_CEILING below.
 KNOWN_DIVERGENCES: dict[str, str] = {}
 
 # Reference cases that diverge and also run for minutes, so they are skipped
@@ -141,96 +131,9 @@ print(f"Loaded {len(test_cases)} test cases")
 print(f"{'=' * 70}\n")
 
 
-# How many reference cases the suite cannot actually verify: we raise an error
-# carrying no JSONata code, and an uncoded error is accepted for any expected
-# code.
-#
-# Down from 107 at 2.2.7 to 2, and 2 is the floor rather than a to-do. Both are
-# `$encodeUrl`/`$encodeUrlComponent` on an unpaired surrogate: a Python str can
-# hold one and a Rust String cannot, so the expression never crosses the
-# boundary to be parsed and there is no point at which D3140 could be raised.
-# We fail with a ValueError naming the surrogate instead of leaking PyO3's
-# codec error.
-#
-# The assertion cuts both ways -- it fails if the number grows, and fails
-# telling you to lower it if it shrinks -- so a new uncoded error cannot slip
-# in unnoticed and an improvement cannot go unrecorded. See #144.
-UNVERIFIED_ERROR_CEILING = 2
-
-
-@pytest.mark.reference
-def test_unverified_error_cases_do_not_grow():
-    """Pin how much of the suite asserts only that *something* was raised."""
-    unverified = []
-    for test_id, _group, spec in test_cases:
-        if "code" not in spec and "error" not in spec:
-            continue
-        expr = spec.get("expr")
-        if expr is None:
-            continue
-        if "data" in spec:
-            data = spec["data"]
-        elif "dataset" in spec:
-            data = None if spec["dataset"] is None else DATASETS.get(spec["dataset"])
-        else:
-            data = None
-        bindings = spec.get("bindings", {})
-        # Under the reference runner's guard, as in `test_reference_suite`:
-        # without its time limit a runaway tail loop (tail-recursion/case006)
-        # would never end, since tail calls have no iteration cap (#251).
-        guarded = "timelimit" in spec and "depth" in spec
-        try:
-            compiled = jsonatapy.compile(
-                expr,
-                max_stack_depth=spec["depth"] if guarded else None,
-                timeout=spec["timelimit"] if guarded else None,
-            )
-            if data is None:
-                (
-                    compiled.evaluate_json_or_none(None, bindings)
-                    if bindings
-                    else compiled.evaluate_json_or_none(None)
-                )
-            else:
-                compiled.evaluate(data, bindings) if bindings else compiled.evaluate(data)
-        except Exception as exc:  # any raise is what these cases expect
-            # Unverified means *we* gave the suite nothing to compare: our
-            # error carries no JSONata code. Cases specifying an error object
-            # count the same way -- only its `code` is compared, so an uncoded
-            # error satisfies them too.
-            wants_code = spec.get("code") or spec.get("error", {}).get("code")
-            if wants_code and extract_error_code(str(exc)) is None:
-                unverified.append(test_id)
-
-    assert len(unverified) <= UNVERIFIED_ERROR_CEILING, (
-        f"{len(unverified)} reference cases assert only that something was raised, "
-        f"up from {UNVERIFIED_ERROR_CEILING}. A new error was added without a JSONata "
-        f"code, or an existing one lost its code. See #144.\n"
-        + "\n".join(f"  {t}" for t in unverified[:20])
-    )
-    if len(unverified) < UNVERIFIED_ERROR_CEILING:
-        pytest.fail(
-            f"Only {len(unverified)} cases are now unverified, down from "
-            f"{UNVERIFIED_ERROR_CEILING}. Lower UNVERIFIED_ERROR_CEILING to "
-            f"{len(unverified)} to lock the improvement in."
-        )
-
-
-@pytest.fixture(params=[False, True], ids=["vm_preferred", "forced_tree_walker"])
-def engine(request):
-    """Run every reference case through both evaluation paths.
-
-    The suite ran only whatever the default resolved to, so the tree-walker was
-    exercised by the differential corpus and nowhere else. Nothing here would
-    have caught the two engines answering a reference case differently -- and
-    at 2.2.7 four of them did, each accepted because both answers were errors
-    and the error check was loose. Auditing found no engine-only failure, but
-    "true when someone last checked by hand" is not a guarantee; this makes it
-    one.
-    """
-    jsonatapy._set_force_tree_walker(request.param)
-    yield request.param
-    jsonatapy._set_force_tree_walker(False)
+# These two JavaScript expressions contain a literal lone surrogate. Python
+# rejects it at the UTF-8 boundary before the function can raise D3140.
+SURROGATE_CASES = {"function-encodeUrl/case002", "function-encodeUrlComponent/case002"}
 
 
 @pytest.mark.reference
@@ -348,39 +251,17 @@ def test_reference_suite(test_id: str, group_name: str, spec: dict[str, Any], en
         # An error occurred during compilation or evaluation
         error_msg = str(e)
 
-        if has_error_code:
-            # Expected an error with specific code
-            expected_code = spec["code"]
+        if has_error_code or has_error_obj:
+            expected_code = spec["code"] if has_error_code else spec["error"].get("code")
             actual_code = extract_error_code(error_msg)
             if runner_depth is not None and actual_code in ("D1011", "D1012"):
                 actual_code = "U1001"  # the runner's depth and time guard, see above
 
-            if actual_code is None:
-                # Error occurred but no code in message
-                # For now, accept any error for the expected error code
-                # TODO: Ensure all errors have proper error codes
-                pass
-            elif actual_code != expected_code:
-                pytest.fail(
-                    f"Error code mismatch for expression: {expr}\n"
-                    f"Expected code: {expected_code}\n"
-                    f"Actual code:   {actual_code}\n"
-                    f"Error message: {error_msg}"
-                )
-
-        elif has_error_obj:
-            # The case gives an error *object*. Only its `code` is compared;
-            # the other fields (functionName, value, token) are not modelled
-            # here. Previously nothing was compared at all.
-            expected_code = spec["error"].get("code")
-            actual_code = extract_error_code(error_msg)
-            if expected_code and actual_code and actual_code != expected_code:
-                pytest.fail(
-                    f"Error code mismatch for expression: {expr}\n"
-                    f"Expected code: {expected_code}\n"
-                    f"Actual code:   {actual_code}\n"
-                    f"Error message: {error_msg}"
-                )
+            if test_id in SURROGATE_CASES:
+                assert expected_code == "D3140"
+                assert error_msg.startswith("Expression contains an unpaired surrogate ")
+            elif expected_code:
+                assert actual_code == expected_code, f"{test_id}: {error_msg}"
 
         elif has_result or has_undefined:
             # Unexpected error when expecting successful result

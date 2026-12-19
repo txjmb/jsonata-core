@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Runnable Rust, Python and C quick starts and examples for slicing, bindings and missing results.
+
 ### Changed
 
 - **MSRV updated to Rust 1.88** (`rust-version = "1.88"`, or 1.85 with `--no-default-features`) to

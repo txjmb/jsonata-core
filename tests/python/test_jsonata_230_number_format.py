@@ -10,13 +10,6 @@ import jsonatapy
 import pytest
 
 
-@pytest.fixture(params=[False, True], ids=["vm_preferred", "forced_tree_walker"])
-def engine(request):
-    jsonatapy._set_force_tree_walker(request.param)
-    yield request.param
-    jsonatapy._set_force_tree_walker(False)
-
-
 # Arabic-Indic digits, U+0660 to U+0669, written as escapes to keep the source ASCII.
 _ARABIC = str.maketrans("0123456789", "".join(chr(0x660 + d) for d in range(10)))
 

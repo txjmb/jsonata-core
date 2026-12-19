@@ -49,7 +49,7 @@ result = jsonatapy.evaluate("name", data)
 
 # With bindings
 result = jsonatapy.evaluate(
-    "name & suffix",
+    "name & $suffix",
     {"name": "Hello"},
     {"suffix": "!"}
 )
@@ -76,7 +76,7 @@ Compile a JSONata expression for repeated evaluation.
 
 **Example:**
 ```python
-expr = jsonatapy.compile("orders[price > 100].product")
+expr = jsonatapy.compile("[orders[price > 100].product]")
 
 data1 = {"orders": [{"product": "A", "price": 150}]}
 result1 = expr.evaluate(data1)  # ["A"]
@@ -164,6 +164,24 @@ result = json.loads(result_str)
 - High-frequency evaluation
 - Data already in JSON format
 - Performance-critical code
+
+### `evaluate_json_or_none(json_str, bindings=None, *, timeout=None, max_stack_depth=None, max_sequence_length=None)`
+
+Use this variant when your application distinguishes a missing result from
+JSON null. Passing Python `None` means there is no input document. The string
+`"null"` supplies an explicit JSON null. On output, Python `None` means
+undefined and every other result is JSON text.
+
+```python
+import jsonatapy
+
+identity = jsonatapy.compile("$")
+assert identity.evaluate_json_or_none(None) is None
+assert identity.evaluate_json_or_none("null") == "null"
+field = jsonatapy.compile("a")
+assert field.evaluate_json_or_none('{}') is None
+assert field.evaluate_json_or_none('{"a": null}') == "null"
+```
 
 ### `evaluate_with_data(data, bindings=None, *, timeout=None, max_stack_depth=None, max_sequence_length=None)`
 
@@ -400,7 +418,7 @@ data = jsonatapy.JsonataData.from_json('{"orders": [{"price": 150}, {"price": 50
 Package version.
 
 ```python
-print(jsonatapy.__version__)  # "2.2.8"
+print(jsonatapy.__version__)
 ```
 
 ### `__jsonata_version__`

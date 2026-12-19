@@ -13,13 +13,6 @@ BINDINGS = {"arr": [[1, 2], [4, 5]], "i": 1, "j": 1}
 UNDEFINED = object()
 
 
-@pytest.fixture(params=[False, True], ids=["vm_preferred", "forced_tree_walker"])
-def engine(request):
-    jsonatapy._set_force_tree_walker(request.param)
-    yield request.param
-    jsonatapy._set_force_tree_walker(False)
-
-
 def check(expr, data, expected):
     if isinstance(expected, str) and re.fullmatch(r"[TDUS]\d{4}", expected):
         with pytest.raises(ValueError, match=rf"\b{expected}\b"):

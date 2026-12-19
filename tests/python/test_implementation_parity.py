@@ -17,8 +17,7 @@ a release that adds, removes or renames a check fails `test_registry_matches_ref
 until the registry is updated. Keys are `<file> > <describe> > ... > <it>`; a title that repeats
 under the same path gets ` #2`, ` #3` after its first occurrence.
 
-`UNTRIAGED_CEILING` pins how many entries are still TODO, in the same style as
-`UNVERIFIED_ERROR_CEILING` in `test_reference_suite.py`: it fails if the count grows and fails
+`UNTRIAGED_CEILING` pins how many entries are still TODO. It fails if the count grows and fails
 asking to be lowered if it shrinks. The 2.3.0 release brings it to zero.
 """
 

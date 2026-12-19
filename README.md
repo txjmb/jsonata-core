@@ -79,27 +79,30 @@ This project currently chooses not to implement async at this time, because it h
 
 ## Rust quick start
 
-```rust
-use jsonata_core::evaluator::Evaluator;
-use jsonata_core::parser;
-use jsonata_core::value::JValue;
-
-let ast = parser::parse("orders[price > 100].product")?;
-let data = JValue::from_json_str(r#"{"orders":[
-    {"product":"Laptop","price":1200},
-    {"product":"Mouse","price":25}
-]}"#)?;
-
-let result = Evaluator::new().evaluate(&ast, &data)?;
-```
+Use `Expression` to parse once and evaluate many documents. Use `Evaluator`
+when working directly with an AST on the tree-walker.
 
 ```toml
-# Cargo.toml
 [dependencies]
-jsonata-core = "2.3.4"          # pure Rust, no Python dependency
+jsonata-core = "2.3.4"
+```
 
-# Optional: disable SIMD for constrained targets
+To disable SIMD, use this dependency block instead.
+
+```toml
+[dependencies]
 jsonata-core = { version = "2.3.4", default-features = false }
+```
+
+```rust
+use jsonata_core::{value::JValue, Expression};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let expr = Expression::compile("$sum(orders[price > 100].price)")?;
+    let data = JValue::from_json_str(r#"{"orders":[{"price":150},{"price":50}]}"#)?;
+    assert_eq!(expr.evaluate(&data)?, JValue::Number(150.0));
+    Ok(())
+}
 ```
 
 ---
@@ -117,22 +120,22 @@ import jsonatapy
 result = jsonatapy.evaluate('"Hello, " & name', {"name": "World"})
 print(result)  # "Hello, World"
 
-# Compile once, evaluate many times (10–1000x faster for repeated use)
+# Compile once, evaluate many times
 expr = jsonatapy.compile("$sum(orders.(quantity * price))")
-result = expr.evaluate({
+data = {
     "orders": [
         {"product": "Laptop", "quantity": 2, "price": 1200},
         {"product": "Mouse",  "quantity": 5, "price": 25},
     ]
-})
-print(result)  # 2450
+}
+print(expr.evaluate(data))  # 2450
 
 # Pre-convert data once for maximum throughput
-data = jsonatapy.JsonataData(large_dataset)
-result = expr.evaluate_with_data(data)   # 3–15x faster than evaluate(dict)
+prepared = jsonatapy.JsonataData(data)
+print(expr.evaluate_with_data(prepared))  # 2450
 ```
 
-Supports Python 3.11, 3.12, 3.13, 3.14, 3.15 on Linux, macOS (Intel & ARM), and Windows.
+Supports Python 3.11, 3.12, 3.13, 3.14, 3.15 on Linux, macOS (ARM64), and Windows.
 
 ---
 
@@ -150,15 +153,25 @@ See [CLI Reference](docs/cli.md) for the full flag/exit-code contract.
 
 ## C / C++ quick start
 
-The engine exposes a small C ABI (8 functions, JSON text in/out), usable
+The engine exposes a C ABI with JSON text input and output, usable
 from C, C++, or any language with C interop:
 
 ```c
-JsonataExpr *expr = jsonata_compile("$sum(items.price)");
-char *result = jsonata_evaluate(expr, "{\"items\":[{\"price\":2},{\"price\":3}]}");
-// result: "5"
-jsonata_free_string(result);
-jsonata_free_expr(expr);
+#include <stdio.h>
+#include "jsonata.h"
+
+int main(void) {
+    JsonataExpr *expr = jsonata_compile("$sum(items.price)");
+    char *result = expr ? jsonata_evaluate(expr, "{\"items\":[{\"price\":2},{\"price\":3}]}") : NULL;
+    char *error = jsonata_last_error_message();
+    int status = error != NULL;
+    if (error) fprintf(stderr, "%s\n", error);
+    else puts(result ? result : "undefined");
+    jsonata_free_string(error);
+    jsonata_free_string(result);
+    jsonata_free_expr(expr);
+    return status;
+}
 ```
 
 Build with `cargo build --release --features capi` and include
@@ -200,8 +213,8 @@ For large array workloads, pre-convert data once with `jsonatapy.JsonataData` an
 across queries — this avoids the Python↔Rust conversion cost that otherwise dominates:
 
 ```python
-data = jsonatapy.JsonataData(large_dataset)
-result = expr.evaluate_with_data(data)   # 3–15x faster than evaluate(dict)
+prepared = jsonatapy.JsonataData(data)
+print(expr.evaluate_with_data(prepared))  # 2450
 ```
 
 See [Performance docs](docs/performance.md) for the full category-by-category breakdown and
@@ -214,7 +227,7 @@ benchmark methodology.
 - **2020/2020 JSONata reference tests passing**
 - **Pure Rust core** — no JavaScript runtime, no Node.js dependency
 - **Optional Python bindings** — PyO3/maturin, zero-copy where possible
-- **Cross-platform** — Linux, macOS (Intel & ARM), Windows; Python 3.11–3.15
+- **Cross-platform** — Linux, macOS (ARM64), Windows; Python 3.11–3.15
 - **SIMD-accelerated JSON parsing** — via `simd-json`, enabled by default (disable with `--no-default-features`)
 
 ---

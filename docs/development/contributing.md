@@ -4,25 +4,8 @@ Contributions to jsonatapy are welcome!
 
 ## Getting Started
 
-1. Fork the repository on GitHub
-2. Clone your fork locally
-3. Set up development environment
-
-```bash
-git clone https://github.com/txjmb/jsonata-core.git
-cd jsonatapy
-git submodule update --init --recursive
-
-# Install Rust
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-
-# Install dependencies
-pip install maturin pytest pytest-xdist
-
-# Build and test
-maturin develop --release
-pytest tests/python/ -v
-```
+Fork the repository on GitHub. Follow the [quick build](building.md#quick-build)
+using your fork's clone URL.
 
 ## Development Process
 

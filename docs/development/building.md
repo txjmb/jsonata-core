@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-1. **Rust** (latest stable)
+1. **Rust** (1.88 or newer)
    ```bash
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    source $HOME/.cargo/env
@@ -20,23 +20,20 @@
    xcode-select --install
    ```
 
-3. **maturin** (Rust-Python build tool)
-   ```bash
-   pip install maturin
-   ```
-
 ## Quick Build
+
+Run these commands in a shell with Python 3.11 or newer. On Windows, activate
+the environment with `.venv\Scripts\Activate.ps1` in PowerShell.
 
 ```bash
 git clone https://github.com/txjmb/jsonata-core.git
-cd jsonatapy
+cd jsonata-core
 git submodule update --init --recursive
-
-# Development build
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install maturin pytest pytest-xdist
 maturin develop --release
-
-# Run tests
-pytest tests/python/ -v
+python -m pytest tests/python/
 ```
 
 ## Build Commands

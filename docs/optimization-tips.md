@@ -314,16 +314,16 @@ expr = jsonatapy.compile("$map($map($map(items, f1), f2), f3)")
 expr = jsonatapy.compile("items.{ ... }")
 ```
 
-### Pre-filter Before Expensive Operations
+### Filter before sorting when the query allows it
+
+To get the ten lowest prices, sort all the items and take indexes 0 through 9.
+Filter first only if the filter is part of the question.
 
 ```python
 import jsonatapy
 
-#Slower - sorts all items first
-expr = jsonatapy.compile("$sort(items, function($a, $b) { $a.price - $b.price })[0:10]")
-
-#Faster - filter then sort
-expr = jsonatapy.compile("$sort(items[price > 100], function($a, $b) { $a.price - $b.price })[0:10]")
+lowest = jsonatapy.compile("items^(<price)[[0..9]]")
+lowest_over_100 = jsonatapy.compile("items[price > 100]^(<price)[[0..9]]")
 ```
 
 ## Memory Management
