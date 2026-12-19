@@ -7179,11 +7179,7 @@ impl Evaluator {
         let reduce = starts_with_tuple(items);
         let mut groups: IndexMap<String, (Vec<JValue>, usize)> = IndexMap::new();
         for item in items {
-            let tuple: Option<&IndexMap<String, JValue>> = match item {
-                JValue::Object(obj) if reduce => Some(obj),
-                _ => None,
-            };
-            self.with_group_focus(tuple, item, |ev, focus| {
+            let mut add_keys = |ev: &mut Self, focus: &JValue| {
                 for (index, (key_node, _)) in pattern.iter().enumerate() {
                     let key = match ev.evaluate_internal(key_node, focus)? {
                         JValue::Undefined => continue,
@@ -7200,7 +7196,11 @@ impl Evaluator {
                     }
                 }
                 Ok(())
-            })?;
+            };
+            match item {
+                JValue::Object(tuple) if reduce => self.with_tuple_focus(tuple, add_keys)?,
+                _ => self.with_dollar(item, |ev| add_keys(ev, item))?,
+            }
         }
 
         let mut result = IndexMap::new();
@@ -7208,9 +7208,7 @@ impl Evaluator {
             let value_node = &pattern[index].1;
             let value = if reduce {
                 let merged = reduce_tuple_stream(&values);
-                self.with_group_focus(Some(&merged), &JValue::Undefined, |ev, focus| {
-                    ev.evaluate_internal(value_node, focus)
-                })?
+                self.with_tuple_focus(&merged, |ev, focus| ev.evaluate_internal(value_node, focus))?
             } else {
                 let focus = group_context(&values);
                 self.with_dollar(&focus, |ev| ev.evaluate_internal(value_node, &focus))?
@@ -7223,15 +7221,11 @@ impl Evaluator {
     }
 
     /// Restore both the context and the tuple's keys before propagating errors.
-    fn with_group_focus<T>(
+    fn with_tuple_focus<T>(
         &mut self,
-        tuple: Option<&IndexMap<String, JValue>>,
-        item: &JValue,
+        tuple: &IndexMap<String, JValue>,
         f: impl FnOnce(&mut Self, &JValue) -> Result<T, EvaluatorError>,
     ) -> Result<T, EvaluatorError> {
-        let Some(tuple) = tuple else {
-            return self.with_dollar(item, |ev| f(ev, item));
-        };
         let focus = tuple.get("@").unwrap_or(&JValue::Undefined);
         let saved = self.bind_tuple_keys(tuple);
         let result = self.with_dollar(focus, |ev| f(ev, focus));
@@ -13834,7 +13828,10 @@ mod tests {
         // Inspect the live scope before evaluate() would discard it on error.
         ev.bind("i".into(), JValue::Number(42.0));
         ev.bind("$".into(), JValue::Null);
-        let errors = [r#"items#$i{$error("key"):$i}"#, r#"items#$i{k:$error("value")}"#];
+        let errors = [
+            r#"items#$i{$error("key"):$i}"#,
+            r#"items#$i{k:$error("value")}"#,
+        ];
         for src in errors {
             let ast = crate::parser::parse(src).unwrap();
             let err = ev.evaluate_internal(&ast, &data).unwrap_err();

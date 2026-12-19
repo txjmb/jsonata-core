@@ -1645,7 +1645,11 @@ mod tests {
         );
 
         for spec in BUILTINS.iter().filter(|s| s.pure) {
-            assert!(fixture.contains_key(spec.name), "no arity for {}", spec.name);
+            assert!(
+                fixture.contains_key(spec.name),
+                "no arity for {}",
+                spec.name
+            );
         }
     }
 
