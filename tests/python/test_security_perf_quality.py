@@ -95,8 +95,8 @@ def test_cli_non_utf8_files_exit_two(tmp_path: Path) -> None:
 
 
 def test_cli_deeply_nested_json_input_exits_three() -> None:
-    """Deeply nested JSON that triggers Python RecursionError should exit 3 cleanly."""
-    deep = "[" * 10000 + "]" * 10000
+    """Deeply nested JSON exceeding parser recursion limits should exit 3 cleanly."""
+    deep = "[" * 2000 + "]" * 2000
     res = subprocess.run(
         [sys.executable, "-m", "jsonatapy", "$"],
         input=deep,
@@ -105,3 +105,18 @@ def test_cli_deeply_nested_json_input_exits_three() -> None:
     )
     assert res.returncode == 3
     assert "invalid JSON input" in res.stderr
+
+
+def test_cli_json_loads_recursion_error_exits_three(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """RecursionError raised by Python's json.loads must exit 3 cleanly on every Python version."""
+    from jsonatapy._cli import run as cli_run
+
+    def _boom(*_args, **_kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(cli_run.json, "loads", _boom)
+    monkeypatch.setattr(cli_run.sys, "stdin", type("S", (), {"read": staticmethod(lambda: "[]")})())
+    assert cli_run.run(["$"]) == 3
+    assert "invalid JSON input" in capsys.readouterr().err

@@ -179,7 +179,12 @@ def run(argv: list[str]) -> int:
     try:
         result_json = expr.evaluate_json_or_none(input_json, var_bindings or None)
     except (ValueError, OverflowError) as e:
-        print(format_evaluation_error(str(e)), file=sys.stderr)
+        msg = str(e)
+        if isinstance(e, ValueError) and msg.startswith("Invalid JSON:"):
+            detail = msg.removeprefix("Invalid JSON:").strip()
+            print(f"error: invalid JSON input: {detail}", file=sys.stderr)
+            return 3
+        print(format_evaluation_error(msg), file=sys.stderr)
         return 1
 
     if result_json is None:
