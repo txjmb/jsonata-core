@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MSRV updated to Rust 1.88** (`rust-version = "1.88"`, or 1.85 with `--no-default-features`) to
   match current dependency requirements (`simd-json`, `pyo3`, `rand`, `clap`, `thiserror`, `fancy-regex`).
 - **Performance improvements**:
+  - Reuse each binding's buffer when reducing grouped tuples to avoid repeatedly copying earlier rows.
   - Strided timeout clock checks (every 256 AST/VM checkpoints) to avoid per-node `Instant::elapsed()` overhead when `timeout_ms` is set.
   - Replaced O(N²) constant-pool deduplication in the bytecode compiler with an O(1) hash index, and eliminated per-instruction temporary `Vec` allocations in the VM and redundant AST ancestry cloning when no `@`/`#` aliases are present.
   - Eliminated throwaway `Evaluator::new()` probes during host-function registration and reused `Rc<dyn HostFn>` handles across C API evaluations.
