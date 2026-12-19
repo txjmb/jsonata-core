@@ -74,7 +74,7 @@ pub enum ParserError {
     #[error("{}", invalid_escape_message(.0))]
     InvalidEscape(String),
 
-    #[error("Unclosed comment")]
+    #[error("S0106: Comment has no closing tag")]
     UnclosedComment,
 
     #[error("S0105: Quoted property name must be terminated with a backquote (`)")]
@@ -2332,6 +2332,12 @@ mod tests {
             Token::Identifier("bar".to_string())
         );
         assert_eq!(lexer.next_token().unwrap(), Token::Eof);
+    }
+
+    #[test]
+    fn unclosed_comment_reports_s0106() {
+        let err = parse("1 /* missing terminator").unwrap_err();
+        assert_eq!(err.to_string(), "S0106: Comment has no closing tag");
     }
 
     #[test]

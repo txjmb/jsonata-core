@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **MSRV updated to Rust 1.88** (`rust-version = "1.88"`, or 1.85 with `--no-default-features`) to
+- **MSRV updated to Rust 1.88** for all feature configurations to
   match current dependency requirements (`simd-json`, `pyo3`, `rand`, `clap`, `thiserror`, `fancy-regex`).
 - **Performance improvements**:
   - Strided timeout clock checks (every 256 AST/VM checkpoints) to avoid per-node `Instant::elapsed()` overhead when `timeout_ms` is set.
@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     filter per item on array contexts identically to `jsonata-js`.
   - Removed faulty peephole passes that deleted `Not; Not` (breaking boolean coercion) and `JumpIfFalsy(0)`/`JumpIfTruthy(0)` (corrupting the stack), and properly popped discarded block statements.
 - **Parser and signature edge cases**:
+  - An unterminated comment now reports `S0106`, matching the reference parser.
   - Identifiers named `and`, `or`, or `in` followed by `/` (e.g. `in / 2`, `a.or / b`) now lex `/`
     as division rather than a regex literal.
   - Unclosed function signatures at EOF (`function($x)<n`) now fail with `S0203`.
