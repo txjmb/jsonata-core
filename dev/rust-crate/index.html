@@ -927,6 +927,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#untrusted-inputs-and-guardrails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Untrusted inputs and guardrails
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#features" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1916,6 +1927,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#untrusted-inputs-and-guardrails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Untrusted inputs and guardrails
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#features" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2166,6 +2188,22 @@ across typical workloads.</p>
 </span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="nb">cd</span><span class="w"> </span>jsonata-core
 </span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>cargo<span class="w"> </span>bench<span class="w"> </span>--no-default-features<span class="w"> </span>--features<span class="w"> </span>simd
 </span></code></pre></div>
+<h2 id="untrusted-inputs-and-guardrails">Untrusted inputs and guardrails<a class="headerlink" href="#untrusted-inputs-and-guardrails" title="Permanent link">&para;</a></h2>
+<p>By default <code>EvaluatorOptions</code> leaves <code>timeout_ms</code>, <code>max_stack_depth</code>, and
+<code>max_sequence_length</code> unbounded (<code>None</code>), and <code>MAX_EVAL_DEPTH</code> allows up to
+30,000 nested calls on heap-grown stack segments. When evaluating untrusted
+expressions or data, configure explicit limits via <code>Expression::compile_with_options</code>
+or <code>Evaluator::with_options</code>:</p>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">use</span><span class="w"> </span><span class="n">jsonata_core</span><span class="p">::{</span><span class="n">Expression</span><span class="p">,</span><span class="w"> </span><span class="n">evaluator</span><span class="p">::</span><span class="n">EvaluatorOptions</span><span class="p">};</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>
+</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="kd">let</span><span class="w"> </span><span class="n">opts</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">EvaluatorOptions</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">    </span><span class="n">timeout_ms</span><span class="p">:</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="mi">1_000</span><span class="p">),</span>
+</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="w">    </span><span class="n">max_stack_depth</span><span class="p">:</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="mi">200</span><span class="p">),</span>
+</span><span id="__span-14-6"><a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="w">    </span><span class="n">max_sequence_length</span><span class="p">:</span><span class="w"> </span><span class="nb">Some</span><span class="p">(</span><span class="mi">100_000</span><span class="p">),</span>
+</span><span id="__span-14-7"><a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="w">    </span><span class="n">cancel</span><span class="p">:</span><span class="w"> </span><span class="nb">None</span><span class="p">,</span><span class="w"> </span><span class="c1">// or Some(cancel_token) for cooperative cancellation</span>
+</span><span id="__span-14-8"><a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="p">};</span>
+</span><span id="__span-14-9"><a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a><span class="kd">let</span><span class="w"> </span><span class="n">expr</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Expression</span><span class="p">::</span><span class="n">compile_with_options</span><span class="p">(</span><span class="n">source</span><span class="p">,</span><span class="w"> </span><span class="n">opts</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+</span></code></pre></div>
 <h2 id="features">Features<a class="headerlink" href="#features" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2186,11 +2224,36 @@ across typical workloads.</p>
 <td>no</td>
 <td>PyO3 Python bindings (used by <code>jsonatapy</code>)</td>
 </tr>
+<tr>
+<td><code>cli</code></td>
+<td>no</td>
+<td>Standalone <code>jsonata</code> CLI binary</td>
+</tr>
+<tr>
+<td><code>capi</code></td>
+<td>no</td>
+<td>C ABI entry points (<code>bindings/c/jsonata.h</code>)</td>
+</tr>
+<tr>
+<td><code>mimalloc</code></td>
+<td>no</td>
+<td>Use <code>mimalloc</code> as the global allocator (see note below)</td>
+</tr>
 </tbody>
 </table>
+<blockquote>
+<p><strong>Note on the <code>mimalloc</code> feature for crates.io consumers:</strong> Cargo's
+<code>[patch.crates-io]</code> does not propagate to downstream crates, so enabling
+<code>features = ["mimalloc"]</code> from crates.io currently pulls upstream
+<code>libmimalloc-sys 0.1.49</code> (mimalloc v3.3.2), which can crash on macOS next to
+other mimalloc v3 copies or after the first allocating thread exits (#298).
+Prebuilt <code>jsonatapy</code> wheels and sdists include the vendored mimalloc v3.4.5
+patch; downstream Rust crates should wait for an upstream <code>libmimalloc-sys</code>
+release bundling mimalloc &gt;= 3.4.5 before enabling this feature.</p>
+</blockquote>
 <h2 id="compatibility">Compatibility<a class="headerlink" href="#compatibility" title="Permanent link">&para;</a></h2>
 <ul>
-<li>Rust stable 1.70+</li>
+<li>Rust stable 1.88+ (1.85+ with <code>default-features = false</code>)</li>
 <li>Passes 2020/2020 JSONata 2.3.3 reference tests</li>
 <li><code>!Send</code> — uses <code>Rc</code> internally; not safe to send across threads.
   For parallel workloads, create one <code>Evaluator</code> per thread.</li>
