@@ -2961,6 +2961,32 @@ pub mod array {
         }
     }
 
+    /// A long input can still repeat just a few keys. Pay for hashing only
+    /// when the number of distinct scalars would make scans expensive.
+    enum ScalarIndex<'a> {
+        Small(Vec<ScalarKey<'a>>),
+        Large(std::collections::HashSet<ScalarKey<'a>>),
+    }
+
+    impl<'a> ScalarIndex<'a> {
+        fn insert(&mut self, key: ScalarKey<'a>) -> bool {
+            match self {
+                Self::Large(keys) => keys.insert(key),
+                Self::Small(keys) => {
+                    if keys.contains(&key) {
+                        return false;
+                    }
+                    keys.push(key);
+                    if keys.len() > 16 {
+                        let index = keys.drain(..).collect();
+                        *self = Self::Large(index);
+                    }
+                    true
+                }
+            }
+        }
+    }
+
     /// Check cancellation and timeouts before each element, including duplicates.
     pub(crate) fn distinct_checked<E: From<FunctionError>>(
         arr: &[JValue],
@@ -2968,19 +2994,15 @@ pub mod array {
     ) -> Result<JValue, E> {
         let mut result = Vec::new();
         let mut seen = Vec::new();
-        let mut scalars = std::collections::HashSet::new();
+        let mut scalars = ScalarIndex::Small(Vec::new());
 
         for value in arr {
             check()?;
-            // Tiny inputs are cheaper to scan. For larger inputs, scalars and
-            // compound values cannot equal each other, so track them separately.
-            if arr.len() > 16 {
-                if let Some(key) = scalar_key(value) {
-                    if scalars.insert(key) {
-                        result.push(value.clone());
-                    }
-                    continue;
+            if let Some(key) = scalar_key(value) {
+                if scalars.insert(key) {
+                    result.push(value.clone());
                 }
+                continue;
             }
             // Materialize a lazy element before comparing so an unconvertible
             // Python value raises `TypeError` here instead of being silently
@@ -3837,16 +3859,19 @@ mod tests {
             JValue::from(serde_json::json!({"a": 1, "b": 2})),
             JValue::from(serde_json::json!({"b": 2, "a": 1})),
         ];
+        // Cross the indexing threshold, then repeat keys from both sides.
+        input.extend((1..=20).map(|n| JValue::Number(f64::from(n))));
         input.extend_from_within(..);
         input.extend([JValue::Number(f64::NAN), JValue::Number(f64::NAN)]);
         input.push(JValue::Null);
         let output = array::distinct(&input).unwrap();
         let items = output.as_array().unwrap();
-        assert_eq!(items.len(), 7);
+        assert_eq!(items.len(), 27);
         assert!(matches!(items[0], JValue::Number(n) if n.is_sign_negative()));
         assert_eq!(&items[1..5], &input[2..6]);
-        assert!(matches!(items[5], JValue::Number(n) if n.is_nan()));
-        assert!(matches!(items[6], JValue::Number(n) if n.is_nan()));
+        assert_eq!(&items[5..25], &input[7..27]);
+        assert!(matches!(items[25], JValue::Number(n) if n.is_nan()));
+        assert!(matches!(items[26], JValue::Number(n) if n.is_nan()));
     }
 
     #[test]
