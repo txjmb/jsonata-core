@@ -1068,6 +1068,108 @@ fn is_compilable_builtin(name: &str) -> bool {
     crate::builtins::is_compilable_builtin(name)
 }
 
+/// Returns true if `name` names a built-in JSONata function.
+pub(crate) fn is_builtin_function_name(name: &str) -> bool {
+    matches!(
+        name,
+        // String functions
+        "string"
+            | "length"
+            | "substring"
+            | "substringBefore"
+            | "substringAfter"
+            | "uppercase"
+            | "lowercase"
+            | "trim"
+            | "pad"
+            | "contains"
+            | "split"
+            | "join"
+            | "match"
+            | "replace"
+            | "eval"
+            | "base64encode"
+            | "base64decode"
+            | "encodeUrlComponent"
+            | "encodeUrl"
+            | "decodeUrlComponent"
+            | "decodeUrl"
+            // Numeric functions
+            | "number"
+            | "abs"
+            | "floor"
+            | "ceil"
+            | "round"
+            | "power"
+            | "sqrt"
+            | "random"
+            | "formatNumber"
+            | "formatBase"
+            | "formatInteger"
+            | "parseInteger"
+            // Aggregation functions
+            | "sum"
+            | "max"
+            | "min"
+            | "average"
+            // Boolean/logic functions
+            | "boolean"
+            | "not"
+            | "exists"
+            // Array functions
+            | "count"
+            | "append"
+            | "sort"
+            | "reverse"
+            | "shuffle"
+            | "distinct"
+            | "zip"
+            // Object functions
+            | "keys"
+            | "lookup"
+            | "spread"
+            | "merge"
+            | "sift"
+            | "each"
+            | "error"
+            | "assert"
+            | "type"
+            | "clone"
+            // Higher-order functions
+            | "map"
+            | "filter"
+            | "reduce"
+            | "single"
+            // Date/time functions
+            | "now"
+            | "millis"
+            | "fromMillis"
+            | "toMillis"
+    )
+}
+
+/// Validate a host function name against built-in collision / override rules
+/// without constructing an [`Evaluator`].
+pub fn validate_host_fn_name(name: &str, is_override: bool) -> Result<(), EvaluatorError> {
+    if is_override {
+        if is_compilable_builtin(name) {
+            return Err(EvaluatorError::EvaluationError(format!(
+                "cannot override built-in '{name}': it participates in the compiled \
+                 fast path and cannot be safely shadowed in this version"
+            )));
+        }
+    } else if is_builtin_function_name(name) && name != "clone" {
+        // `$clone` became a builtin in 2.3.0; a host `clone` registered before
+        // then keeps working, as the override jsonata-js's `registerFunction`
+        // makes it.
+        return Err(EvaluatorError::EvaluationError(format!(
+            "cannot register host function '{name}': it shadows a built-in; \
+             use register_fn_override to replace a built-in deliberately"
+        )));
+    }
+    Ok(())
+}
+
 /// Maximum number of explicit arguments accepted by each compilable builtin.
 /// Returns `None` for variadic functions with no fixed upper bound.
 /// Used at compile time to fall back to the tree-walker for over-arity calls
@@ -4781,11 +4883,10 @@ where
 ///
 /// A recursive function can build a value as deep as its recursion. The value
 /// walkers (conversion to and from Python, serialization, `$string`,
-/// equality, `**`) grow their own stack through `value::with_stack`, but
-/// dropping a `JValue` is still plain recursive drop glue: a release build
-/// tears down roughly 10,000 levels of nesting on a 1MB stack, fewer for
-/// arrays. That limit predates this one (`$reduce` can nest a value
-/// arbitrarily deep) and is not raised by it.
+/// equality, `**`) grow their own stack through `value::with_stack`, and
+/// dropping a `JValue` switches to a heap work-list below `DROP_RED_ZONE`
+/// (`src/value.rs`, #233), so deep values tear down without overflowing a
+/// small thread stack.
 const MAX_EVAL_DEPTH: usize = 30_000;
 
 /// Stack headroom below which `evaluate_internal` moves to a new segment. It
@@ -4852,8 +4953,11 @@ pub struct Evaluator {
     tail_apply_input: Option<JValue>,
     options: EvaluatorOptions,
     /// Set in `evaluate()` (only when `options.timeout_ms` is configured) and
-    /// checked in `evaluate_internal`'s per-node checkpoint for D1012.
+    /// checked on a stride in `with_checkpoint` for D1012.
     start_time: Option<Instant>,
+    /// Checkpoint counter used to stride `Instant::elapsed()` checks when
+    /// `timeout_ms` is set (checked every 256 checkpoints).
+    timeout_check_counter: u32,
     /// Host-registered custom functions, dispatched by name from the call
     /// position (`$name(...)`). Empty for the overwhelming majority of
     /// evaluators, which pay nothing. See `register_fn`/`register_fn_override`.
@@ -4948,6 +5052,7 @@ impl Evaluator {
             tail_apply_input: None,
             options: EvaluatorOptions::default(),
             start_time: None,
+            timeout_check_counter: 0,
             host_fns: HashMap::new(),
             step_bodies: StepBodies::default(),
             host_clone: None,
@@ -4968,6 +5073,7 @@ impl Evaluator {
             tail_apply_input: None,
             options: EvaluatorOptions::default(),
             start_time: None,
+            timeout_check_counter: 0,
             host_fns: HashMap::new(),
             step_bodies: StepBodies::default(),
             host_clone: None,
@@ -4990,6 +5096,7 @@ impl Evaluator {
             tail_apply_input: None,
             options,
             start_time: None,
+            timeout_check_counter: 0,
             host_fns: HashMap::new(),
             step_bodies: StepBodies::default(),
             host_clone: None,
@@ -5104,15 +5211,7 @@ impl Evaluator {
         f: impl HostFn + 'static,
     ) -> Result<(), EvaluatorError> {
         let name = name.into();
-        // `$clone` became a builtin in 2.3.0; a host `clone` registered before
-        // then keeps working, as the override jsonata-js's `registerFunction`
-        // makes it.
-        if self.is_builtin_function(&name) && name != "clone" {
-            return Err(EvaluatorError::EvaluationError(format!(
-                "cannot register host function '{name}': it shadows a built-in; \
-                 use register_fn_override to replace a built-in deliberately"
-            )));
-        }
+        validate_host_fn_name(&name, false)?;
         self.host_fns.insert(name, Rc::new(f));
         Ok(())
     }
@@ -5133,14 +5232,17 @@ impl Evaluator {
         f: impl HostFn + 'static,
     ) -> Result<(), EvaluatorError> {
         let name = name.into();
-        if is_compilable_builtin(&name) {
-            return Err(EvaluatorError::EvaluationError(format!(
-                "cannot override built-in '{name}': it participates in the compiled \
-                 fast path and cannot be safely shadowed in this version"
-            )));
-        }
+        validate_host_fn_name(&name, true)?;
         self.host_fns.insert(name, Rc::new(f));
         Ok(())
+    }
+
+    /// Register a pre-validated, `Rc`-shared host function without extra
+    /// allocation or redundant name validation (used by bindings that validate
+    /// at registration time and reuse the handle across evaluations).
+    #[cfg(feature = "capi")]
+    pub(crate) fn register_fn_rc(&mut self, name: String, f: Rc<dyn HostFn>) {
+        self.host_fns.insert(name, f);
     }
 
     /// Invoke a stored lambda with its captured environment and data.
@@ -5555,6 +5657,7 @@ impl Evaluator {
 
         if self.options.timeout_ms.is_some() {
             self.start_time = Some(Instant::now());
+            self.timeout_check_counter = 0;
         }
         let _regex_interrupt =
             crate::functions::string::RegexInterruptScope::enter(&self.options, self.start_time);
@@ -5708,12 +5811,15 @@ impl Evaluator {
             return Err(e);
         }
 
-        // Check evaluation timeout (D1012). `start_time` is only set (in
-        // `evaluate()`) when `options.timeout_ms` is configured, so this is a
-        // single `is_none()` branch of overhead when no timeout is set.
+        // Check evaluation timeout (D1012) on a 256-checkpoint stride.
+        // `start_time` is only set (in `evaluate()`) when `options.timeout_ms`
+        // is configured, so this is a single `is_none()` branch when no timeout
+        // is set, and avoids a clock read on every AST node when it is.
         if let Some(timeout_ms) = self.options.timeout_ms {
             if let Some(start) = self.start_time {
-                if start.elapsed().as_millis() as u64 > timeout_ms {
+                let tick = self.timeout_check_counter;
+                self.timeout_check_counter = tick.wrapping_add(1);
+                if (tick & 0xFF) == 0 && start.elapsed().as_millis() as u64 > timeout_ms {
                     self.recursion_depth -= 1;
                     return Err(EvaluatorError::EvaluationError(format!(
                         "D1012: Evaluation timeout after {} milliseconds. Check for infinite loop",
@@ -9140,7 +9246,12 @@ impl Evaluator {
                 // use the same helper, so i/m/s behave identically everywhere)
                 let re = crate::functions::string::build_regex(&pattern, &flags)
                     .map_err(|e| EvaluatorError::EvaluationError(e.to_string()))?;
-                Ok(crate::functions::string::match_regex(&re, &s, limit)?)
+                Ok(crate::functions::string::match_regex_with_limits(
+                    &re,
+                    &s,
+                    limit,
+                    self.options.max_sequence_length,
+                )?)
             }
             "sift" => {
                 // $sift(object, function) or $sift(function) - filter object by predicate
@@ -11270,7 +11381,7 @@ impl Evaluator {
             Some(JValue::Number(n)) => Some(*n),
             _ => None,
         };
-        let below_limit = |count: f64| limit.map_or(true, |limit| count < limit);
+        let below_limit = |count: f64| limit.is_none_or(|limit| count < limit);
         if name == "split" && !below_limit(0.0) {
             return Ok(Some(JValue::array(vec![])));
         }
@@ -11585,37 +11696,7 @@ impl Evaluator {
 
     /// Check if a name refers to a built-in function
     fn is_builtin_function(&self, name: &str) -> bool {
-        matches!(
-            name,
-            // String functions
-            "string" | "length" | "substring" | "substringBefore" | "substringAfter" |
-            "uppercase" | "lowercase" | "trim" | "pad" | "contains" | "split" |
-            "join" | "match" | "replace" | "eval" | "base64encode" | "base64decode" |
-            "encodeUrlComponent" | "encodeUrl" | "decodeUrlComponent" | "decodeUrl" |
-
-            // Numeric functions
-            "number" | "abs" | "floor" | "ceil" | "round" | "power" | "sqrt" |
-            "random" | "formatNumber" | "formatBase" | "formatInteger" | "parseInteger" |
-
-            // Aggregation functions
-            "sum" | "max" | "min" | "average" |
-
-            // Boolean/logic functions
-            "boolean" | "not" | "exists" |
-
-            // Array functions
-            "count" | "append" | "sort" | "reverse" | "shuffle" | "distinct" | "zip" |
-
-            // Object functions
-            "keys" | "lookup" | "spread" | "merge" | "sift" | "each" | "error" | "assert" | "type" |
-            "clone" |
-
-            // Higher-order functions
-            "map" | "filter" | "reduce" | "single" |
-
-            // Date/time functions
-            "now" | "millis" | "fromMillis" | "toMillis"
-        )
+        is_builtin_function_name(name)
     }
 
     /// Call a built-in function directly with pre-evaluated Values: a

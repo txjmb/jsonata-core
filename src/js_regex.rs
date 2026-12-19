@@ -411,6 +411,12 @@ impl Parser {
     }
 
     fn group(&mut self, depth: usize) -> Result<String, String> {
+        /// Maximum group nesting depth accepted when translating a JS regex
+        /// literal (matches `regex-syntax`'s default nest limit of 250).
+        const MAX_REGEX_DEPTH: usize = 250;
+        if depth >= MAX_REGEX_DEPTH {
+            return Err("Regular expression nesting limit exceeded".to_string());
+        }
         // `(?=` and `(?!` can take a quantifier (Annex B); `(?<=` and `(?<!`
         // cannot.
         let (open, lookahead) = if self.looking_at("(?:") {
@@ -934,5 +940,22 @@ impl ClassSet {
                 format!("[{}{}]", if negated { "^" } else { "" }, self.members)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deeply_nested_groups_return_error_instead_of_stack_overflow() {
+        let deep = format!("{}{}", "(".repeat(10_000), ")".repeat(10_000));
+        let err = translate(&deep, false, Target::Linear, None, MAX_REPEAT)
+            .err()
+            .expect("deeply nested regex should be rejected");
+        assert!(
+            err.contains("nesting limit"),
+            "unexpected error message: {err}"
+        );
     }
 }
