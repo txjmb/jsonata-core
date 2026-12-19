@@ -17,7 +17,7 @@ Example:
 
 import json as _json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NoReturn
 
 from ._jsonatapy import (
     JsonataData as _JsonataData,
@@ -67,6 +67,17 @@ def json_loads(s: str | bytes) -> Any:
     return _json.loads(s)
 
 
+def _reraise_surrogate_error(subject: str, exc: UnicodeEncodeError) -> NoReturn:
+    # A Python str may hold an unpaired surrogate; a Rust String may not,
+    # so such a string cannot cross the boundary at all and PyO3 raises a
+    # bare UnicodeEncodeError. Re-raise as ValueError so the library keeps
+    # one error type, and say why rather than leaking a codec message.
+    raise ValueError(
+        f"{subject} contains an unpaired surrogate "
+        f"{exc.object[exc.start : exc.end]!r} at position {exc.start}"
+    ) from exc
+
+
 class JsonataData:
     """
     Pre-converted data handle for efficient repeated evaluation.
@@ -104,7 +115,10 @@ class JsonataData:
             ValueError: If the JSON string is invalid
         """
         obj = cls.__new__(cls)
-        obj._data = _JsonataData.from_json(json_str)
+        try:
+            obj._data = _JsonataData.from_json(json_str)
+        except UnicodeEncodeError as exc:
+            _reraise_surrogate_error("JSON input", exc)
         return obj
 
 
@@ -292,9 +306,12 @@ class JsonataExpression:
             For large datasets (1000+ items), this can be 10-50x faster than evaluate()
             due to avoiding the Python↔Rust object conversion overhead.
         """
-        return self._expr.evaluate_json(
-            json_str, bindings, timeout, max_stack_depth, max_sequence_length
-        )
+        try:
+            return self._expr.evaluate_json(
+                json_str, bindings, timeout, max_stack_depth, max_sequence_length
+            )
+        except UnicodeEncodeError as exc:
+            _reraise_surrogate_error("JSON input", exc)
 
     def evaluate_json_or_none(
         self,
@@ -343,9 +360,12 @@ class JsonataExpression:
             >>> expr2.evaluate_json_or_none('{"a": null}')
             'null'
         """
-        return self._expr.evaluate_json_or_none(
-            json_str, bindings, timeout, max_stack_depth, max_sequence_length
-        )
+        try:
+            return self._expr.evaluate_json_or_none(
+                json_str, bindings, timeout, max_stack_depth, max_sequence_length
+            )
+        except UnicodeEncodeError as exc:
+            _reraise_surrogate_error("JSON input", exc)
 
     def evaluate_with_data(
         self,
@@ -463,7 +483,12 @@ class JsonataExpression:
             >>> expr = JsonataExpression.compile("$.name")
             >>> expr = JsonataExpression.compile("$.name", timeout=5000)
         """
-        return cls(_compile_expression(expression, timeout, max_stack_depth, max_sequence_length))
+        try:
+            return cls(
+                _compile_expression(expression, timeout, max_stack_depth, max_sequence_length)
+            )
+        except UnicodeEncodeError as exc:
+            _reraise_surrogate_error("Expression", exc)
 
 
 def compile(
@@ -500,20 +525,12 @@ def compile(
         is more efficient than calling `evaluate()` repeatedly with
         the same expression string.
     """
-    try:
-        return JsonataExpression(
-            _compile_expression(expression, timeout, max_stack_depth, max_sequence_length)
-        )
-    except UnicodeEncodeError as exc:
-        # A Python str may hold an unpaired surrogate; a Rust String may not,
-        # so such an expression cannot cross the boundary at all and PyO3
-        # raises a bare UnicodeEncodeError. Re-raise as ValueError so the
-        # library keeps one error type, and say why rather than leaking a
-        # codec message.
-        raise ValueError(
-            "Expression contains an unpaired surrogate and cannot be compiled: "
-            f"{exc.object[exc.start : exc.end]!r} at position {exc.start}"
-        ) from exc
+    return JsonataExpression.compile(
+        expression,
+        timeout=timeout,
+        max_stack_depth=max_stack_depth,
+        max_sequence_length=max_sequence_length,
+    )
 
 
 def evaluate(
@@ -565,4 +582,7 @@ def evaluate(
             ...
         ValueError: D1012: Evaluation timeout after 100 milliseconds. Check for infinite loop
     """
-    return _evaluate(expression, data, bindings, timeout, max_stack_depth, max_sequence_length)
+    try:
+        return _evaluate(expression, data, bindings, timeout, max_stack_depth, max_sequence_length)
+    except UnicodeEncodeError as exc:
+        _reraise_surrogate_error("Expression", exc)

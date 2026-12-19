@@ -172,14 +172,16 @@ pub fn analyze(source: &str) -> String {
             (
                 serde_json::Value::Null,
                 Some(serde_json::json!({
-                    "message": e.to_string(),
+                    "message": escape_stand_ins(&e.to_string()),
                     "start": pos(start),
                     "end": pos(end),
                 })),
             )
         }
     };
-    serde_json::json!({ "tokens": tokens, "ast": ast, "error": error }).to_string()
+    escape_stand_ins(
+        &serde_json::json!({ "tokens": tokens, "ast": ast, "error": error }).to_string(),
+    )
 }
 
 fn to_json(value: &JValue, pretty: bool) -> Result<Option<String>, String> {
@@ -227,18 +229,23 @@ mod tests {
     }
 }
 
-/// A JavaScript error for `message`, an unpaired surrogate in a quoted
-/// string shown as `\udXXX` rather than its stand-in (U+10F800 + unit -
-/// 0xD800; see `jsonata_core::surrogate`). Written out here rather than
-/// calling that module because the playground builds this crate against
-/// older jsonata-core releases too, which don't have it.
-fn js_error(message: &str) -> JsError {
-    let mut shown = String::with_capacity(message.len());
-    for c in message.chars() {
+/// Replace any lone-surrogate stand-in codepoint (U+10F800 + unit - 0xD800;
+/// see `jsonata_core::surrogate`) with its `\udXXX` escape. Written out here
+/// rather than calling that module because the playground builds this crate
+/// against older jsonata-core releases too, which don't have it.
+fn escape_stand_ins(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for c in text.chars() {
         match c as u32 {
             cp @ 0x10F800.. => shown.push_str(&format!("\\u{:04x}", cp - 0x10F800 + 0xD800)),
             _ => shown.push(c),
         }
     }
-    JsError::new(&shown)
+    shown
+}
+
+/// A JavaScript error for `message`, with any unpaired surrogate stand-in
+/// shown as `\udXXX`.
+fn js_error(message: &str) -> JsError {
+    JsError::new(&escape_stand_ins(message))
 }

@@ -136,6 +136,35 @@ impl PyHostFn {
         args: &[JValue],
         ctx: &mut HostCtx<'_>,
     ) -> Result<JValue, EvaluatorError> {
+        /// Clears any unconsumed `CALLBACK_ERROR` on normal return or unwind so
+        /// caught Python exceptions (and their tracebacks) are never pinned in
+        /// TLS or matched by later evaluations.
+        struct CallbackErrorClearGuard;
+        impl Drop for CallbackErrorClearGuard {
+            fn drop(&mut self) {
+                CALLBACK_ERROR.with(|c| *c.borrow_mut() = None);
+            }
+        }
+
+        /// Lends `*ctx.evaluator()` to `HOST_EVALUATORS` for the duration of
+        /// the Python call and unconditionally restores it on drop (panic-safe).
+        struct LendEvaluatorGuard<'a>(&'a mut Evaluator);
+        impl<'a> LendEvaluatorGuard<'a> {
+            fn enter(slot: &'a mut Evaluator) -> Self {
+                let evaluator = std::mem::take(slot);
+                HOST_EVALUATORS.with(|s| s.borrow_mut().push(evaluator));
+                Self(slot)
+            }
+        }
+        impl Drop for LendEvaluatorGuard<'_> {
+            fn drop(&mut self) {
+                if let Some(evaluator) = HOST_EVALUATORS.with(|s| s.borrow_mut().pop()) {
+                    *self.0 = evaluator;
+                }
+            }
+        }
+
+        let _clear_cb_err = CallbackErrorClearGuard;
         let evaluator_id = ctx.evaluator().id();
         let py_args: Vec<Py<PyAny>> = args
             .iter()
@@ -145,19 +174,19 @@ impl PyHostFn {
         let args_tuple = PyTuple::new(py, &py_args).map_err(|e| pyerr_to_evaluator_error(py, e))?;
 
         // Lend the evaluator to Python for the call (see the module docs).
-        let evaluator = std::mem::take(ctx.evaluator());
-        HOST_EVALUATORS.with(|s| s.borrow_mut().push(evaluator));
-        let result = self.func.bind(py).call1(&args_tuple);
-        let evaluator = HOST_EVALUATORS
-            .with(|s| s.borrow_mut().pop())
-            .expect("the evaluator lent to a host function is on top of the stack again");
-        *ctx.evaluator() = evaluator;
+        let result = {
+            let _lend = LendEvaluatorGuard::enter(ctx.evaluator());
+            self.func.bind(py).call1(&args_tuple)
+        };
         let result = result.map_err(|e| pyerr_to_evaluator_error(py, e))?;
 
         // The synchronous core cannot await, so an `async def` (which returns
         // a coroutine) has no meaningful result. Reject it with actionable
         // guidance rather than silently converting the coroutine object.
         if result.hasattr("__await__").unwrap_or(false) {
+            if result.hasattr("close").unwrap_or(false) {
+                let _ = result.call_method0("close");
+            }
             return Err(EvaluatorError::EvaluationError(
                 "host function returned a coroutine; async functions are not \
                  supported. Use a synchronous function, or perform the async I/O \
@@ -191,6 +220,17 @@ pub(crate) struct JsonataFunction {
 impl JsonataFunction {
     #[pyo3(signature = (*args))]
     fn __call__(&self, py: Python<'_>, args: &Bound<'_, PyTuple>) -> PyResult<Py<PyAny>> {
+        /// Returns the borrowed `Evaluator` back to `HOST_EVALUATORS` even if
+        /// conversion or evaluation panics.
+        struct BorrowEvaluatorGuard(Option<Evaluator>);
+        impl Drop for BorrowEvaluatorGuard {
+            fn drop(&mut self) {
+                if let Some(evaluator) = self.0.take() {
+                    HOST_EVALUATORS.with(|s| s.borrow_mut().push(evaluator));
+                }
+            }
+        }
+
         let evaluator = HOST_EVALUATORS.with(|s| {
             let mut stack = s.borrow_mut();
             match stack.last() {
@@ -198,21 +238,22 @@ impl JsonataFunction {
                 _ => None,
             }
         });
-        let Some(mut evaluator) = evaluator else {
+        let Some(evaluator) = evaluator else {
             return Err(PyValueError::new_err(
                 "a JSONata function can only be called while the evaluation it came \
                  from is running a host function",
             ));
         };
-        let result = (|| {
+        let result = {
+            let mut guard = BorrowEvaluatorGuard(Some(evaluator));
+            let ev = guard.0.as_mut().expect("evaluator present while borrowed");
             let mut values = Vec::with_capacity(args.len());
             for arg in args.iter() {
-                values.push(to_jvalue(&arg, &mut evaluator, self.entry)?);
+                values.push(to_jvalue(&arg, ev, self.entry)?);
             }
-            Ok::<_, PyErr>(evaluator.call_function_from_host(&self.function, &values))
-        })();
-        HOST_EVALUATORS.with(|s| s.borrow_mut().push(evaluator));
-        match result? {
+            ev.call_function_from_host(&self.function, &values)
+        };
+        match result {
             Ok(value) => to_python(py, &value, self.evaluator_id, self.entry),
             Err(error) => {
                 let exception = PyValueError::new_err(error.message().to_string());
@@ -237,8 +278,8 @@ impl JsonataFunction {
 fn contains_function(value: &JValue) -> bool {
     match value {
         JValue::Lambda { .. } | JValue::Builtin { .. } | JValue::Regex { .. } => true,
-        JValue::Array(items) => items.iter().any(contains_function),
-        JValue::Object(map) => map.values().any(contains_function),
+        JValue::Array(items) => crate::value::with_stack(|| items.iter().any(contains_function)),
+        JValue::Object(map) => crate::value::with_stack(|| map.values().any(contains_function)),
         _ => false,
     }
 }
@@ -251,40 +292,52 @@ fn to_python(
     evaluator_id: u64,
     entry: Option<pystack::StackEntry>,
 ) -> PyResult<Py<PyAny>> {
+    // Check once at the root so function-free values take the fast path
+    // without quadratic rescanning at every nested level.
     if !contains_function(value) {
         return json_to_python(py, value);
     }
+    to_python_with_functions(py, value, evaluator_id, entry)
+}
+
+fn to_python_with_functions(
+    py: Python<'_>,
+    value: &JValue,
+    evaluator_id: u64,
+    entry: Option<pystack::StackEntry>,
+) -> PyResult<Py<PyAny>> {
     match value {
-        JValue::Array(items) => {
+        JValue::Array(items) => crate::value::with_stack(|| {
             let items = items
                 .iter()
-                .map(|item| to_python(py, item, evaluator_id, entry))
+                .map(|item| to_python_with_functions(py, item, evaluator_id, entry))
                 .collect::<PyResult<Vec<_>>>()?;
             Ok(PyList::new(py, &items)?.into_any().unbind())
-        }
-        JValue::Object(map) => {
+        }),
+        JValue::Object(map) => crate::value::with_stack(|| {
             let dict = PyDict::new(py);
             for (key, item) in map.iter() {
                 dict.set_item(
                     str_to_python(py, key)?,
-                    to_python(py, item, evaluator_id, entry)?,
+                    to_python_with_functions(py, item, evaluator_id, entry)?,
                 )?;
             }
             Ok(dict.into_any().unbind())
-        }
-        function => {
-            let arity = match function {
+        }),
+        JValue::Lambda { .. } | JValue::Builtin { .. } | JValue::Regex { .. } => {
+            let arity = match value {
                 JValue::Lambda(lambda) => Some(lambda.params.len()),
                 _ => None,
             };
             let function = JsonataFunction {
-                function: function.clone(),
+                function: value.clone(),
                 evaluator_id,
                 arity,
                 entry,
             };
             Ok(Py::new(py, function)?.into_any())
         }
+        other => json_to_python(py, other),
     }
 }
 
@@ -323,28 +376,34 @@ fn convert_with_functions(
         return Ok(function.function.clone());
     }
     if let Ok(dict) = obj.cast::<PyDict>() {
-        let mut map = IndexMap::with_capacity(dict.len());
-        for (key, value) in dict.iter() {
-            map.insert(
-                key.extract::<String>()?,
-                convert_with_functions(&value, evaluator, entry)?,
-            );
-        }
-        return Ok(JValue::object(map));
+        return crate::value::with_stack(|| {
+            let mut map = IndexMap::with_capacity(dict.len());
+            for (key, value) in dict.iter() {
+                map.insert(
+                    key.extract::<String>()?,
+                    convert_with_functions(&value, evaluator, entry)?,
+                );
+            }
+            Ok(JValue::object(map))
+        });
     }
     if let Ok(list) = obj.cast::<PyList>() {
-        let mut items = Vec::with_capacity(list.len());
-        for item in list.iter() {
-            items.push(convert_with_functions(&item, evaluator, entry)?);
-        }
-        return Ok(JValue::array(items));
+        return crate::value::with_stack(|| {
+            let mut items = Vec::with_capacity(list.len());
+            for item in list.iter() {
+                items.push(convert_with_functions(&item, evaluator, entry)?);
+            }
+            Ok(JValue::array(items))
+        });
     }
     if let Ok(tuple) = obj.cast::<PyTuple>() {
-        let mut items = Vec::with_capacity(tuple.len());
-        for item in tuple.iter() {
-            items.push(convert_with_functions(&item, evaluator, entry)?);
-        }
-        return Ok(JValue::array(items));
+        return crate::value::with_stack(|| {
+            let mut items = Vec::with_capacity(tuple.len());
+            for item in tuple.iter() {
+                items.push(convert_with_functions(&item, evaluator, entry)?);
+            }
+            Ok(JValue::array(items))
+        });
     }
     if obj.is_callable() {
         // Keyed by address: the registry holds the callable, so the address

@@ -37,7 +37,7 @@ def parse_bindings(arg: list[str], argjson: list[str]) -> dict[str, Any]:
             bindings[name] = json.loads(
                 value, parse_constant=_reject_constant, parse_float=_finite_float
             )
-        except ValueError as e:
+        except (ValueError, RecursionError) as e:
             raise BindingError(f"--argjson {name}: invalid JSON value: {e}") from e
     return bindings
 

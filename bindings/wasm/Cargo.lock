@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "jsonata-core"
-version = "2.3.3"
+version = "2.3.4"
 dependencies = [
  "base64",
  "fancy-regex",
@@ -213,7 +213,6 @@ dependencies = [
 name = "jsonata-wasm"
 version = "2.3.0"
 dependencies = [
- "js-sys",
  "jsonata-core",
  "serde_json",
  "wasm-bindgen",

@@ -83,7 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         default=None,
         metavar="FILE",
-        help="The input data file (used only when --from-file supplies the expression)",
+        help="The input data file (used when the expression is the first positional argument)",
     )
     return parser
 
@@ -95,7 +95,7 @@ def _read_expression(expr_source: ExpressionInline | ExpressionFile) -> str | in
     try:
         with open(expr_source.path, encoding="utf-8") as f:
             return f.read()
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         print(
             f"error: could not read expression file {expr_source.path}: {e}",
             file=sys.stderr,
@@ -122,12 +122,16 @@ def _read_input_json(input_source: InputStdin | InputFile | InputNull) -> str | 
     if isinstance(input_source, InputNull):
         return None
     if isinstance(input_source, InputStdin):
-        raw = sys.stdin.read()
+        try:
+            raw = sys.stdin.read()
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"error: could not read stdin: {e}", file=sys.stderr)
+            return 2
     else:  # InputFile
         try:
             with open(input_source.path, encoding="utf-8") as f:
                 raw = f.read()
-        except OSError as e:
+        except (OSError, UnicodeDecodeError) as e:
             print(
                 f"error: could not read input file {input_source.path}: {e}",
                 file=sys.stderr,
@@ -135,7 +139,7 @@ def _read_input_json(input_source: InputStdin | InputFile | InputNull) -> str | 
             return 2
     try:
         json.loads(raw, parse_constant=_reject_constant, parse_float=_finite_float)  # validate only
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         print(f"error: invalid JSON input: {e}", file=sys.stderr)
         return 3
     return raw
@@ -174,14 +178,17 @@ def run(argv: list[str]) -> int:
 
     try:
         result_json = expr.evaluate_json_or_none(input_json, var_bindings or None)
-    except ValueError as e:
+    except (ValueError, OverflowError) as e:
         print(format_evaluation_error(str(e)), file=sys.stderr)
         return 1
 
     if result_json is None:
         return 0  # Undefined result: print nothing
 
-    print_result(result_json, args.compact, args.raw_output)
+    try:
+        print_result(result_json, args.compact, args.raw_output)
+    except BrokenPipeError:
+        return 0
     return 0
 
 
@@ -192,6 +199,10 @@ def print_result(result_json: str, compact: bool, raw_output: bool) -> None:
     presentation (raw string unquoting, pretty vs compact), it never
     re-evaluates or re-validates the JSON.
     """
+    if compact and not raw_output:
+        print(result_json)
+        return
+
     value = json.loads(result_json)
 
     if raw_output and isinstance(value, str):

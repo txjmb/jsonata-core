@@ -41,8 +41,7 @@ class InputFile:
 
 @dataclass(frozen=True)
 class InputNull:
-    """No input is read; the evaluation context is null (see this plan's
-    Global Constraints for why this is null, not JSONata Undefined)."""
+    """No input is read; the top-level evaluation context ($) is JSONata Undefined."""
 
 
 InputSource = InputStdin | InputFile | InputNull
