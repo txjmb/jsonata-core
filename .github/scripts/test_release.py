@@ -1,0 +1,158 @@
+"""Test the release workflow against local Git repositories and simulated CI results."""
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+JOBS = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+ACTION = yaml.safe_load((ROOT / ".github/actions/release-candidate/action.yml").read_text())
+LOAD = ACTION["runs"]["steps"][-1]["run"]
+GATES = ("All Tests Passed", "Lint Summary", "Security Summary")
+
+
+class ReleaseChecks(unittest.TestCase):
+    def test_publish_requires_all_artifacts(self):
+        self.assertFalse(JOBS["check-quality"].get("continue-on-error"))
+        self.assertEqual(JOBS["update-version"]["needs"], "check-quality")
+        self.assertTrue(
+            {"test-wheels", "build-cli-binaries", "build-sdist", "generate-changelog"}
+            <= set(JOBS["release-ready"]["needs"])
+        )
+        self.assertIn("release-ready", JOBS["push-release"]["needs"])
+        self.assertIn("release-ready", JOBS["dry-run-summary"]["needs"])
+        for job in ("publish-pypi", "publish-crates"):
+            self.assertIn("push-release", JOBS[job]["needs"])
+        for job in ("push-release", "publish-pypi", "publish-crates"):
+            self.assertEqual(JOBS[job]["if"], "${{ !inputs.dry_run }}")
+
+    def test_ci_must_pass_on_dispatch_sha(self):
+        # Feed recorded response shapes to the workflow shell without calling GitHub.
+        script = JOBS["check-quality"]["steps"][0]["run"]
+        good = {
+            "id": 1, "head_sha": "abc", "event": "push",
+            "status": "completed", "conclusion": "success",
+        }
+        passed = [{"name": name, "conclusion": "success"} for name in GATES]
+        for runs, jobs, ok in [
+            ([good], passed, True),
+            ([dict(good, event="workflow_dispatch")], passed, True),
+            # The hosted macOS job never got a runner: the run fails, its gate passes.
+            ([dict(good, conclusion="failure")], passed, True),
+            ([], passed, False),
+            ([dict(good, head_sha="other")], passed, False),
+            ([dict(good, event="pull_request")], passed, False),
+            ([good, dict(good, id=2, status="in_progress", conclusion=None)], passed, False),
+            ([good], [], False),
+            ([good], [dict(job, conclusion="failure") for job in passed], False),
+            ([good], [dict(job, conclusion="cancelled") for job in passed], False),
+        ]:
+            with self.subTest(runs=runs, jobs=jobs):
+                env = dict(
+                    os.environ,
+                    GITHUB_SHA="abc",
+                    GITHUB_REPOSITORY="test/repo",
+                    GITHUB_REF_TYPE="branch",
+                    RUNS=json.dumps({"workflow_runs": runs}),
+                    JOBS=json.dumps({"jobs": jobs}),
+                )
+                stub = 'gh() { if [[ "$2" == */jobs* ]]; then echo "$JOBS"; else echo "$RUNS"; fi; }\n'
+                result = subprocess.run(
+                    ["bash", "-c", stub + script],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+
+class ReleaseCandidate(unittest.TestCase):
+    prepare = ("bash", "scripts/prepare-release.sh", "1.0.1")
+    push = ("bash", "scripts/push-release.sh", "1.0.1")
+
+    def command(self, *args, cwd=None, ok=True):
+        result = subprocess.run(
+            args, cwd=cwd or self.source, env=self.env, text=True, capture_output=True
+        )
+        self.assertEqual(result.returncode == 0, ok, result.stderr)
+        return result.stdout.strip()
+
+    def commit(self, message):
+        self.command(
+            "git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+            "commit", "--allow-empty", "-m", message,
+        )
+
+    def setUp(self):
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.source, self.build = work / "source", work / "build"
+        remote = work / "remote.git"
+        self.env = dict(
+            os.environ,
+            RUNNER_TEMP=str(work),
+            GITHUB_OUTPUT=str(work / "output"),
+            GITHUB_REF="refs/heads/main",
+            PATH=f"{work}:{os.environ['PATH']}",
+        )
+        # Stub dependency resolution only. Never push to the project's origin.
+        for tool in ("cargo", "uv"):
+            (work / tool).symlink_to("/bin/true")
+        self.source.mkdir()
+        self.command("git", "init", "-b", "main")
+        for file in ("Cargo.toml", "pyproject.toml"):
+            (self.source / file).write_text('version = "1.0.0"\n')
+        (self.source / "README.md").write_text('jsonata-core = "1.0.0"\n')
+        for file in ("Cargo.lock", "uv.lock"):
+            (self.source / file).touch()
+        (self.source / "CHANGELOG.md").write_text("## [Unreleased]\n\n### Fixed\n\n- Example\n")
+        shutil.copytree(ROOT / "scripts", self.source / "scripts")
+        self.command("git", "add", ".")
+        self.commit("initial")
+        self.command("git", "clone", "--bare", ".", remote)
+        self.command("git", "remote", "add", "origin", remote.as_uri())
+        self.before = self.command("git", "ls-remote", "origin")
+        self.env["GITHUB_SHA"] = self.command("git", "rev-parse", "HEAD")
+        self.command(*self.prepare)
+        self.env["CANDIDATE"] = self.command("git", "rev-parse", "HEAD")
+        (work / "candidate").mkdir()
+        (work / "release.bundle").rename(work / "candidate/release.bundle")
+        self.command("git", "clone", "--depth=1", remote.as_uri(), self.build)
+        self.command("bash", "-c", LOAD, cwd=self.build)
+
+    def test_dry_run_builds_new_commit_without_writing_refs(self):
+        self.assertNotEqual(self.env["CANDIDATE"], self.env["GITHUB_SHA"])
+        self.assertEqual(self.command("git", "ls-remote", "origin"), self.before)
+        self.assertIn('jsonata-core = "1.0.1"', (self.build / "README.md").read_text())
+        self.assertIn("## [1.0.1]", (self.build / "CHANGELOG.md").read_text())
+
+    def test_same_tag_retry_and_stale_tag_rejection(self):
+        self.command(*self.push, cwd=self.build)
+        refs = self.command("git", "ls-remote", "origin")
+        for ref in ("refs/heads/main", "refs/tags/v1.0.1^{}"):
+            self.assertIn(self.env["CANDIDATE"] + "\t" + ref, refs)
+        self.env["GITHUB_SHA"] = self.env["CANDIDATE"]
+        self.command(*self.prepare, cwd=self.build)
+        self.command(*self.push, cwd=self.build)
+        self.command("git", "checkout", "--detach", "HEAD^", cwd=self.build)
+        self.env["GITHUB_SHA"] = self.command("git", "rev-parse", "HEAD", cwd=self.build)
+        self.command(*self.prepare, cwd=self.build, ok=False)
+        self.command(*self.push, cwd=self.build, ok=False)
+        self.assertEqual(self.command("git", "ls-remote", "origin"), refs)
+
+    def test_branch_advance_does_not_leave_a_tag(self):
+        self.command("git", "checkout", "--detach", self.env["GITHUB_SHA"])
+        self.commit("concurrent change")
+        self.command("git", "push", "origin", "HEAD:refs/heads/main")
+        advanced = self.command("git", "ls-remote", "origin")
+        self.command(*self.push, cwd=self.build, ok=False)
+        self.assertEqual(self.command("git", "ls-remote", "origin"), advanced)
+
+
+if __name__ == "__main__":
+    unittest.main()

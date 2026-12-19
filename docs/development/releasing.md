@@ -7,49 +7,63 @@ How to cut a new jsonatapy/jsonata-core release.
 1. **Keep `CHANGELOG.md`'s `[Unreleased]` section current as you go**, not just at release
    time — add an entry under `### Added`/`### Changed`/`### Fixed`/etc. as part of the PR that
    introduces the change, the same way you'd update tests. The release workflow enforces this: it
-   refuses to release if `[Unreleased]` has no entries (see below), but a changelog written
+   refuses to release if `[Unreleased]` has no entries, but a changelog written
    after-the-fact from a commit-message dump is much lower quality than one written when the
    change was still fresh in your head.
-2. Confirm `cargo test --all-features`, `cargo clippy --all-targets --all-features -- -D
-   warnings`, `cargo fmt --check`, and the Python reference suite are all green on `main`.
-3. Decide the version number. This project's release versions track the jsonata-js major/minor
-   version they target (patch numbers are independent — see the README) to reduce
-   API-compatibility confusion for adopters. E.g. a release whose features/fixes target
-   jsonata-js `2.2.x` should itself be numbered `2.2.x`, not a simple patch-increment of whatever
-   the previous jsonatapy release happened to be.
+2. Choose a version. The major and minor numbers track the upstream jsonata-js line.
+   Patch numbers are independent. The workflow accepts the current version for retries
+   or a single patch, minor or major increment with lower components reset.
+3. Check that **Test Suite**, **Code Quality** and **Security Scanning** passed on
+   the exact branch commit. In the latest push or manual run of each workflow, the
+   gate job (**All Tests Passed**, **Lint Summary**, **Security Summary**) must have
+   succeeded. Missing, cancelled and pending results block release.
 
-## Dispatching a release
+## Rehearse and publish
 
-Trigger the [`Release` workflow](../../.github/workflows/release.yml) manually
-(`workflow_dispatch`) from the Actions tab, or via `gh workflow run release.yml -f version=X.Y.Z`.
-Set `dry_run: true` first if you want to exercise the build/test/publish steps without actually
-publishing to PyPI/crates.io.
+Use [Release](../../.github/workflows/release.yml) in Actions or run the following
+commands from the repository. Replace `X.Y.Z` with the intended version.
 
-## What the workflow does automatically
+```bash
+gh workflow run release.yml --ref main -f version=X.Y.Z -f dry_run=true
+```
 
-- Validates the version string is well-formed semver.
-- Bumps `Cargo.toml`/`pyproject.toml`/`Cargo.lock`/`uv.lock` to the new version, and the `jsonata-core = "…"`
-  install snippet in `README.md` (it warns, without failing, if that snippet no longer matches).
-- **Bumps `CHANGELOG.md`**: renames the accumulated `## [Unreleased]` section to
-  `## [$VERSION] - $DATE` and inserts a fresh, empty `[Unreleased]` template above it
-  (`scripts/bump-changelog.sh`). This step **fails the release** if `[Unreleased]` has no
-  bullet entries — that's a strong signal the changelog wasn't kept current during development
-  (see step 1 above). If you hit this and the release genuinely has nothing user-facing to note,
-  add a bullet by hand (e.g. "Internal maintenance release, no user-facing changes.") rather than
-  bypassing the check.
-- Commits the version bump (including the updated `CHANGELOG.md` and `README.md`) and creates the `vX.Y.Z` tag —
-  idempotently: re-dispatching the same version after a partial failure reuses the existing
-  commit/tag/changelog entry instead of duplicating them, but **fails loudly** (does not silently
-  proceed) if the tag already exists at a *different* commit than the one this run would release,
-  since that's previously caused stale-commit bugs in benchmark/build jobs that all check out
-  `refs/tags/v$VERSION` explicitly.
-- Builds wheels for all target platforms, builds the sdist, runs the test suite against the
-  built wheels, and (unless `dry_run: true`) publishes to PyPI and crates.io, then creates the
-  GitHub Release. **The release notes are this version's `CHANGELOG.md` section**
-  (`scripts/release-notes.sh`, with empty subheadings dropped), followed by a link to the full
-  commit comparison and the install instructions. What you write in the changelog is what
-  readers see on the release page, so write it for them. The notes are generated before
-  anything is published, and the release fails if the section is missing or empty.
+A rehearsal prepares a local version commit and runs the release checks. It leaves
+the remote branch, tags, registries and GitHub Releases unchanged. Inspect the
+dry-run summary and changelog preview. To publish, start a new run on the same
+revision with the same inputs and dry run disabled.
+
+```bash
+gh workflow run release.yml --ref main -f version=X.Y.Z -f dry_run=false
+```
+
+The optional `release_name` appears in the changelog and GitHub Release title.
+
+## What the workflow verifies
+
+1. The preparation job updates the manifests, lockfiles, README and changelog locally.
+   It shares the new commit as a Git bundle. Each consumer verifies its SHA. An
+   existing tag must point to the dispatched commit and have release notes.
+2. Both modes build wheels, the Python source distribution and CLI binaries, test the
+   wheels, generate the release notes and verify the packaged crate with `cargo package`.
+   A failed prerequisite stops the release before any push or publication.
+3. A real run pushes the commit and annotated tag together. If the branch advanced
+   during the build, the push fails without creating the tag. Both registries wait
+   for this step. The GitHub Release requires both publishers to succeed.
+
+## Recover a partial release
+
+Use **Re-run failed jobs** on the original workflow run while its artifacts are
+available. This keeps the original candidate and CI evidence. Registry uploads
+that already succeeded can be skipped.
+
+For a new dispatch, check that the branch still points to the tagged release commit.
+GitHub normally skips push workflows for commits pushed with `GITHUB_TOKEN`. If
+the bump has no checks, run `test.yml`, `lint.yml` and `security.yml` manually on
+that branch, wait for success, then dispatch the same version. If the tag points
+elsewhere, stop and reconcile the release history. Never move a published tag.
+
+## After publication
+
 - **Runs the performance benchmark suite on the self-hosted Mac Mini runner** (not a GitHub-hosted
   runner — single-sample wall-clock benchmarks on shared/virtualized cloud runners are dominated
   by noise, confirmed empirically: identical code measured twice swung -66% to +120%), records the
@@ -67,7 +81,7 @@ publishing to PyPI/crates.io.
     run against a Mac Mini release baseline would be exactly the apples-to-oranges mismatch this
     setup exists to avoid.
 
-## After a release
+## Verify the published release
 
 - Verify the new version on PyPI/crates.io and that `import jsonatapy;
   print(jsonatapy.__version__)` reports the expected version.
