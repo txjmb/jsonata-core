@@ -205,14 +205,16 @@ impl<'prog> Vm<'prog> {
         };
         let _regex_interrupt =
             crate::functions::string::RegexInterruptScope::enter(&self.options, start_time);
-        run_inner(
+        let result = run_inner(
             self.prog,
             data,
             vars,
             &mut self.stack,
             &self.options,
             start_time,
-        )
+        )?;
+        check_loop_timeout(&self.options, start_time)?;
+        Ok(result)
     }
 }
 
@@ -546,6 +548,7 @@ fn run_inner(
                 let start = stack.len().saturating_sub(n);
                 let out = dispatch_pure(name, &stack[start..], data, options, start_time)?
                     .unwrap_sequence();
+                check_loop_timeout(options, start_time)?;
                 stack.truncate(start);
                 stack.push(out);
                 ip += 1;
@@ -706,7 +709,9 @@ fn run_inner(
             // ── Fallback ─────────────────────────────────────────────
             Instr::EvalFallback(idx) => {
                 let expr = &fallback_exprs[*idx as usize];
-                stack.push(eval_compiled(expr, data, vars, options, start_time)?);
+                let out = eval_compiled(expr, data, vars, options, start_time)?;
+                check_loop_timeout(options, start_time)?;
+                stack.push(out);
                 ip += 1;
             }
 

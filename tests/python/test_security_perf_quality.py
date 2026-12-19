@@ -120,3 +120,26 @@ def test_cli_json_loads_recursion_error_exits_three(
     monkeypatch.setattr(cli_run.sys, "stdin", type("S", (), {"read": staticmethod(lambda: "[]")})())
     assert cli_run.run(["$"]) == 3
     assert "invalid JSON input" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("force_tw", [False, True], ids=["vm", "tree_walker"])
+def test_timeout_triggers_after_slow_host_function(force_tw: bool) -> None:
+    """A handful of slow host calls must trip D1012 rather than slipping between strided checks."""
+    import time
+
+    jsonatapy._set_force_tree_walker(force_tw)
+    try:
+        calls = 0
+
+        def slow() -> int:
+            nonlocal calls
+            calls += 1
+            time.sleep(0.05)
+            return 1
+
+        expr = jsonatapy.compile("[1,2,3].($slow())").register("slow", slow)
+        with pytest.raises(ValueError, match="D1012"):
+            expr.evaluate(None, timeout=10)
+        assert calls == 1
+    finally:
+        jsonatapy._set_force_tree_walker(False)

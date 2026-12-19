@@ -348,3 +348,41 @@ fn test_signature_json_and_regex_parameter_types() {
         JValue::Bool(true)
     );
 }
+
+#[test]
+fn test_timeout_triggers_after_slow_host_function_calls() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    for expr_src in ["[1,2,3].($slow())", "$slow()", "$map([1,2,3], $slow)"] {
+        let calls = Rc::new(Cell::new(0usize));
+        let calls_clone = Rc::clone(&calls);
+
+        let opts = EvaluatorOptions {
+            timeout_ms: Some(15),
+            ..Default::default()
+        };
+        let mut ev = Evaluator::with_options(Context::new(), opts);
+        ev.register_fn("slow", move |_args: &[JValue]| {
+            calls_clone.set(calls_clone.get() + 1);
+            std::thread::sleep(Duration::from_millis(40));
+            Ok(JValue::Number(1.0))
+        })
+        .unwrap();
+
+        let ast = parse(expr_src).unwrap();
+        let err = ev
+            .evaluate(&ast, &JValue::Null)
+            .expect_err("slow host function must trigger D1012 timeout");
+        assert!(
+            err.to_string().contains("D1012"),
+            "expected D1012 for {expr_src}, got: {err}"
+        );
+        assert_eq!(
+            calls.get(),
+            1,
+            "timeout should abort immediately after first slow call for {expr_src}"
+        );
+    }
+}

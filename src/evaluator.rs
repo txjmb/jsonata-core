@@ -1527,7 +1527,10 @@ fn eval_compiled_node(
                     arg, data, vars, ctx, shape, options, start_time,
                 )?);
             }
-            crate::builtins::dispatch_pure(name, &evaled_args, data, options, start_time)
+            let out =
+                crate::builtins::dispatch_pure(name, &evaled_args, data, options, start_time)?;
+            check_loop_timeout(options, start_time)?;
+            Ok(out)
         }
 
         // Block: evaluate each expression in sequence, return the last value.
@@ -5665,11 +5668,21 @@ impl Evaluator {
         self.tuple_stream_created = false;
         let data = &data.clone().into_outer_wrapper();
         let result = self.evaluate_internal(node, data)?;
+        self.check_timeout_now()?;
         Ok(if self.tuple_stream_created {
             unwrap_tuple_output(result)
         } else {
             result
         })
+    }
+
+    /// Unconditionally check cancellation and wall-clock timeout immediately.
+    /// Called after host calls, builtin calls, and top-level evaluation so a
+    /// handful of slow operations cannot exhaust the budget between strided
+    /// AST checkpoints.
+    #[inline]
+    fn check_timeout_now(&self) -> Result<(), EvaluatorError> {
+        check_loop_timeout(&self.options, self.start_time)
     }
 
     /// Fast evaluation for leaf nodes that don't need recursion tracking.
@@ -8980,8 +8993,12 @@ impl Evaluator {
                 for arg in args {
                     evaluated_args.push(self.evaluate_internal(arg, data)?);
                 }
-                let mut ctx = HostCtx::new(self);
-                return f.call(&evaluated_args, &mut ctx);
+                let out = {
+                    let mut ctx = HostCtx::new(self);
+                    f.call(&evaluated_args, &mut ctx)?
+                };
+                self.check_timeout_now()?;
+                return Ok(out);
             }
         }
 
@@ -9074,6 +9091,7 @@ impl Evaluator {
         // try to fuse filter+extract+aggregate into a single pass.
         if args.len() == 1 {
             if let Some(result) = self.try_fused_aggregate(name, &args[0], data)? {
+                self.check_timeout_now()?;
                 return Ok(result);
             }
         }
@@ -9092,15 +9110,18 @@ impl Evaluator {
             if let Some(result) =
                 self.split_or_contains_with_matcher(name, &evaluated_args, Some(data), data)?
             {
+                self.check_timeout_now()?;
                 return Ok(result);
             }
-            return crate::builtins::dispatch_pure(
+            let out = crate::builtins::dispatch_pure(
                 name,
                 &evaluated_args,
                 data,
                 &self.options,
                 self.start_time,
-            );
+            )?;
+            self.check_timeout_now()?;
+            return Ok(out);
         }
 
         // JSONata feature: when a function is called with one fewer argument than
@@ -11754,8 +11775,12 @@ impl Evaluator {
         // exactly as it does at the other two dispatch sites.
         if !self.host_fns.is_empty() {
             if let Some(f) = self.host_fns.get(name).cloned() {
-                let mut ctx = HostCtx::new(self);
-                return f.call(values, &mut ctx);
+                let out = {
+                    let mut ctx = HostCtx::new(self);
+                    f.call(values, &mut ctx)?
+                };
+                self.check_timeout_now()?;
+                return Ok(out);
             }
         }
 
@@ -11791,16 +11816,19 @@ impl Evaluator {
                 if let Some(result) =
                     self.split_or_contains_with_matcher(name, values, context, &data)?
                 {
+                    self.check_timeout_now()?;
                     return Ok(result);
                 }
             }
-            return crate::builtins::dispatch_pure_with(
+            let out = crate::builtins::dispatch_pure_with(
                 name,
                 values,
                 context,
                 &self.options,
                 self.start_time,
-            );
+            )?;
+            self.check_timeout_now()?;
+            return Ok(out);
         }
 
         // `$eval` is evaluator-dependent but its arguments are ordinary
@@ -12779,8 +12807,12 @@ impl Evaluator {
             }
             PartialTarget::Host(HostTarget(f)) => {
                 let f = Rc::clone(f);
-                let mut ctx = HostCtx::new(self);
-                f.call(&full_args, &mut ctx)
+                let out = {
+                    let mut ctx = HostCtx::new(self);
+                    f.call(&full_args, &mut ctx)?
+                };
+                self.check_timeout_now()?;
+                Ok(out)
             }
         }
     }
