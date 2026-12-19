@@ -929,34 +929,24 @@ fn try_compile_node(node: &AstNode, allowed_vars: Option<&[&str]>) -> Option<Com
             if allowed_vars.is_some_and(|vars| vars.contains(&name.as_str())) {
                 return None;
             }
-            if is_compilable_builtin(name) {
-                // Arity guard: if the call site passes more args than the builtin accepts,
-                // fall back to the tree-walker so it can raise the correct T0410 error.
-                if let Some(max) = compilable_builtin_max_args(name) {
-                    if args.len() > max {
-                        return None;
-                    }
-                }
-                // Instr::CallBuiltin's arg_count operand is a u8 - this is NOT
-                // already covered by the max-args guard above for variadic
-                // builtins like "merge" (compilable_builtin_max_args returns
-                // None, i.e. unbounded), so a call site with > 255 arguments
-                // would otherwise silently truncate `args.len() as u8`. Bail
-                // out to the tree-walker rather than truncate.
-                if args.len() > u8::MAX as usize {
-                    return None;
-                }
-                let compiled_args: Option<Vec<CompiledExpr>> = args
-                    .iter()
-                    .map(|a| try_compile_expr_inner(a, allowed_vars))
-                    .collect();
-                compiled_args.map(|cargs| CompiledExpr::BuiltinCall {
-                    name: static_builtin_name(name),
-                    args: cargs,
-                })
-            } else {
-                try_compile_hof_expr(name, args, allowed_vars)
+            use crate::builtins::{builtin_spec, CompiledArgs};
+            let spec = builtin_spec(name)?;
+            match spec.compiled_args {
+                CompiledArgs::Unsupported => return try_compile_hof_expr(name, args, allowed_vars),
+                // The tree-walker reports the signature error for excess arguments.
+                CompiledArgs::UpTo(max) if args.len() > max => return None,
+                CompiledArgs::UpTo(_) | CompiledArgs::Variadic => {}
             }
+            // The bytecode argument count must fit even for variadic calls.
+            u8::try_from(args.len()).ok()?;
+            let args = args
+                .iter()
+                .map(|a| try_compile_expr_inner(a, allowed_vars))
+                .collect::<Option<_>>()?;
+            Some(CompiledExpr::BuiltinCall {
+                name: spec.name,
+                args,
+            })
         }
 
         // Everything else: Lambda, non-pure builtins, Sort, Transform, etc.
@@ -1062,97 +1052,16 @@ fn try_compile_hof_expr(
     }
 }
 
-/// Returns true if the named builtin is pure (no side effects, no context dependency)
-/// and can be safely compiled into a BuiltinCall.
-fn is_compilable_builtin(name: &str) -> bool {
-    crate::builtins::is_compilable_builtin(name)
-}
-
 /// Returns true if `name` names a built-in JSONata function.
 pub(crate) fn is_builtin_function_name(name: &str) -> bool {
-    matches!(
-        name,
-        // String functions
-        "string"
-            | "length"
-            | "substring"
-            | "substringBefore"
-            | "substringAfter"
-            | "uppercase"
-            | "lowercase"
-            | "trim"
-            | "pad"
-            | "contains"
-            | "split"
-            | "join"
-            | "match"
-            | "replace"
-            | "eval"
-            | "base64encode"
-            | "base64decode"
-            | "encodeUrlComponent"
-            | "encodeUrl"
-            | "decodeUrlComponent"
-            | "decodeUrl"
-            // Numeric functions
-            | "number"
-            | "abs"
-            | "floor"
-            | "ceil"
-            | "round"
-            | "power"
-            | "sqrt"
-            | "random"
-            | "formatNumber"
-            | "formatBase"
-            | "formatInteger"
-            | "parseInteger"
-            // Aggregation functions
-            | "sum"
-            | "max"
-            | "min"
-            | "average"
-            // Boolean/logic functions
-            | "boolean"
-            | "not"
-            | "exists"
-            // Array functions
-            | "count"
-            | "append"
-            | "sort"
-            | "reverse"
-            | "shuffle"
-            | "distinct"
-            | "zip"
-            // Object functions
-            | "keys"
-            | "lookup"
-            | "spread"
-            | "merge"
-            | "sift"
-            | "each"
-            | "error"
-            | "assert"
-            | "type"
-            | "clone"
-            // Higher-order functions
-            | "map"
-            | "filter"
-            | "reduce"
-            | "single"
-            // Date/time functions
-            | "now"
-            | "millis"
-            | "fromMillis"
-            | "toMillis"
-    )
+    crate::builtins::builtin_spec(name).is_some()
 }
 
 /// Validate a host function name against built-in collision / override rules
 /// without constructing an [`Evaluator`].
 pub fn validate_host_fn_name(name: &str, is_override: bool) -> Result<(), EvaluatorError> {
     if is_override {
-        if is_compilable_builtin(name) {
+        if crate::builtins::is_compilable_builtin(name) {
             return Err(EvaluatorError::EvaluationError(format!(
                 "cannot override built-in '{name}': it participates in the compiled \
                  fast path and cannot be safely shadowed in this version"
@@ -1168,61 +1077,6 @@ pub fn validate_host_fn_name(name: &str, is_override: bool) -> Result<(), Evalua
         )));
     }
     Ok(())
-}
-
-/// Maximum number of explicit arguments accepted by each compilable builtin.
-/// Returns `None` for variadic functions with no fixed upper bound.
-/// Used at compile time to fall back to the tree-walker for over-arity calls
-/// (which the tree-walker turns into the correct T0410/T0411 type errors).
-fn compilable_builtin_max_args(name: &str) -> Option<usize> {
-    match name {
-        "string" => Some(2),
-        "length" | "uppercase" | "lowercase" | "trim" => Some(1),
-        "substring" | "split" => Some(3),
-        "substringBefore" | "substringAfter" | "contains" | "join" | "append" | "round" => Some(2),
-        "number" | "floor" | "ceil" | "abs" | "sqrt" => Some(1),
-        "sum" | "max" | "min" | "average" | "count" => Some(1),
-        "boolean" | "not" | "keys" | "reverse" | "distinct" => Some(1),
-        "merge" => None, // variadic: $merge(obj1, obj2, …) or $merge([…])
-        _ => None,
-    }
-}
-
-/// Return the `&'static str` for a known compilable builtin name.
-/// SAFETY: only called after `is_compilable_builtin` returns true.
-fn static_builtin_name(name: &str) -> &'static str {
-    match name {
-        "string" => "string",
-        "length" => "length",
-        "substring" => "substring",
-        "substringBefore" => "substringBefore",
-        "substringAfter" => "substringAfter",
-        "uppercase" => "uppercase",
-        "lowercase" => "lowercase",
-        "trim" => "trim",
-        "contains" => "contains",
-        "split" => "split",
-        "join" => "join",
-        "number" => "number",
-        "floor" => "floor",
-        "ceil" => "ceil",
-        "round" => "round",
-        "abs" => "abs",
-        "sqrt" => "sqrt",
-        "sum" => "sum",
-        "max" => "max",
-        "min" => "min",
-        "average" => "average",
-        "count" => "count",
-        "boolean" => "boolean",
-        "not" => "not",
-        "keys" => "keys",
-        "append" => "append",
-        "reverse" => "reverse",
-        "distinct" => "distinct",
-        "merge" => "merge",
-        _ => unreachable!("Not a compilable builtin: {}", name),
-    }
 }
 
 /// Evaluate a compiled expression against a single element.

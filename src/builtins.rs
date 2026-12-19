@@ -26,6 +26,17 @@ use std::rc::Rc;
 /// `$substringBefore("xundefinedy", missing.x)` is "x", not the whole string.
 const JS_UNDEFINED_AS_STRING: &str = "undefined";
 
+/// Eligibility for a compiled call and its maximum explicit argument count.
+/// Independent of JavaScript callback arity and signature validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CompiledArgs {
+    Unsupported,
+    UpTo(usize),
+    Variadic,
+}
+
+use CompiledArgs::{Unsupported, UpTo, Variadic};
+
 /// Everything the engine knows about one builtin, in one row.
 ///
 /// This table is THE single source of truth for builtin metadata; the
@@ -52,84 +63,83 @@ const JS_UNDEFINED_AS_STRING: &str = "undefined";
 /// - `pure` = `dispatch_pure` can evaluate it from arguments alone; paired
 ///   with the dispatcher's `unreachable!()` fallback, so a name admitted
 ///   here without a dispatch arm is a panic, not a silent wrong answer.
-/// - `compilable` = the compiled path may inline it (`CompiledExpr::
-///   BuiltinCall`); always a subset of `pure`.
+/// - `compiled_args` describes calls that can use `CompiledExpr::BuiltinCall`.
 pub(crate) struct BuiltinSpec {
     pub name: &'static str,
     pub arity: Option<usize>,
     pub signature: Option<&'static str>,
     pub pure: bool,
-    pub compilable: bool,
+    pub compiled_args: CompiledArgs,
 }
 
 /// Sorted by `name` (asserted by `builtins_table_is_sorted`) for binary search.
 #[rustfmt::skip]
 pub(crate) static BUILTINS: &[BuiltinSpec] = &[
-    BuiltinSpec { name: "abs", arity: Some(1), signature: Some("<n-:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "append", arity: Some(2), signature: Some("<xx:a>"), pure: true, compilable: true },
-    BuiltinSpec { name: "assert", arity: Some(2), signature: Some("<bs?:x>"), pure: true, compilable: false },
-    BuiltinSpec { name: "average", arity: Some(1), signature: Some("<a<n>:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "base64decode", arity: Some(1), signature: Some("<s-:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "base64encode", arity: Some(1), signature: Some("<s-:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "boolean", arity: Some(1), signature: Some("<x-:b>"), pure: true, compilable: true },
-    BuiltinSpec { name: "ceil", arity: Some(1), signature: Some("<n-:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "clone", arity: Some(1), signature: Some("<(oa)-:o>"), pure: true, compilable: false },
-    BuiltinSpec { name: "contains", arity: Some(2), signature: Some("<s-(sf):b>"), pure: true, compilable: true },
-    BuiltinSpec { name: "count", arity: Some(1), signature: Some("<a:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "decodeUrl", arity: Some(1), signature: Some("<s-:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "decodeUrlComponent", arity: Some(1), signature: Some("<s-:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "distinct", arity: Some(1), signature: Some("<x:x>"), pure: true, compilable: true },
-    BuiltinSpec { name: "each", arity: Some(2), signature: Some("<o-f:a>"), pure: false, compilable: false },
-    BuiltinSpec { name: "encodeUrl", arity: Some(1), signature: Some("<s-:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "encodeUrlComponent", arity: Some(1), signature: Some("<s-:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "error", arity: Some(1), signature: Some("<s?:x>"), pure: true, compilable: false },
-    BuiltinSpec { name: "eval", arity: Some(2), signature: None, pure: false, compilable: false },
-    BuiltinSpec { name: "exists", arity: Some(1), signature: Some("<x:b>"), pure: true, compilable: false },
-    BuiltinSpec { name: "filter", arity: Some(2), signature: Some("<af>"), pure: false, compilable: false },
-    BuiltinSpec { name: "floor", arity: Some(1), signature: Some("<n-:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "formatBase", arity: Some(2), signature: Some("<n-n?:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "formatInteger", arity: Some(2), signature: Some("<n-s:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "formatNumber", arity: Some(3), signature: Some("<n-so?:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "fromMillis", arity: Some(3), signature: Some("<n-s?s?:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "join", arity: Some(2), signature: Some("<a<s>s?:s>"), pure: true, compilable: true },
-    BuiltinSpec { name: "keys", arity: Some(1), signature: Some("<x-:a<s>>"), pure: true, compilable: true },
-    BuiltinSpec { name: "length", arity: Some(1), signature: Some("<s-:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "lookup", arity: Some(2), signature: Some("<x-s:x>"), pure: true, compilable: false },
-    BuiltinSpec { name: "lowercase", arity: Some(1), signature: Some("<s-:s>"), pure: true, compilable: true },
-    BuiltinSpec { name: "map", arity: Some(2), signature: Some("<af>"), pure: false, compilable: false },
-    BuiltinSpec { name: "match", arity: Some(3), signature: Some("<s-f<s:o>n?:a<o>>"), pure: false, compilable: false },
-    BuiltinSpec { name: "max", arity: Some(1), signature: Some("<a<n>:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "merge", arity: Some(1), signature: Some("<a<o>:o>"), pure: true, compilable: true },
-    BuiltinSpec { name: "millis", arity: Some(0), signature: None, pure: true, compilable: false },
-    BuiltinSpec { name: "min", arity: Some(1), signature: Some("<a<n>:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "not", arity: Some(1), signature: Some("<x-:b>"), pure: true, compilable: true },
-    BuiltinSpec { name: "now", arity: Some(2), signature: None, pure: true, compilable: false },
-    BuiltinSpec { name: "number", arity: Some(1), signature: Some("<(nsb)-:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "pad", arity: Some(3), signature: Some("<s-ns?:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "parseInteger", arity: Some(2), signature: Some("<s-s:n>"), pure: true, compilable: false },
-    BuiltinSpec { name: "power", arity: Some(2), signature: Some("<n-n:n>"), pure: true, compilable: false },
-    BuiltinSpec { name: "random", arity: Some(0), signature: Some("<:n>"), pure: false, compilable: false },
-    BuiltinSpec { name: "reduce", arity: Some(3), signature: Some("<afj?:j>"), pure: false, compilable: false },
-    BuiltinSpec { name: "replace", arity: Some(4), signature: Some("<s-(sf)(sf)n?:s>"), pure: false, compilable: false },
-    BuiltinSpec { name: "reverse", arity: Some(1), signature: Some("<a:a>"), pure: true, compilable: true },
-    BuiltinSpec { name: "round", arity: Some(2), signature: Some("<n-n?:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "shuffle", arity: Some(1), signature: Some("<a:a>"), pure: true, compilable: false },
-    BuiltinSpec { name: "sift", arity: Some(2), signature: Some("<o-f?:o>"), pure: false, compilable: false },
-    BuiltinSpec { name: "single", arity: Some(2), signature: Some("<af?>"), pure: false, compilable: false },
-    BuiltinSpec { name: "sort", arity: Some(2), signature: Some("<af?:a>"), pure: false, compilable: false },
-    BuiltinSpec { name: "split", arity: Some(3), signature: Some("<s-(sf)n?:a<s>>"), pure: true, compilable: true },
-    BuiltinSpec { name: "spread", arity: Some(1), signature: Some("<x-:a<o>>"), pure: true, compilable: false },
-    BuiltinSpec { name: "sqrt", arity: Some(1), signature: Some("<n-:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "string", arity: Some(1), signature: Some("<x-b?:s>"), pure: true, compilable: true },
-    BuiltinSpec { name: "substring", arity: Some(3), signature: Some("<s-nn?:s>"), pure: true, compilable: true },
-    BuiltinSpec { name: "substringAfter", arity: Some(2), signature: Some("<s-s:s>"), pure: true, compilable: true },
-    BuiltinSpec { name: "substringBefore", arity: Some(2), signature: Some("<s-s:s>"), pure: true, compilable: true },
-    BuiltinSpec { name: "sum", arity: Some(1), signature: Some("<a<n>:n>"), pure: true, compilable: true },
-    BuiltinSpec { name: "toMillis", arity: Some(2), signature: Some("<s-s?:n>"), pure: true, compilable: false },
-    BuiltinSpec { name: "trim", arity: Some(1), signature: Some("<s-:s>"), pure: true, compilable: true },
-    BuiltinSpec { name: "type", arity: Some(1), signature: Some("<x:s>"), pure: true, compilable: false },
-    BuiltinSpec { name: "uppercase", arity: Some(1), signature: Some("<s-:s>"), pure: true, compilable: true },
-    BuiltinSpec { name: "zip", arity: Some(0), signature: Some("<a+>"), pure: true, compilable: false },
+    BuiltinSpec { name: "abs", arity: Some(1), signature: Some("<n-:n>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "append", arity: Some(2), signature: Some("<xx:a>"), pure: true, compiled_args: UpTo(2) },
+    BuiltinSpec { name: "assert", arity: Some(2), signature: Some("<bs?:x>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "average", arity: Some(1), signature: Some("<a<n>:n>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "base64decode", arity: Some(1), signature: Some("<s-:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "base64encode", arity: Some(1), signature: Some("<s-:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "boolean", arity: Some(1), signature: Some("<x-:b>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "ceil", arity: Some(1), signature: Some("<n-:n>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "clone", arity: Some(1), signature: Some("<(oa)-:o>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "contains", arity: Some(2), signature: Some("<s-(sf):b>"), pure: true, compiled_args: UpTo(2) },
+    BuiltinSpec { name: "count", arity: Some(1), signature: Some("<a:n>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "decodeUrl", arity: Some(1), signature: Some("<s-:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "decodeUrlComponent", arity: Some(1), signature: Some("<s-:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "distinct", arity: Some(1), signature: Some("<x:x>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "each", arity: Some(2), signature: Some("<o-f:a>"), pure: false, compiled_args: Unsupported },
+    BuiltinSpec { name: "encodeUrl", arity: Some(1), signature: Some("<s-:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "encodeUrlComponent", arity: Some(1), signature: Some("<s-:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "error", arity: Some(1), signature: Some("<s?:x>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "eval", arity: Some(2), signature: None, pure: false, compiled_args: Unsupported },
+    BuiltinSpec { name: "exists", arity: Some(1), signature: Some("<x:b>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "filter", arity: Some(2), signature: Some("<af>"), pure: false, compiled_args: Unsupported },
+    BuiltinSpec { name: "floor", arity: Some(1), signature: Some("<n-:n>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "formatBase", arity: Some(2), signature: Some("<n-n?:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "formatInteger", arity: Some(2), signature: Some("<n-s:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "formatNumber", arity: Some(3), signature: Some("<n-so?:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "fromMillis", arity: Some(3), signature: Some("<n-s?s?:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "join", arity: Some(2), signature: Some("<a<s>s?:s>"), pure: true, compiled_args: UpTo(2) },
+    BuiltinSpec { name: "keys", arity: Some(1), signature: Some("<x-:a<s>>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "length", arity: Some(1), signature: Some("<s-:n>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "lookup", arity: Some(2), signature: Some("<x-s:x>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "lowercase", arity: Some(1), signature: Some("<s-:s>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "map", arity: Some(2), signature: Some("<af>"), pure: false, compiled_args: Unsupported },
+    BuiltinSpec { name: "match", arity: Some(3), signature: Some("<s-f<s:o>n?:a<o>>"), pure: false, compiled_args: Unsupported },
+    BuiltinSpec { name: "max", arity: Some(1), signature: Some("<a<n>:n>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "merge", arity: Some(1), signature: Some("<a<o>:o>"), pure: true, compiled_args: Variadic },
+    BuiltinSpec { name: "millis", arity: Some(0), signature: None, pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "min", arity: Some(1), signature: Some("<a<n>:n>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "not", arity: Some(1), signature: Some("<x-:b>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "now", arity: Some(2), signature: None, pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "number", arity: Some(1), signature: Some("<(nsb)-:n>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "pad", arity: Some(3), signature: Some("<s-ns?:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "parseInteger", arity: Some(2), signature: Some("<s-s:n>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "power", arity: Some(2), signature: Some("<n-n:n>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "random", arity: Some(0), signature: Some("<:n>"), pure: false, compiled_args: Unsupported },
+    BuiltinSpec { name: "reduce", arity: Some(3), signature: Some("<afj?:j>"), pure: false, compiled_args: Unsupported },
+    BuiltinSpec { name: "replace", arity: Some(4), signature: Some("<s-(sf)(sf)n?:s>"), pure: false, compiled_args: Unsupported },
+    BuiltinSpec { name: "reverse", arity: Some(1), signature: Some("<a:a>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "round", arity: Some(2), signature: Some("<n-n?:n>"), pure: true, compiled_args: UpTo(2) },
+    BuiltinSpec { name: "shuffle", arity: Some(1), signature: Some("<a:a>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "sift", arity: Some(2), signature: Some("<o-f?:o>"), pure: false, compiled_args: Unsupported },
+    BuiltinSpec { name: "single", arity: Some(2), signature: Some("<af?>"), pure: false, compiled_args: Unsupported },
+    BuiltinSpec { name: "sort", arity: Some(2), signature: Some("<af?:a>"), pure: false, compiled_args: Unsupported },
+    BuiltinSpec { name: "split", arity: Some(3), signature: Some("<s-(sf)n?:a<s>>"), pure: true, compiled_args: UpTo(3) },
+    BuiltinSpec { name: "spread", arity: Some(1), signature: Some("<x-:a<o>>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "sqrt", arity: Some(1), signature: Some("<n-:n>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "string", arity: Some(1), signature: Some("<x-b?:s>"), pure: true, compiled_args: UpTo(2) },
+    BuiltinSpec { name: "substring", arity: Some(3), signature: Some("<s-nn?:s>"), pure: true, compiled_args: UpTo(3) },
+    BuiltinSpec { name: "substringAfter", arity: Some(2), signature: Some("<s-s:s>"), pure: true, compiled_args: UpTo(2) },
+    BuiltinSpec { name: "substringBefore", arity: Some(2), signature: Some("<s-s:s>"), pure: true, compiled_args: UpTo(2) },
+    BuiltinSpec { name: "sum", arity: Some(1), signature: Some("<a<n>:n>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "toMillis", arity: Some(2), signature: Some("<s-s?:n>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "trim", arity: Some(1), signature: Some("<s-:s>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "type", arity: Some(1), signature: Some("<x:s>"), pure: true, compiled_args: Unsupported },
+    BuiltinSpec { name: "uppercase", arity: Some(1), signature: Some("<s-:s>"), pure: true, compiled_args: UpTo(1) },
+    BuiltinSpec { name: "zip", arity: Some(0), signature: Some("<a+>"), pure: true, compiled_args: Unsupported },
 ];
 
 /// Look up a builtin's spec row by name.
@@ -148,7 +158,7 @@ pub(crate) fn is_pure_builtin(name: &str) -> bool {
 
 /// The builtins the compiled path may inline as `CompiledExpr::BuiltinCall`.
 pub(crate) fn is_compilable_builtin(name: &str) -> bool {
-    builtin_spec(name).is_some_and(|s| s.compilable)
+    builtin_spec(name).is_some_and(|s| s.compiled_args != Unsupported)
 }
 
 /// The parameters each jsonata-js native function declares in its
@@ -1580,13 +1590,6 @@ pub(crate) fn dispatch_pure_with(
 mod tests {
     use super::*;
 
-    /// `builtin_arity` must match `tests/fixtures/builtin_arity.json` exactly
-    /// -- both which names are covered and what each maps to. A submodule
-    /// bump that changes an `implementation.length` in the pinned jsonata-js
-    /// must fail this test, not drift silently: regenerate the fixture with
-    /// `node scripts/gen_fastpath_corpus.js` and update the table above to
-    /// match.
-
     #[test]
     fn builtins_table_is_sorted() {
         // binary_search in builtin_spec depends on it.
@@ -1594,13 +1597,19 @@ mod tests {
         // compilable ⊂ pure: the compiled inliner routes through dispatch_pure.
         for s in BUILTINS {
             assert!(
-                !s.compilable || s.pure,
+                s.compiled_args == Unsupported || s.pure,
                 "{} compilable but not pure",
                 s.name
             );
         }
     }
 
+    /// `builtin_arity` must match `tests/fixtures/builtin_arity.json` exactly
+    /// -- both which names are covered and what each maps to. A submodule
+    /// bump that changes an `implementation.length` in the pinned jsonata-js
+    /// must fail this test, not drift silently: regenerate the fixture with
+    /// `node scripts/gen_fastpath_corpus.js` and update the table above to
+    /// match.
     #[test]
     fn arity_table_matches_fixture() {
         let fixture_text = std::fs::read_to_string(
@@ -1635,105 +1644,24 @@ mod tests {
             "BUILTINS arity entries and the fixture cover different name sets"
         );
 
-        // The fixture is every builtin a higher-order function can be handed
-        // by reference: the pure set, plus `now`/`millis` (no arguments at
-        // all), `random` (impure), `eval`, and the nine higher-order functions
-        // themselves.
-        //
-        // `eval` and the higher-order functions are evaluator-dependent, but a
-        // callback by reference truncates its arguments to their arity like
-        // anything else: `$map([[3,1]], $sort)` hands $sort two (#140, #204).
-        // Adding another name here would be a sign one of the two lists is
-        // wrong, not a reason to relax the assertion.
-        let mut fixture_names: Vec<&str> = fixture.keys().map(String::as_str).collect();
-        fixture_names.sort_unstable();
-        for name in &fixture_names {
-            assert!(
-                is_pure_builtin(name)
-                    || matches!(
-                        *name,
-                        "now"
-                            | "random"
-                            | "millis"
-                            | "eval"
-                            | "map"
-                            | "filter"
-                            | "reduce"
-                            | "single"
-                            | "sift"
-                            | "each"
-                            | "sort"
-                            | "match"
-                            | "replace"
-                    ),
-                "{name} has an arity entry but is neither a pure builtin nor a known exception"
-            );
-        }
-        for name in [
-            "string",
-            "length",
-            "uppercase",
-            "lowercase",
-            "number",
-            "sum",
-            "count",
-            "substring",
-            "substringBefore",
-            "substringAfter",
-            "pad",
-            "trim",
-            "contains",
-            "split",
-            "join",
-            "max",
-            "min",
-            "average",
-            "abs",
-            "floor",
-            "ceil",
-            "round",
-            "sqrt",
-            "power",
-            "formatNumber",
-            "formatBase",
-            "formatInteger",
-            "parseInteger",
-            "append",
-            "reverse",
-            "shuffle",
-            "zip",
-            "distinct",
-            "exists",
-            "keys",
-            "lookup",
-            "spread",
-            "merge",
-            "boolean",
-            "not",
-            "type",
-            "base64encode",
-            "base64decode",
-            "encodeUrlComponent",
-            "decodeUrlComponent",
-            "encodeUrl",
-            "decodeUrl",
-            "error",
-            "assert",
-            "now",
-            "millis",
-            "toMillis",
-            "fromMillis",
-        ] {
-            assert!(
-                fixture.contains_key(name),
-                "{name} is a pure builtin but has no arity entry"
-            );
+        for spec in BUILTINS.iter().filter(|s| s.pure) {
+            assert!(fixture.contains_key(spec.name), "no arity for {}", spec.name);
         }
     }
 
     #[test]
+    fn compiled_calls_have_their_own_argument_limits() {
+        let string = builtin_spec("string").unwrap();
+        assert_eq!(string.arity, Some(1));
+        assert_eq!(string.compiled_args, UpTo(2));
+        assert_eq!(builtin_spec("merge").unwrap().compiled_args, Variadic);
+        assert_eq!(builtin_spec("clone").unwrap().compiled_args, Unsupported);
+    }
+
+    #[test]
     fn predicate_admits_the_pure_set_and_rejects_the_evaluator_set() {
-        for name in [
+        let expected = [
+            "clone",
             "string",
             "length",
             "uppercase",
@@ -1787,17 +1715,13 @@ mod tests {
             "millis",
             "toMillis",
             "fromMillis",
-        ] {
-            assert!(is_pure_builtin(name), "{name} should be a pure builtin");
-        }
-
-        // These need the evaluator: they take AST arguments and call back into
-        // evaluation. Admitting one here would route it into `unreachable!()`.
-        for name in [
-            "map", "filter", "reduce", "single", "sift", "each", "sort", "eval", "match", "replace",
-        ] {
-            assert!(!is_pure_builtin(name), "{name} needs the evaluator");
-        }
+        ];
+        let actual: std::collections::BTreeSet<_> = BUILTINS
+            .iter()
+            .filter(|spec| is_pure_builtin(spec.name))
+            .map(|spec| spec.name)
+            .collect();
+        assert_eq!(actual, expected.into_iter().collect());
 
         assert!(!is_pure_builtin("nosuchfunction"));
     }
