@@ -260,8 +260,11 @@ behavior exactly when unspecified.
   Parsing and initial bytecode generation happen outside that deadline.
   A blocking host function must return before the evaluator can check again.
 - `max_stack_depth` bounds nested evaluations, including leaves (`D1011`).
-  A limit below the built-in backstop uses the tree-walker, even for a cached
-  expression. An untaken conditional branch consumes no depth.
+  An untaken conditional branch consumes no depth. Path steps count fewer
+  levels than in jsonata-js, so `a.b` passes a limit of 1 where jsonata-js
+  needs 2. Under a limit below the built-in backstop, the bytecode VM and
+  compiled callbacks run only where the expression is too shallow to reach
+  the limit; deeper expressions use the tree-walker, which can be slower.
 - `max_sequence_length` bounds query sequences and array appends (`D2015`).
   With a limit of 2, `[1,2,3]` fails. An explicitly nested array is pushed
   directly, so `[1,2,[3]]` succeeds. A later append counts all prior elements,
