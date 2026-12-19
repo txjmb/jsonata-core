@@ -594,6 +594,18 @@ mod tests {
     }
 
     #[test]
+    fn unclosed_comment_sets_s0106_code() {
+        let ce = CString::new("1 /* missing terminator").unwrap();
+        let h = unsafe { jsonata_compile(ce.as_ptr()) };
+        assert!(h.is_null());
+        assert_eq!(last_code().as_deref(), Some("S0106"));
+        assert_eq!(
+            last_error().as_deref(),
+            Some("S0106: Comment has no closing tag")
+        );
+    }
+
+    #[test]
     fn eval_error_sets_message_and_code() {
         let ce = CString::new(r#"a + b"#).unwrap();
         let cd = CString::new(r#"{"a":1,"b":"x"}"#).unwrap();

@@ -19,7 +19,6 @@ Includes test categories:
 - Realistic workload (e-commerce product catalog)
 """
 
-import gc
 import json
 import os
 import platform
@@ -27,7 +26,6 @@ import statistics
 import subprocess
 import sys
 import time
-import tracemalloc
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -505,44 +503,6 @@ class BenchmarkSuite:
         except Exception as e:
             print(f"⚠ jsonata-rs benchmark failed: {e}")
             return None
-
-    def _measure_memory_python(self, func, iterations: int = 100) -> float:
-        """Measure peak memory usage of a Python function using tracemalloc."""
-        gc.collect()
-        tracemalloc.start()
-
-        # Run function multiple times
-        for _ in range(iterations):
-            func()
-
-        _current, peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-
-        return peak / (1024 * 1024)  # Convert to MB
-
-    def _measure_memory_subprocess(self, cmd: list[str], input_data: str | None = None) -> float:
-        """Measure peak memory usage of a subprocess (for JS and Rust)."""
-        try:
-            # Use /usr/bin/time if available (Linux)
-            result = subprocess.run(
-                ["/usr/bin/time", "-v", *cmd],
-                input=input_data,
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            # Parse maximum resident set size from stderr
-            for line in result.stderr.split("\n"):
-                if "Maximum resident set size" in line:
-                    # Value is in KB
-                    kb = int(line.split(":")[1].strip())
-                    return kb / 1024  # Convert to MB
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            # /usr/bin/time is missing (non-Linux) or the measured run timed out.
-            return -1.0
-
-        # /usr/bin/time ran but reported no "Maximum resident set size" line.
-        return -1.0
 
     def benchmark(
         self,

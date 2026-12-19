@@ -70,6 +70,14 @@ class ReferenceSuiteReporter:
         self.skipped = 0
         self.by_group = {}
         self.failed_tests = []
+        self.cases = {}
+
+    def pytest_collection_finish(self, session):
+        # Include cases that never execute, for example after --maxfail.
+        for item in session.items:
+            params = item.callspec.params if hasattr(item, "callspec") else {}
+            if "test_reference_suite" in item.nodeid and "test_id" in params:
+                self.cases[params["test_id"]] = {}
 
     @pytest.hookimpl(tryfirst=True, hookwrapper=True)
     def pytest_runtest_makereport(self, item, call):
@@ -81,13 +89,25 @@ class ReferenceSuiteReporter:
         if "test_reference_suite" not in item.nodeid:
             return
 
+        params = item.callspec.params if hasattr(item, "callspec") else {}
+        case_key = None
+        if "test_id" in params and "engine" in params:
+            case_key = (params["test_id"], "tree" if params["engine"] else "default")
+
+        # A KNOWN_HANGS skip ends in setup, so the call phase never reports it.
+        if report.when == "setup" and report.skipped and case_key:
+            self.cases.setdefault(case_key[0], {})[case_key[1]] = "skipped"
+
         if report.when == "call":
             self.total += 1
+            if case_key:
+                # pytest reports a strict xfail (KNOWN_DIVERGENCES) as skipped.
+                case_outcome = (
+                    "xfailed" if report.skipped and hasattr(report, "wasxfail") else report.outcome
+                )
+                self.cases.setdefault(case_key[0], {})[case_key[1]] = case_outcome
 
-            # Extract group name from parameters
-            group = None
-            if hasattr(item, "callspec"):
-                group = item.callspec.params.get("group_name")
+            group = params.get("group_name")
 
             # Update statistics
             if report.passed:
@@ -102,11 +122,6 @@ class ReferenceSuiteReporter:
                     self.by_group.setdefault(group, {"passed": 0, "failed": 0, "skipped": 0})
                     self.by_group[group]["failed"] += 1
 
-                # Track failed test details. Guarded: the branch above is, and
-                # this one was not, so any *non-parametrized* failing test in
-                # this module crashed the reporter with an INTERNALERROR
-                # instead of reporting the failure.
-                params = item.callspec.params if hasattr(item, "callspec") else {}
                 test_id = params.get("test_id", item.nodeid)
                 expr = params.get("spec", {}).get("expr", "unknown")
                 self.failed_tests.append(
@@ -137,7 +152,7 @@ class ReferenceSuiteReporter:
         print("\n" + "=" * 70)
         print("JSONata Reference Suite Compatibility Report")
         print("=" * 70)
-        print(f"Total Tests:  {self.total}")
+        print(f"Engine runs:  {self.total}")
         print(f"Passed:       {self.passed} ({self.passed / self.total * 100:.1f}%)")
         print(f"Failed:       {self.failed} ({self.failed / self.total * 100:.1f}%)")
         if self.skipped > 0:
@@ -165,6 +180,7 @@ class ReferenceSuiteReporter:
         # Write JSON report
         report_path = Path("test-suite-report.json")
         report_data = {
+            "cases": self.cases,
             "total": self.total,
             "passed": self.passed,
             "failed": self.failed,
@@ -192,6 +208,17 @@ def jsonatapy():
     import jsonatapy
 
     return jsonatapy
+
+
+@pytest.fixture(params=[False, True], ids=["vm_preferred", "forced_tree_walker"])
+def engine(request, jsonatapy):
+    """Run in each mode and restore the caller's selection even on failure."""
+    previous = jsonatapy._get_force_tree_walker()
+    jsonatapy._set_force_tree_walker(request.param)
+    try:
+        yield request.param
+    finally:
+        jsonatapy._set_force_tree_walker(previous)
 
 
 @pytest.fixture()

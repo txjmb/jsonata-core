@@ -130,25 +130,15 @@ fields                                    38      2      0     40   95.0% ✗
 
 ### Compatibility Report (test-suite-report.json)
 
+The totals and groups count individual engine runs. The `cases` mapping records
+each reference case once. A sync counts it as passing only when both modes
+pass. For example, this entry represents two runs and one passing case.
+
 ```json
 {
-  "total": 1258,
-  "passed": 945,
-  "failed": 313,
-  "compatibility_pct": 75.1,
-  "by_group": {
-    "literals": {"passed": 45, "failed": 0, "skipped": 0},
-    "fields": {"passed": 38, "failed": 2, "skipped": 0},
-    ...
-  },
-  "failed_tests": [
-    {
-      "test_id": "fields/case015",
-      "group": "fields",
-      "expr": "foo.bar.baz",
-      "error": "..."
-    }
-  ]
+  "cases": {
+    "fields/case015": {"default": "passed", "tree": "passed"}
+  }
 }
 ```
 

@@ -271,7 +271,7 @@ let expr = Expression::compile_with_options(source, opts)?;
 
 ## Compatibility
 
-- Rust stable 1.88+ (1.85+ with `default-features = false`)
+- Rust stable 1.88+ with or without default features
 - Passes 2020/2020 JSONata 2.3.3 reference tests
 - `!Send` — uses `Rc` internally; not safe to send across threads.
   For parallel workloads, create one `Evaluator` per thread.

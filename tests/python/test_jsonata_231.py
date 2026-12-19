@@ -13,13 +13,6 @@ LIST = {"list": [{"n": "a", "v": 5}, {"n": "b", "v": 0}, {"n": "c", "v": 12}]}
 UNDEFINED = object()
 
 
-@pytest.fixture(params=[False, True], ids=["vm_preferred", "forced_tree_walker"])
-def engine(request):
-    jsonatapy._set_force_tree_walker(request.param)
-    yield request.param
-    jsonatapy._set_force_tree_walker(False)
-
-
 def check(expr, data, expected):
     if isinstance(expected, str) and re.fullmatch(r"[TDUS]\d{4}", expected):
         with pytest.raises(ValueError, match=rf"\b{expected}\b"):

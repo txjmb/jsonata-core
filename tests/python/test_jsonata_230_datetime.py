@@ -10,13 +10,6 @@ import jsonatapy
 import pytest
 
 
-@pytest.fixture(params=[False, True], ids=["vm_preferred", "forced_tree_walker"])
-def engine(request):
-    jsonatapy._set_force_tree_walker(request.param)
-    yield request.param
-    jsonatapy._set_force_tree_walker(False)
-
-
 def check(expr, expected):
     if isinstance(expected, str) and expected.startswith("ERR "):
         with pytest.raises(ValueError, match=expected[4:]):

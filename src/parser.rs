@@ -74,7 +74,9 @@ pub enum ParserError {
     #[error("{}", invalid_escape_message(.0))]
     InvalidEscape(String),
 
-    #[error("Unclosed comment")]
+    /// No longer raised: an unclosed comment is `Coded` S0106, so the code
+    /// leads the message. Kept so code matching on this variant still compiles.
+    #[error("S0106: Comment has no closing tag")]
     UnclosedComment,
 
     #[error("S0105: Quoted property name must be terminated with a backquote (`)")]
@@ -369,7 +371,12 @@ impl Lexer {
             // Find closing */
             loop {
                 match self.current() {
-                    None => return Err(ParserError::UnclosedComment),
+                    None => {
+                        return Err(ParserError::Coded {
+                            code: "S0106",
+                            message: "Comment has no closing tag".to_string(),
+                        })
+                    }
                     Some('*') if self.peek(1) == Some('/') => {
                         self.advance(); // skip '*'
                         self.advance(); // skip '/'
@@ -2332,6 +2339,14 @@ mod tests {
             Token::Identifier("bar".to_string())
         );
         assert_eq!(lexer.next_token().unwrap(), Token::Eof);
+    }
+
+    #[test]
+    fn unclosed_comment_reports_s0106() {
+        // display_message() is what the bindings, CLI and C API report, and
+        // the C API reads the code only from the start of the message.
+        let err = parse("1 /* missing terminator").unwrap_err();
+        assert_eq!(err.display_message(), "S0106: Comment has no closing tag");
     }
 
     #[test]

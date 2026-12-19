@@ -37,7 +37,7 @@ result = jsonatapy.evaluate("items[0]", data)
 # "apple"
 
 # Array slicing
-result = jsonatapy.evaluate("items[1..2]", data)
+result = jsonatapy.evaluate("items[[1..2]]", data)
 # ["banana", "orange"]
 ```
 

@@ -572,7 +572,7 @@ def evaluate(
         "ALICE"
 
         >>> # With bindings
-        >>> result = evaluate("name & suffix", {"name": "Hello"}, {"suffix": "!"})
+        >>> result = evaluate("name & $suffix", {"name": "Hello"}, {"suffix": "!"})
         >>> print(result)
         "Hello!"
 

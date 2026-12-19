@@ -208,14 +208,6 @@ def diverges(case, entry="dict"):
     return None
 
 
-@pytest.fixture(params=[False, True], ids=["vm_preferred", "forced_tree_walker"])
-def engine(request):
-    """Run a case through each evaluation path."""
-    jsonatapy._set_force_tree_walker(request.param)
-    yield request.param
-    jsonatapy._set_force_tree_walker(False)
-
-
 @pytest.fixture(params=ENTRIES, ids=ENTRIES)
 def entry(request):
     """Run a case through each data-entry route."""

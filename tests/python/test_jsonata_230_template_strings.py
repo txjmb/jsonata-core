@@ -13,13 +13,6 @@ import jsonatapy
 import pytest
 
 
-@pytest.fixture(params=[False, True], ids=["vm_preferred", "forced_tree_walker"])
-def engine(request):
-    jsonatapy._set_force_tree_walker(request.param)
-    yield request.param
-    jsonatapy._set_force_tree_walker(False)
-
-
 def evaluate(expr, data=None, bindings=None):
     return jsonatapy.compile(expr).evaluate(data, bindings)
 

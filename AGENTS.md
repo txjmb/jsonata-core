@@ -30,8 +30,8 @@ Docs site: https://txjmb.github.io/jsonata-core/ (MkDocs Material, versioned wit
 - `src/evaluator.rs`: the tree-walking evaluator (mirrors `jsonata.js`). This
   is the reference path and the fallback for everything the VM can't compile.
 - `src/compiler.rs`, `src/vm.rs`: bytecode compiler and VM, the fast path.
-  Only built with the `python`, `capi` or `bench` features, so the default
-  crate and the Rust CLI always use the tree-walker.
+  The `Expression` API and Rust CLI use the VM where possible and fall back
+  to the tree-walker. `Evaluator` always tree-walks.
 - `src/functions.rs`, `src/builtins.rs`, `src/datetime.rs`, `src/signature.rs`:
   built-in functions, date/time pictures, signature validation (mirroring
   `functions.js`, `datetime.js`, `signature.js`).
@@ -101,7 +101,6 @@ uv venv && uv pip install maturin pytest pytest-xdist
 uv run maturin develop --release        # rebuild after every Rust change
 uv run pytest tests/python/ --ignore=tests/python/test_reference_suite.py -n auto
 uv run pytest tests/python/test_reference_suite.py
-JSONATAPY_FORCE_TREE_WALKER=1 uv run pytest tests/python/test_reference_suite.py
 ruff format --check python/ tests/ benchmarks/
 ruff check python/ tests/ benchmarks/
 uv run mypy python/
@@ -125,6 +124,8 @@ are for direction only; trusted numbers come from CI (below).
 
 `tests/python/test_reference_suite.py` runs every case in the jsonata-js
 test suite (`tests/jsonata-js/test/test-suite/`) against the built extension.
+The shared fixture runs each case in both modes in one pytest invocation.
+The sync report counts a case as passing only when both modes pass.
 This is the compatibility gate: every case must pass. A case that genuinely
 can't is listed in `KNOWN_DIVERGENCES` (strict xfail) or `KNOWN_HANGS` in that
 file, with a reason. Run the whole suite after any evaluator, parser or

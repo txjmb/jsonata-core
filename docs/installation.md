@@ -8,14 +8,14 @@ pip install jsonatapy
 
 Pre-built wheels available for:
 - **Python**: 3.11, 3.12, 3.13, 3.14, 3.15
-- **Platforms**: Windows (x64), Linux (x86_64, aarch64), macOS (Intel, ARM)
+- **Platforms**: Windows (x64), Linux (x86_64, aarch64), macOS (ARM64)
 
 ## Verify Installation
 
 ```python
 import jsonatapy
 
-print(jsonatapy.__version__)  # 2.1.0
+print(jsonatapy.__version__)
 
 # Test
 data = {"name": "World"}
@@ -25,21 +25,8 @@ print(result)  # "Hello, World"
 
 ## Building from Source
 
-### Prerequisites
-
-1. Install Rust: https://rustup.rs/
-2. Install maturin: `pip install maturin`
-3. Python 3.11+ with development headers
-
-### Build
-
-```bash
-git clone https://github.com/txjmb/jsonata-core.git
-cd jsonatapy
-maturin develop --release
-```
-
-See [Build Guide](development/building.md) for details.
+Follow the [build guide](development/building.md#quick-build) to initialize
+the reference submodule, install test dependencies and build the extension.
 
 ## Platform-Specific Notes
 

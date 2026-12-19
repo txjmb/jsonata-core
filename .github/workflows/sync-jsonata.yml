@@ -187,36 +187,47 @@ jobs:
         continue-on-error: true
         run: |
           source .venv/bin/activate
-          pytest tests/python/test_reference_suite.py -v --tb=short --maxfail=50 > test_results.txt 2>&1 || true
-
-          # Extract test summary safely under set -e
-          PASSED=$(grep -oP '\d+(?= passed)' test_results.txt | tail -1 || true)
-          FAILED=$(grep -oP '\d+(?= failed)' test_results.txt | tail -1 || true)
-          PASSED=${PASSED:-0}
-          FAILED=${FAILED:-0}
-          TOTAL=$((PASSED + FAILED))
-          if [ "$TOTAL" -gt 0 ]; then
-            COMPAT_PCT=$(((PASSED * 100) / TOTAL))
-          else
-            COMPAT_PCT=0
+          status=0
+          pytest tests/python/test_reference_suite.py -v --tb=short > test_results.txt 2>&1 || status=$?
+          # Each case needs a result in both modes. Missing results cannot count as passes.
+          # A KNOWN_DIVERGENCES case records "xfailed" and a KNOWN_HANGS case records
+          # "skipped". Both are accepted outcomes, but they are not passes.
+          total=0
+          passed=0
+          accounted=0
+          if [[ -s test-suite-report.json ]]; then
+            total=$(jq '.cases | length' test-suite-report.json)
+            passed=$(jq '[.cases[] | select(.default == "passed" and .tree == "passed")] | length' test-suite-report.json)
+            accounted=$(jq '[.cases[] | select(
+              ((.default // "") | IN("passed", "xfailed", "skipped")) and
+              ((.tree // "") | IN("passed", "xfailed", "skipped"))
+            )] | length' test-suite-report.json)
           fi
-
-          echo "passed=$PASSED" >> "$GITHUB_OUTPUT"
-          echo "failed=$FAILED" >> "$GITHUB_OUTPUT"
-          echo "total=$TOTAL" >> "$GITHUB_OUTPUT"
-          echo "compat_pct=$COMPAT_PCT" >> "$GITHUB_OUTPUT"
-
-          if [ "$TOTAL" -gt 0 ] && [ "$FAILED" -eq 0 ]; then
-            echo "result=success" >> "$GITHUB_OUTPUT"
-          else
-            echo "result=failure" >> "$GITHUB_OUTPUT"
+          result=failure
+          pct=0
+          if (( total > 0 )); then
+            pct=$((100 * passed / total))
+            if (( status == 0 && accounted == total )); then
+              result=success
+            fi
           fi
+          {
+            echo "passed=$passed"
+            echo "known=$((accounted - passed))"
+            echo "failed=$((total - accounted))"
+            echo "total=$total"
+            echo "compat_pct=$pct"
+            echo "result=$result"
+          } >> "$GITHUB_OUTPUT"
+          exit "$status"
 
       - name: Upload test results
         uses: actions/upload-artifact@v7
         with:
           name: test-results-jsonata-${{ needs.check-version.outputs.latest_version }}
-          path: test_results.txt
+          path: |
+            test_results.txt
+            test-suite-report.json
 
       - name: Push branch
         env:
@@ -233,7 +244,9 @@ jobs:
           LATEST_VERSION: ${{ needs.check-version.outputs.latest_version }}
           LATEST_FULL: ${{ needs.check-version.outputs.latest_full }}
           PASSED: ${{ steps.test.outputs.passed }}
+          KNOWN: ${{ steps.test.outputs.known }}
           TOTAL: ${{ steps.test.outputs.total }}
+          COMPAT_PCT: ${{ steps.test.outputs.compat_pct }}
         run: |
           BODY=$(cat <<EOF
           ## JSONata Reference Update
@@ -241,8 +254,9 @@ jobs:
           This PR updates the jsonata-js submodule to version **${LATEST_VERSION}**.
 
           ### Test Results ✅
-          - **All tests passing**: ${PASSED}/${TOTAL}
-          - **Compatibility**: 100%
+          - **Passing in both modes**: ${PASSED}/${TOTAL}
+          - **Known divergences or hangs**: ${KNOWN}/${TOTAL}
+          - **Compatibility**: ${COMPAT_PCT}%
 
           ### Version Update
           - Previous: \`${CURRENT_VERSION}\`
@@ -288,7 +302,7 @@ jobs:
 
           ### Test Results ⚠️
           - **Passing**: ${PASSED}/${TOTAL}
-          - **Failing**: ${FAILED}/${TOTAL}
+          - **Failed or incomplete**: ${FAILED}/${TOTAL}
           - **Compatibility**: ${COMPAT_PCT}%
 
           ### Work Required
@@ -347,7 +361,7 @@ jobs:
 
           ### Test Results ⚠️
           - **Passing**: ${PASSED}/${TOTAL}
-          - **Failing**: ${FAILED}/${TOTAL}
+          - **Failed or incomplete**: ${FAILED}/${TOTAL}
           - **Compatibility**: ${COMPAT_PCT}%
 
           ### What's Needed
