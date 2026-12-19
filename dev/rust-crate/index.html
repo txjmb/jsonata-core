@@ -2253,7 +2253,7 @@ release bundling mimalloc &gt;= 3.4.5 before enabling this feature.</p>
 </blockquote>
 <h2 id="compatibility">Compatibility<a class="headerlink" href="#compatibility" title="Permanent link">&para;</a></h2>
 <ul>
-<li>Rust stable 1.88+ (1.85+ with <code>default-features = false</code>)</li>
+<li>Rust stable 1.88+ with or without default features</li>
 <li>Passes 2020/2020 JSONata 2.3.3 reference tests</li>
 <li><code>!Send</code> — uses <code>Rc</code> internally; not safe to send across threads.
   For parallel workloads, create one <code>Evaluator</code> per thread.</li>
