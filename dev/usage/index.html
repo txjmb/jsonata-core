@@ -2522,11 +2522,19 @@
 runaway or adversarial expressions. All three default to <code>None</code> (unlimited), matching prior
 behavior exactly when unspecified.</p>
 <ul>
-<li><code>timeout</code> — maximum evaluation time in milliseconds. Raises <code>ValueError</code> with a <code>D1012</code> code.</li>
-<li><code>max_stack_depth</code> — maximum recursion depth (e.g. deeply recursive lambdas). Raises <code>ValueError</code>
-  with a <code>D1011</code> code.</li>
-<li><code>max_sequence_length</code> — maximum length of a query-result sequence (<code>$map</code>/<code>$filter</code>/wildcards/
-  descendants/etc). Raises <code>ValueError</code> with a <code>D2015</code> code.</li>
+<li><code>timeout</code> is a cooperative evaluation deadline in milliseconds (<code>D1012</code>).
+  Parsing and initial bytecode generation happen outside that deadline.
+  A blocking host function must return before the evaluator can check again.</li>
+<li><code>max_stack_depth</code> bounds nested evaluations, including leaves (<code>D1011</code>).
+  An untaken conditional branch consumes no depth. Path steps count fewer
+  levels than in jsonata-js, so <code>a.b</code> passes a limit of 1 where jsonata-js
+  needs 2. Under a limit below the built-in backstop, the bytecode VM and
+  compiled callbacks run only where the expression is too shallow to reach
+  the limit; deeper expressions use the tree-walker, which can be slower.</li>
+<li><code>max_sequence_length</code> bounds query sequences and array appends (<code>D2015</code>).
+  With a limit of 2, <code>[1,2,3]</code> fails. An explicitly nested array is pushed
+  directly, so <code>[1,2,[3]]</code> succeeds. A later append counts all prior elements,
+  so <code>[[1],[2],3]</code> fails. This option does not bound total memory.</li>
 </ul>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jsonatapy</span>
 </span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>
