@@ -20,7 +20,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use crate::evaluator::{
-    check_loop_timeout, check_sequence_length, eval_compiled, object_context,
+    append_array_element, check_loop_timeout, check_sequence_length, eval_compiled, object_context,
     predicate_index_match, reject_infinite, CompiledExpr, EvaluatorError, EvaluatorOptions,
 };
 use crate::value::JValue;
@@ -490,15 +490,11 @@ fn run_inner(
             Instr::MakeArray(n) => {
                 let n = *n as usize;
                 let start = stack.len().saturating_sub(n);
-                // Implements JSONata array constructor semantics (is_nested=false):
-                // skip undefined elements; flatten nested arrays one level.
-                let mut elems: Vec<JValue> = Vec::with_capacity(stack.len() - start);
-                for v in stack.drain(start..) {
-                    match v {
-                        JValue::Undefined => {}
-                        JValue::Array(arr) => elems.extend(arr.iter().cloned()),
-                        other => elems.push(other),
-                    }
+                // Explicitly nested constructors use EvalFallback.
+                let cap = options.max_sequence_length.unwrap_or(n);
+                let mut elems = Vec::with_capacity(n.min(cap));
+                for value in stack.drain(start..) {
+                    append_array_element(&mut elems, value, false, options)?;
                 }
                 stack.push(JValue::array(elems));
                 ip += 1;

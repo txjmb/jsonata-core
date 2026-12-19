@@ -944,6 +944,23 @@ mod tests {
         }
     }
     #[test]
+    fn limits_cover_compilable_expressions() {
+        unsafe {
+            let cases = [("1+2*3", 2, 0, "D1011"), ("[1,2,3]", 0, 2, "D2015")];
+            for (src, depth, length, code) in cases {
+                let src = CString::new(src).unwrap();
+                let h = jsonata_compile(src.as_ptr());
+                assert!(!h.is_null());
+                assert_eq!(jsonata_set_limits(h, 0, depth, length), 0);
+                let input = CString::new("{}").unwrap();
+                assert!(jsonata_evaluate(h, input.as_ptr()).is_null());
+                assert!(last_error().unwrap().contains(code));
+                jsonata_free_expr(h);
+            }
+        }
+    }
+
+    #[test]
     fn set_limits_enforced_and_resettable() {
         unsafe {
             let ce = CString::new("$map([1..100000], function($x) { $x })").unwrap();

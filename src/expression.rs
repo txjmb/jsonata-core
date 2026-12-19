@@ -61,8 +61,12 @@ pub(crate) fn run_compiled(
             evaluator::try_compile_expr(ast)
                 .and_then(|ce| crate::compiler::BytecodeCompiler::compile(&ce))
         });
+        // The VM has no depth checkpoints: under a tighter depth limit it
+        // runs only an expression too shallow to reach that limit.
         if let Some(bc) = bytecode {
-            return crate::vm::Vm::with_options(bc, options).run(data, None);
+            if options.compiled_fits(ast) {
+                return crate::vm::Vm::with_options(bc, options).run(data, None);
+            }
         }
     }
     let mut ev = evaluator::Evaluator::with_options(evaluator::Context::new(), options);
@@ -137,6 +141,36 @@ mod tests {
 
     fn jv(s: &str) -> JValue {
         JValue::from_json_str(s).unwrap()
+    }
+
+    #[test]
+    fn depth_limit_applies_even_after_bytecode_is_cached() {
+        let expr = Expression::compile("1+2*3").unwrap();
+        let data = JValue::Null;
+        assert_eq!(expr.evaluate(&data).unwrap(), JValue::Number(7.0));
+        assert!(expr.bytecode.get().unwrap().is_some());
+        let options = EvaluatorOptions {
+            max_stack_depth: Some(2),
+            ..Default::default()
+        };
+        let err = expr.evaluate_with_options(&data, options).unwrap_err();
+        assert!(err.to_string().contains("D1011"));
+        assert_eq!(expr.evaluate(&data).unwrap(), JValue::Number(7.0));
+    }
+
+    #[test]
+    fn depth_limit_keeps_the_vm_for_shallow_expressions() {
+        let expr = Expression::compile("1+2*3").unwrap();
+        let limit = |n| EvaluatorOptions {
+            max_stack_depth: Some(n),
+            ..Default::default()
+        };
+        assert!(limit(1000).compiled_fits(&expr.ast));
+        assert!(!limit(3).compiled_fits(&expr.ast));
+        let value = expr
+            .evaluate_with_options(&JValue::Null, limit(1000))
+            .unwrap();
+        assert_eq!(value, JValue::Number(7.0));
     }
 
     #[test]
