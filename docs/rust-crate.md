@@ -230,16 +230,48 @@ cd jsonata-core
 cargo bench --no-default-features --features simd
 ```
 
+## Untrusted inputs and guardrails
+
+By default `EvaluatorOptions` leaves `timeout_ms`, `max_stack_depth`, and
+`max_sequence_length` unbounded (`None`), and `MAX_EVAL_DEPTH` allows up to
+30,000 nested calls on heap-grown stack segments. When evaluating untrusted
+expressions or data, configure explicit limits via `Expression::compile_with_options`
+or `Evaluator::with_options`:
+
+```rust
+use jsonata_core::{Expression, evaluator::EvaluatorOptions};
+
+let opts = EvaluatorOptions {
+    timeout_ms: Some(1_000),
+    max_stack_depth: Some(200),
+    max_sequence_length: Some(100_000),
+    cancel: None, // or Some(cancel_token) for cooperative cancellation
+};
+let expr = Expression::compile_with_options(source, opts)?;
+```
+
 ## Features
 
 | Feature | Default | Description |
 |---------|---------|-------------|
 | `simd` | yes | SIMD-accelerated JSON parsing via `simd-json` |
 | `python` | no | PyO3 Python bindings (used by `jsonatapy`) |
+| `cli` | no | Standalone `jsonata` CLI binary |
+| `capi` | no | C ABI entry points (`bindings/c/jsonata.h`) |
+| `mimalloc` | no | Use `mimalloc` as the global allocator (see note below) |
+
+> **Note on the `mimalloc` feature for crates.io consumers:** Cargo's
+> `[patch.crates-io]` does not propagate to downstream crates, so enabling
+> `features = ["mimalloc"]` from crates.io currently pulls upstream
+> `libmimalloc-sys 0.1.49` (mimalloc v3.3.2), which can crash on macOS next to
+> other mimalloc v3 copies or after the first allocating thread exits (#298).
+> Prebuilt `jsonatapy` wheels and sdists include the vendored mimalloc v3.4.5
+> patch; downstream Rust crates should wait for an upstream `libmimalloc-sys`
+> release bundling mimalloc >= 3.4.5 before enabling this feature.
 
 ## Compatibility
 
-- Rust stable 1.70+
+- Rust stable 1.88+ (1.85+ with `default-features = false`)
 - Passes 2020/2020 JSONata 2.3.3 reference tests
 - `!Send` — uses `Rc` internally; not safe to send across threads.
   For parallel workloads, create one `Evaluator` per thread.

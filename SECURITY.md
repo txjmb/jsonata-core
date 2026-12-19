@@ -1,8 +1,9 @@
 # Security Policy
 
 This policy covers the **jsonata-core** Rust crate, the **jsonatapy** Python
-package, the `jsonata` command-line tool, and the C API in `bindings/c`, all
-published from this repository.
+package, the `jsonata` command-line tool, the C API in `bindings/c`, the
+WebAssembly bindings in `bindings/wasm`, and the vendored `vendor/libmimalloc-sys`
+patch, all maintained in this repository.
 
 ## Supported Versions
 
@@ -13,8 +14,8 @@ backports; upgrade to the latest release to pick up a fix.
 
 | Version | Supported |
 | ------- | --------- |
-| 2.2.x (latest patch) | ✅ |
-| < 2.2 | ❌ |
+| 2.3.x (latest patch) | ✅ |
+| < 2.3 | ❌ |
 
 ## Reporting a Vulnerability
 
@@ -27,7 +28,7 @@ Report them privately instead: go to the repository's
 
 Please include:
 
-- The affected component (Rust crate, Python package, CLI, or C API) and version
+- The affected component (Rust crate, Python package, CLI, C API, or WASM bindings) and version
 - A minimal reproduction: the JSONata expression and input data that trigger
   the issue
 - What happens (crash, hang, memory growth, wrong result) and what you expected

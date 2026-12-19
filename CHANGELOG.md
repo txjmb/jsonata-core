@@ -11,13 +11,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **MSRV updated to Rust 1.88** (`rust-version = "1.88"`, or 1.85 with `--no-default-features`) to
+  match current dependency requirements (`simd-json`, `pyo3`, `rand`, `clap`, `thiserror`, `fancy-regex`).
+- **Performance improvements**:
+  - Strided timeout clock checks (every 256 AST/VM checkpoints) to avoid per-node `Instant::elapsed()` overhead when `timeout_ms` is set.
+  - Replaced O(N²) constant-pool deduplication in the bytecode compiler with an O(1) hash index, and eliminated per-instruction temporary `Vec` allocations in the VM and redundant AST ancestry cloning when no `@`/`#` aliases are present.
+  - Eliminated throwaway `Evaluator::new()` probes during host-function registration and reused `Rc<dyn HostFn>` handles across C API evaluations.
+  - Adaptive fallback in Python object-array conversion (`json_to_python`) avoids extra dict probes on heterogeneous object arrays.
+  - Eliminated O(N²) loops in `$keys`, `$formatNumber`, `$formatBase`, `$formatInteger`, and fractional-second formatting, and avoided intermediate allocations in `$join`, `$zip`, and compact Python CLI output.
+
 ### Deprecated
 
 ### Removed
 
 ### Fixed
 
+- **IEEE-754 `i64::MAX` boundary rounding**: `9223372036854775808.0` (`2^63`) is no longer silently
+  truncated to `9223372036854775807` (`i64::MAX`) when converting to Python integers, `JValue::as_i64`,
+  or serializing JSON.
+- **Bytecode VM correctness and overflow safety**:
+  - Widened VM jump offsets from `i16` to `i32` and checked all constant-pool, slot, and jump-offset
+    conversions so large expressions fall back to the tree-walker instead of silently wrapping.
+  - Fused single-step filtered paths into `FilterByBytecode` so expressions like `{"x": a[1 - 1]}`
+    filter per item on array contexts identically to `jsonata-js`.
+  - Removed faulty peephole passes that deleted `Not; Not` (breaking boolean coercion) and `JumpIfFalsy(0)`/`JumpIfTruthy(0)` (corrupting the stack), and properly popped discarded block statements.
+- **Parser and signature edge cases**:
+  - Identifiers named `and`, `or`, or `in` followed by `/` (e.g. `in / 2`, `a.or / b`) now lex `/`
+    as division rather than a regex literal.
+  - Unclosed function signatures at EOF (`function($x)<n`) now fail with `S0203`.
+  - Function signature validation now handles `ParamType::Json` and regex values for function parameters,
+    and avoids UTF-8 slicing panics on multi-byte characters in signatures.
+- **Built-in conformance and panic fixes**:
+  - Fixed UTF-8 slicing panics on multi-byte characters in `$fromMillis`, `$parseInteger`, and `$formatNumber`,
+    and non-ASCII digit panics in `$toMillis`.
+  - Fixed `$trim` to trim/normalize only ASCII `[ \t\n\r]` (preserving `\u00A0` like `jsonata-js`).
+  - Fixed `$number` radix parsing (`0x`/`0o`/`0b`) to reject signed prefixes like `0x+10` and support
+    values above `i64::MAX`.
+  - Fixed `$formatBase` to use round-half-to-even for both value and radix and handle non-finite/large values.
+  - Fixed `$formatNumber` multi-group pictures (`#,###,###`) and irregular grouping patterns (`#,0,0`).
+  - Fixed `$sort` comparator to use `f64::total_cmp` (preventing panics on `NaN`).
+- **Python, CLI, C, and WASM polish**:
+  - Consistent `ValueError` (instead of bare `UnicodeEncodeError`) for lone surrogates across
+    `JsonataExpression.compile`, `evaluate`, `JsonataData.from_json`, `evaluate_json`, and `evaluate_json_or_none`.
+  - Preserved `LAST_ERROR` across re-entrant C host-function callbacks.
+  - Escaped lone-surrogate stand-ins in CLI parser errors and WASM `analyze()` output; handled
+    `BrokenPipe`, invalid UTF-8 files/stdin, and deep JSON `RecursionError` cleanly in both CLIs.
+
 ### Security
+
+- **C FFI panic and integer-truncation hardening**: wrapped all remaining C ABI entry points
+  (`jsonata_bind_var`, `jsonata_free_expr`, `jsonata_free_string`, `jsonata_last_error_message`,
+  `jsonata_last_error_code`, `jsonata_set_limits`) in `catch_unwind` guards so panics cannot unwind
+  across `extern "C"`, and saturated `u64` limits to `usize::MAX` on 32-bit targets instead of
+  silently truncating.
+- **Unbounded recursion and DoS guards**:
+  - Added explicit nesting depth caps to JS regex parsing (`MAX_REGEX_DEPTH = 250`) and function
+    signature parsing (`MAX_SIGNATURE_DEPTH = 64`), and guarded infinite recursion on non-finite
+    numbers in `$formatInteger` word/letter formatting.
+  - Added `stacker` stack guards to `JValue` display/serde conversions, `$spread`, VM execution,
+    and Python host-function conversion; capped `pyhost`/`pystack` host stack reservation to 16 MiB
+    and made Python callback/evaluator TLS state panic-safe via RAII guards.
+  - Enforced `max_sequence_length` (`D2015`) and timeout/cancellation checkpoints in `$split`,
+    `$match`, `$spread`, `$append`, `$zip`, `$keys`, and VM filter/field loops.
+  - Capped retained capacity of the thread-local JSON parser scratch buffer at 4 MiB so large
+    payloads do not permanently pin memory in thread pools.
+- **GitHub Actions workflow hardening**: eliminated shell injection vectors by passing workflow
+  inputs/outputs/refs via `env:`, anchored semver validation regexes, scoped `GITHUB_TOKEN`
+  permissions per job, added `--redact` to `gitleaks`, prevented `create-github-release` from
+  running on dry runs or failed publishes, and updated `SECURITY.md` to cover `2.3.x`, WASM
+  bindings, and vendored `libmimalloc-sys`.
 
 ## [2.3.4] - 2026-12-16
 
