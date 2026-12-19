@@ -89,12 +89,23 @@ class ReferenceSuiteReporter:
         if "test_reference_suite" not in item.nodeid:
             return
 
+        params = item.callspec.params if hasattr(item, "callspec") else {}
+        case_key = None
+        if "test_id" in params and "engine" in params:
+            case_key = (params["test_id"], "tree" if params["engine"] else "default")
+
+        # A KNOWN_HANGS skip ends in setup, so the call phase never reports it.
+        if report.when == "setup" and report.skipped and case_key:
+            self.cases.setdefault(case_key[0], {})[case_key[1]] = "skipped"
+
         if report.when == "call":
             self.total += 1
-            params = item.callspec.params if hasattr(item, "callspec") else {}
-            if "test_id" in params and "engine" in params:
-                engine = "tree" if params["engine"] else "default"
-                self.cases[params["test_id"]][engine] = report.outcome
+            if case_key:
+                # pytest reports a strict xfail (KNOWN_DIVERGENCES) as skipped.
+                case_outcome = (
+                    "xfailed" if report.skipped and hasattr(report, "wasxfail") else report.outcome
+                )
+                self.cases.setdefault(case_key[0], {})[case_key[1]] = case_outcome
 
             group = params.get("group_name")
 
