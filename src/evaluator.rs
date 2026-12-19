@@ -1001,34 +1001,24 @@ fn try_compile_node(node: &AstNode, allowed_vars: Option<&[&str]>) -> Option<Com
             if allowed_vars.is_some_and(|vars| vars.contains(&name.as_str())) {
                 return None;
             }
-            if is_compilable_builtin(name) {
-                // Arity guard: if the call site passes more args than the builtin accepts,
-                // fall back to the tree-walker so it can raise the correct T0410 error.
-                if let Some(max) = compilable_builtin_max_args(name) {
-                    if args.len() > max {
-                        return None;
-                    }
-                }
-                // Instr::CallBuiltin's arg_count operand is a u8 - this is NOT
-                // already covered by the max-args guard above for variadic
-                // builtins like "merge" (compilable_builtin_max_args returns
-                // None, i.e. unbounded), so a call site with > 255 arguments
-                // would otherwise silently truncate `args.len() as u8`. Bail
-                // out to the tree-walker rather than truncate.
-                if args.len() > u8::MAX as usize {
-                    return None;
-                }
-                let compiled_args: Option<Vec<CompiledExpr>> = args
-                    .iter()
-                    .map(|a| try_compile_expr_inner(a, allowed_vars))
-                    .collect();
-                compiled_args.map(|cargs| CompiledExpr::BuiltinCall {
-                    name: static_builtin_name(name),
-                    args: cargs,
-                })
-            } else {
-                try_compile_hof_expr(name, args, allowed_vars)
+            use crate::builtins::{builtin_spec, CompiledArgs};
+            let spec = builtin_spec(name)?;
+            match spec.compiled_args {
+                CompiledArgs::Unsupported => return try_compile_hof_expr(name, args, allowed_vars),
+                // The tree-walker reports the signature error for excess arguments.
+                CompiledArgs::UpTo(max) if args.len() > max => return None,
+                CompiledArgs::UpTo(_) | CompiledArgs::Variadic => {}
             }
+            // The bytecode argument count must fit even for variadic calls.
+            u8::try_from(args.len()).ok()?;
+            let args = args
+                .iter()
+                .map(|a| try_compile_expr_inner(a, allowed_vars))
+                .collect::<Option<_>>()?;
+            Some(CompiledExpr::BuiltinCall {
+                name: spec.name,
+                args,
+            })
         }
 
         // Everything else: Lambda, non-pure builtins, Sort, Transform, etc.
@@ -1134,97 +1124,16 @@ fn try_compile_hof_expr(
     }
 }
 
-/// Returns true if the named builtin is pure (no side effects, no context dependency)
-/// and can be safely compiled into a BuiltinCall.
-fn is_compilable_builtin(name: &str) -> bool {
-    crate::builtins::is_compilable_builtin(name)
-}
-
 /// Returns true if `name` names a built-in JSONata function.
 pub(crate) fn is_builtin_function_name(name: &str) -> bool {
-    matches!(
-        name,
-        // String functions
-        "string"
-            | "length"
-            | "substring"
-            | "substringBefore"
-            | "substringAfter"
-            | "uppercase"
-            | "lowercase"
-            | "trim"
-            | "pad"
-            | "contains"
-            | "split"
-            | "join"
-            | "match"
-            | "replace"
-            | "eval"
-            | "base64encode"
-            | "base64decode"
-            | "encodeUrlComponent"
-            | "encodeUrl"
-            | "decodeUrlComponent"
-            | "decodeUrl"
-            // Numeric functions
-            | "number"
-            | "abs"
-            | "floor"
-            | "ceil"
-            | "round"
-            | "power"
-            | "sqrt"
-            | "random"
-            | "formatNumber"
-            | "formatBase"
-            | "formatInteger"
-            | "parseInteger"
-            // Aggregation functions
-            | "sum"
-            | "max"
-            | "min"
-            | "average"
-            // Boolean/logic functions
-            | "boolean"
-            | "not"
-            | "exists"
-            // Array functions
-            | "count"
-            | "append"
-            | "sort"
-            | "reverse"
-            | "shuffle"
-            | "distinct"
-            | "zip"
-            // Object functions
-            | "keys"
-            | "lookup"
-            | "spread"
-            | "merge"
-            | "sift"
-            | "each"
-            | "error"
-            | "assert"
-            | "type"
-            | "clone"
-            // Higher-order functions
-            | "map"
-            | "filter"
-            | "reduce"
-            | "single"
-            // Date/time functions
-            | "now"
-            | "millis"
-            | "fromMillis"
-            | "toMillis"
-    )
+    crate::builtins::builtin_spec(name).is_some()
 }
 
 /// Validate a host function name against built-in collision / override rules
 /// without constructing an [`Evaluator`].
 pub fn validate_host_fn_name(name: &str, is_override: bool) -> Result<(), EvaluatorError> {
     if is_override {
-        if is_compilable_builtin(name) {
+        if crate::builtins::is_compilable_builtin(name) {
             return Err(EvaluatorError::EvaluationError(format!(
                 "cannot override built-in '{name}': it participates in the compiled \
                  fast path and cannot be safely shadowed in this version"
@@ -1240,61 +1149,6 @@ pub fn validate_host_fn_name(name: &str, is_override: bool) -> Result<(), Evalua
         )));
     }
     Ok(())
-}
-
-/// Maximum number of explicit arguments accepted by each compilable builtin.
-/// Returns `None` for variadic functions with no fixed upper bound.
-/// Used at compile time to fall back to the tree-walker for over-arity calls
-/// (which the tree-walker turns into the correct T0410/T0411 type errors).
-fn compilable_builtin_max_args(name: &str) -> Option<usize> {
-    match name {
-        "string" => Some(2),
-        "length" | "uppercase" | "lowercase" | "trim" => Some(1),
-        "substring" | "split" => Some(3),
-        "substringBefore" | "substringAfter" | "contains" | "join" | "append" | "round" => Some(2),
-        "number" | "floor" | "ceil" | "abs" | "sqrt" => Some(1),
-        "sum" | "max" | "min" | "average" | "count" => Some(1),
-        "boolean" | "not" | "keys" | "reverse" | "distinct" => Some(1),
-        "merge" => None, // variadic: $merge(obj1, obj2, …) or $merge([…])
-        _ => None,
-    }
-}
-
-/// Return the `&'static str` for a known compilable builtin name.
-/// SAFETY: only called after `is_compilable_builtin` returns true.
-fn static_builtin_name(name: &str) -> &'static str {
-    match name {
-        "string" => "string",
-        "length" => "length",
-        "substring" => "substring",
-        "substringBefore" => "substringBefore",
-        "substringAfter" => "substringAfter",
-        "uppercase" => "uppercase",
-        "lowercase" => "lowercase",
-        "trim" => "trim",
-        "contains" => "contains",
-        "split" => "split",
-        "join" => "join",
-        "number" => "number",
-        "floor" => "floor",
-        "ceil" => "ceil",
-        "round" => "round",
-        "abs" => "abs",
-        "sqrt" => "sqrt",
-        "sum" => "sum",
-        "max" => "max",
-        "min" => "min",
-        "average" => "average",
-        "count" => "count",
-        "boolean" => "boolean",
-        "not" => "not",
-        "keys" => "keys",
-        "append" => "append",
-        "reverse" => "reverse",
-        "distinct" => "distinct",
-        "merge" => "merge",
-        _ => unreachable!("Not a compilable builtin: {}", name),
-    }
 }
 
 /// Evaluate a compiled expression against a single element.
@@ -3957,11 +3811,8 @@ struct TupleKeyBindings {
 
 impl TupleKeyBindings {
     fn restore(self, evaluator: &mut Evaluator) {
-        for (name, prior) in self.saved {
-            match prior {
-                Some(value) => evaluator.context.bind(name, value),
-                None => evaluator.context.unbind(&name),
-            }
+        for (name, prior) in self.saved.into_iter().rev() {
+            evaluator.context.restore_top(&name, prior);
         }
     }
 }
@@ -6081,229 +5932,8 @@ impl Evaluator {
 
             AstNode::Object(pairs) => self.construct_object(pairs, data),
 
-            // Object transform: group items by key, then evaluate value once per group
             AstNode::ObjectTransform { input, pattern } => {
-                // Evaluate the input expression. Keep tuple wrappers alive so the
-                // group-by key/value expressions can read the carried `$focus`
-                // bindings off each wrapper (e.g. `...@$e...{ $e.FirstName: ... }`).
-                let saved_keep = self.keep_tuple_stream;
-                self.keep_tuple_stream =
-                    Self::is_tuple_path_node(input) || Self::sorts_tuples(input);
-                // Whether the input reaches the step that makes it a tuple
-                // stream, when only running it tells (see the empty-input
-                // case below).
-                // Only an input that can be a tuple stream needs one.
-                let tuple_input = Self::groups_tuple_stream(input);
-                let probe = tuple_input.then(|| Self::block_tuple_step(input)).flatten();
-                if let Some(step) = probe {
-                    self.tuple_probes.push((step, false));
-                }
-                // jsonata-js groups the input's result before the generic
-                // unwrap, so a one-item sequence holding an array is one item.
-                let input_value = self.evaluate_unwrapped_later(input, data);
-                let reached_tuples = match probe {
-                    Some(_) => self.tuple_probes.pop().is_some_and(|(_, reached)| reached),
-                    None => true,
-                };
-                self.keep_tuple_stream = saved_keep;
-                let input_value = input_value?;
-
-                // Handle array input - process each item.
-                //
-                // jsonata-js #817 ("correctly handle empty joins"): an object
-                // constructor (group-by) applied to an empty or undefined
-                // sequence must yield an empty object `{}`, not undefined.
-                // jsonata-js wraps the input via `createSequence`, so an
-                // undefined input becomes an *empty* sequence that flows through
-                // grouping and produces `{}`. We mirror that by mapping undefined
-                // to an empty item list here (rather than short-circuiting), and
-                // let the empty-input handling below generate the `{}`.
-                //
-                // An explicit null is a value and groups like any other scalar:
-                // `nul{"a": $}` is `{"a": null}`. The early return that used to
-                // sit here predates the Null/Undefined split, and made the
-                // undotted form disagree with the dotted `nul.{"a": $}`, which
-                // takes a different route and was already right.
-                let items: Vec<JValue> = match input_value {
-                    JValue::Array(ref arr) => arr.to_vec(),
-                    JValue::Undefined => Vec::new(),
-                    other => vec![other],
-                };
-
-                // If array is empty, add undefined to enable literal JSON object
-                // generation. An empty tuple stream gets no such item: jsonata-js
-                // reduces it tuple by tuple, so it makes no group and gives `{}`
-                // (#215). For a block whose tail a `%` resolves through,
-                // jsonata-js decides that at run time: the block's path enters
-                // tuple mode only on reaching its tuple step, so one that
-                // stops before it (`(nope.b)[%.x]`, `nope` missing) gives a
-                // plain empty result, which groups like any other (#285).
-                if items.is_empty() && reached_tuples && tuple_input {
-                    return Ok(JValue::object(IndexMap::new()));
-                }
-                let items = if items.is_empty() {
-                    vec![JValue::Undefined]
-                } else {
-                    items
-                };
-
-                // Grouping over a tuple stream ("reduce" mode, mirroring
-                // jsonata-js evaluateGroupExpression): each item is a
-                // `{@, $var, !label, __tuple__}` wrapper. The key/value
-                // expressions are evaluated against the tuple's `@` value with the
-                // carried focus/index/ancestor keys bound into scope (so
-                // `...@$e...{ $e.FirstName: Phone[type='mobile'].number }` reads
-                // `$e` AND resolves the relative `Phone` against the Contact `@`),
-                // and grouped tuples are reduced (per-key values appended) before
-                // the value expression sees them.
-                let reduce = starts_with_tuple(&items);
-
-                // Bind a tuple wrapper's carried `$var`/`!label` keys into scope;
-                // returns the saved prior values so they can be restored.
-                let bind_tuple = |ev: &mut Self,
-                                  tuple: &IndexMap<String, JValue>|
-                 -> Vec<(String, Option<JValue>)> {
-                    let mut saved = Vec::new();
-                    for (k, v) in tuple.iter() {
-                        let name = if let Some(n) = k.strip_prefix('$') {
-                            if n.is_empty() {
-                                continue;
-                            } else {
-                                n.to_string()
-                            }
-                        } else if k.starts_with('!') {
-                            k.clone()
-                        } else {
-                            continue;
-                        };
-                        saved.push((name.clone(), ev.context.lookup(&name).cloned()));
-                        ev.context.bind(name, v.clone());
-                    }
-                    saved
-                };
-                let restore = |ev: &mut Self, saved: Vec<(String, Option<JValue>)>| {
-                    for (name, old) in saved.into_iter().rev() {
-                        match old {
-                            Some(v) => ev.context.bind(name, v),
-                            None => ev.context.unbind(&name),
-                        }
-                    }
-                };
-
-                // Save the current $ binding to restore later
-                let saved_dollar = self.context.lookup("$").cloned();
-
-                // The grouping, run so that `$` is restored on an error too.
-                let grouped = (|ev: &mut Self| -> Result<JValue, EvaluatorError> {
-                    // Phase 1: Group items by key expression
-                    // groups maps key -> (grouped_data, expr_index), in first-seen
-                    // order. When multiple items have same key, their data is
-                    // appended together
-                    let mut groups: IndexMap<String, (Vec<JValue>, usize)> = IndexMap::new();
-
-                    for item in &items {
-                        // In reduce mode evaluate the key against `@` with tuple keys
-                        // bound; otherwise against the item itself.
-                        let (key_data, tuple_saved) = match (reduce, item) {
-                            (true, JValue::Object(o)) => {
-                                let saved = bind_tuple(ev, o);
-                                (
-                                    o.get("@").cloned().unwrap_or(JValue::Undefined),
-                                    Some(saved),
-                                )
-                            }
-                            _ => (item.clone(), None),
-                        };
-                        ev.context.bind("$".to_string(), key_data.clone());
-
-                        for (pair_index, (key_node, _value_node)) in pattern.iter().enumerate() {
-                            // Evaluate key with current item as context
-                            let key = match ev.evaluate_internal(key_node, &key_data)? {
-                                JValue::String(s) => s,
-                                other => {
-                                    // Skip undefined keys
-                                    if other.is_undefined() {
-                                        continue;
-                                    }
-                                    if let Some(saved) = tuple_saved {
-                                        restore(ev, saved);
-                                    }
-                                    return Err(key_type_error(&other));
-                                }
-                            };
-
-                            // Group items by key
-                            if let Some((existing_data, existing_idx)) = groups.get_mut(&*key) {
-                                // Key already exists - check if from same expression index
-                                if *existing_idx != pair_index {
-                                    if let Some(saved) = tuple_saved {
-                                        restore(ev, saved);
-                                    }
-                                    return Err(duplicate_key_error(&key));
-                                }
-                                // Append item to the group
-                                existing_data.push(item.clone());
-                            } else {
-                                // New key - create new group
-                                groups.insert(key.to_string(), (vec![item.clone()], pair_index));
-                            }
-                        }
-
-                        if let Some(saved) = tuple_saved {
-                            restore(ev, saved);
-                        }
-                    }
-
-                    // Phase 2: Evaluate value expression for each group
-                    let mut result = IndexMap::new();
-
-                    for (key, (grouped_data, expr_index)) in groups {
-                        // Get the value expression for this group
-                        let (_key_node, value_node) = &pattern[expr_index];
-
-                        if reduce {
-                            // Reduce the grouped tuples into one (per-key values
-                            // appended), mirroring jsonata-js reduceTupleStream, then
-                            // evaluate the value against the merged `@` with the merged
-                            // focus/index/ancestor keys bound.
-                            let merged = reduce_tuple_stream(&grouped_data);
-                            let context = merged.get("@").cloned().unwrap_or(JValue::Undefined);
-                            let mut tuple_no_at = merged.clone();
-                            tuple_no_at.shift_remove("@");
-                            let saved = bind_tuple(ev, &tuple_no_at);
-                            ev.context.bind("$".to_string(), context.clone());
-                            let value = ev.evaluate_internal(value_node, &context);
-                            restore(ev, saved);
-                            let value = value?;
-                            if !value.is_undefined() {
-                                result.insert(key, value);
-                            }
-                            continue;
-                        }
-
-                        let context = group_context(&grouped_data);
-
-                        // Bind $ to the context for value evaluation
-                        ev.context.bind("$".to_string(), context.clone());
-
-                        // Evaluate value expression with grouped context
-                        let value = ev.evaluate_internal(value_node, &context)?;
-
-                        // Skip undefined values
-                        if !value.is_undefined() {
-                            result.insert(key, value);
-                        }
-                    }
-                    Ok(JValue::object(result))
-                })(self);
-
-                // Restore the previous $ binding
-                if let Some(saved) = saved_dollar {
-                    self.context.bind("$".to_string(), saved);
-                } else {
-                    self.context.unbind("$");
-                }
-                grouped
+                self.evaluate_group_expression(input, pattern, data)
             }
 
             AstNode::Function {
@@ -7601,6 +7231,102 @@ impl Evaluator {
         result
     }
 
+    /// Mirror jsonata-js `evaluateGroupExpression`. Group the raw sequence
+    /// before singleton unwrapping, keeping any carried focus and index bindings.
+    fn evaluate_group_expression(
+        &mut self,
+        input: &AstNode,
+        pattern: &[(AstNode, AstNode)],
+        data: &JValue,
+    ) -> Result<JValue, EvaluatorError> {
+        let saved_keep = self.keep_tuple_stream;
+        self.keep_tuple_stream = Self::is_tuple_path_node(input) || Self::sorts_tuples(input);
+        let tuple_input = Self::groups_tuple_stream(input);
+        let probe = tuple_input.then(|| Self::block_tuple_step(input)).flatten();
+        if let Some(step) = probe {
+            self.tuple_probes.push((step, false));
+        }
+        let value = self.evaluate_unwrapped_later(input, data);
+        let reached_tuples = match probe {
+            Some(_) => self.tuple_probes.pop().is_some_and(|(_, reached)| reached),
+            None => true,
+        };
+        self.keep_tuple_stream = saved_keep;
+        let value = value?;
+        let items = match &value {
+            JValue::Array(arr) => arr.as_slice(),
+            JValue::Undefined => &[],
+            other => std::slice::from_ref(other),
+        };
+
+        // Empty tuple streams produce no groups (#215). A path that stopped
+        // before its tuple step (#285) is a plain empty sequence, so literal
+        // keys still run once with undefined input. Null remains a value.
+        if items.is_empty() && tuple_input && reached_tuples {
+            return Ok(JValue::object(IndexMap::new()));
+        }
+        let items = if items.is_empty() {
+            &[JValue::Undefined]
+        } else {
+            items
+        };
+        let reduce = starts_with_tuple(items);
+        let mut groups: IndexMap<String, (Vec<JValue>, usize)> = IndexMap::new();
+        for item in items {
+            let mut add_keys = |ev: &mut Self, focus: &JValue| {
+                for (index, (key_node, _)) in pattern.iter().enumerate() {
+                    let key = match ev.evaluate_internal(key_node, focus)? {
+                        JValue::Undefined => continue,
+                        JValue::String(key) => key,
+                        other => return Err(key_type_error(&other)),
+                    };
+                    if let Some((values, owner)) = groups.get_mut(&*key) {
+                        if *owner != index {
+                            return Err(duplicate_key_error(&key));
+                        }
+                        values.push(item.clone());
+                    } else {
+                        groups.insert(key.to_string(), (vec![item.clone()], index));
+                    }
+                }
+                Ok(())
+            };
+            match item {
+                JValue::Object(tuple) if reduce => self.with_tuple_focus(tuple, add_keys)?,
+                _ => self.with_dollar(item, |ev| add_keys(ev, item))?,
+            }
+        }
+
+        let mut result = IndexMap::new();
+        for (key, (values, index)) in groups {
+            let value_node = &pattern[index].1;
+            let value = if reduce {
+                let merged = reduce_tuple_stream(&values);
+                self.with_tuple_focus(&merged, |ev, focus| ev.evaluate_internal(value_node, focus))?
+            } else {
+                let focus = group_context(&values);
+                self.with_dollar(&focus, |ev| ev.evaluate_internal(value_node, &focus))?
+            };
+            if !value.is_undefined() {
+                result.insert(key, value);
+            }
+        }
+        Ok(JValue::object(result))
+    }
+
+    /// Restore both the context and the tuple's keys before propagating errors.
+    fn with_tuple_focus<T>(
+        &mut self,
+        tuple: &IndexMap<String, JValue>,
+        f: impl FnOnce(&mut Self, &JValue) -> Result<T, EvaluatorError>,
+    ) -> Result<T, EvaluatorError> {
+        let focus = tuple.get("@").unwrap_or(&JValue::Undefined);
+        let saved = self.bind_tuple_keys(tuple);
+        let result = self.with_dollar(focus, |ev| f(ev, focus));
+        saved.restore(self);
+        result
+    }
+
     /// A block: its expressions in order, in a scope of their own, giving the
     /// last one's value. The scope is popped however the block ends.
     fn evaluate_block(
@@ -8307,8 +8033,8 @@ impl Evaluator {
             } else {
                 continue;
             };
-            saved.push((name.clone(), self.context.lookup(&name).cloned()));
-            self.context.bind(name, value.clone());
+            let previous = self.context.bind_top(&name, value.clone());
+            saved.push((name, previous));
         }
         TupleKeyBindings { saved }
     }
@@ -14203,6 +13929,30 @@ mod tests {
         let mut evaluator = Evaluator::new();
         let result = evaluator.evaluate(&ast, &data).unwrap();
         assert_eq!(result, serde_json::json!("OUT").into());
+    }
+
+    #[test]
+    fn grouping_restores_shadowed_index_and_focus() {
+        let data = JValue::from_json_str(r#"{"items":[{"k":"A"},{"k":"B"},{"k":"A"}]}"#).unwrap();
+        let ast = crate::parser::parse(r#"($i := "outer"; [items#$i{k:$i}, $i])"#).unwrap();
+        let mut ev = Evaluator::new();
+        let expected = serde_json::json!([{"A":[0,2],"B":1}, "outer"]);
+        assert_eq!(ev.evaluate(&ast, &data).unwrap(), JValue::from(expected));
+
+        // Inspect the live scope before evaluate() would discard it on error.
+        ev.bind("i".into(), JValue::Number(42.0));
+        ev.bind("$".into(), JValue::Null);
+        let errors = [
+            r#"items#$i{$error("key"):$i}"#,
+            r#"items#$i{k:$error("value")}"#,
+        ];
+        for src in errors {
+            let ast = crate::parser::parse(src).unwrap();
+            let err = ev.evaluate_internal(&ast, &data).unwrap_err();
+            assert!(err.to_string().contains("D3137"));
+            assert_eq!(ev.context.lookup("i"), Some(&JValue::Number(42.0)));
+            assert_eq!(ev.context.lookup("$"), Some(&JValue::Null));
+        }
     }
 
     // --- #196: arrays known to be flat ---------------------------------------
