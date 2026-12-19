@@ -30,38 +30,23 @@ class TestStackDepthD1011:
         with pytest.raises(ValueError, match="U1001"):
             jsonatapy.evaluate(expr, None)
 
-    def test_parity_vm_vs_tree_walker(self):
-        # Self-recursive named lambdas can't compile to CompiledExpr (no
-        # "call named lambda" IR node exists), so both the default (VM-
-        # preferred) path and the bindings-forced tree-walker path fall
-        # through to the same guarded evaluate_internal/evaluate_internal_impl
-        # code -- this is true "for free", not because of extra plumbing.
-        expr_str = "($inf := function($n){$n+$inf($n-1)}; $inf(5))"
-        compiled = jsonatapy.compile(expr_str)
+    @pytest.mark.parametrize("bindings", [None, {}], ids=["default", "tree"])
+    def test_depth_counts_only_evaluated_nodes(self, bindings):
+        expr = jsonatapy.compile("1+2*3")
+        for limit in (1, 2):
+            with pytest.raises(ValueError, match="D1011"):
+                expr.evaluate(None, bindings, max_stack_depth=limit)
+        assert expr.evaluate(None, bindings, max_stack_depth=3) == 7
+        branch = jsonatapy.compile("true ? 2 : 3+4")
+        assert branch.evaluate(None, bindings, max_stack_depth=2) == 2
+        callback = jsonatapy.compile("$map([1],function($x){$x+2*3})")
         with pytest.raises(ValueError, match="D1011"):
-            compiled.evaluate(None, max_stack_depth=10)
-        with pytest.raises(ValueError, match="D1011"):
-            _force_tree_walker(compiled, None, max_stack_depth=10)
+            callback.evaluate(None, bindings, max_stack_depth=3)
 
 
 class TestTimeoutD1012:
     def test_slow_expression_raises_d1012(self):
-        # NOTE: this deliberately avoids a deeply left-nested arithmetic
-        # chain (e.g. `1+1+1+...`) as the brief's starting code originally
-        # used. Both the parser's recursive-descent `parse_expression` and
-        # (independently) the compiler's `MakeArray(u16)` bytecode instr for
-        # array-literal AST nodes have real, pre-existing bugs at large N
-        # that are NOT part of this guardrails feature -- see the report for
-        # detail. A left-nested chain of ~4000+ terms segfaults at *parse*
-        # time (native stack overflow, unguarded by `stacker::maybe_grow`
-        # unlike the evaluator's recursion-depth check), and an array
-        # literal `[1,1,...]` with >65536 elements silently produces a
-        # wrong-length result (u16 truncation in `Instr::MakeArray`). Using
-        # large *data* (a Python-supplied array, not a JSONata source-level
-        # array literal) through a non-compilable lambda body sidesteps both
-        # bugs while still reliably exercising the tree-walker's per-node
-        # `evaluate_internal` timeout checkpoint (not the MapCall fast path,
-        # which has its own dedicated test below).
+        # Use a non-compilable lambda to exercise the tree-walker's timeout.
         data = {"items": [{"a": i} for i in range(500_000)]}
         compiled = jsonatapy.compile("$map(items, function($x){$x.*})")
         with pytest.raises(ValueError, match="D1012"):
@@ -106,6 +91,19 @@ class TestTimeoutD1012:
 
 
 class TestSequenceLengthD2015:
+    @pytest.mark.parametrize("bindings", [None, {}], ids=["default", "tree"])
+    def test_array_constructor_append_boundaries(self, bindings):
+        def evaluate(source, limit=2):
+            expr = jsonatapy.compile(source)
+            return expr.evaluate({"a": [1, 2]}, bindings, max_sequence_length=limit)
+
+        for source in ("[1,2,3]", "[[1],[2],3]", "[1,a]"):
+            with pytest.raises(ValueError, match="D2015"):
+                evaluate(source)
+        assert evaluate("[1,2,3]", 3) == [1, 2, 3]
+        assert evaluate("[1,2,[3]]") == [1, 2, [3]]
+        assert evaluate("[1,missing,2]") == [1, 2]
+
     @pytest.mark.parametrize(
         "expr,data",
         [

@@ -56,7 +56,7 @@ pub(crate) fn run_compiled(
     data: &JValue,
     options: EvaluatorOptions,
 ) -> Result<JValue, EvaluatorError> {
-    if !force_tree_walker() {
+    if !options.tracks_depth() && !force_tree_walker() {
         let bytecode = bytecode.get_or_init(|| {
             evaluator::try_compile_expr(ast)
                 .and_then(|ce| crate::compiler::BytecodeCompiler::compile(&ce))
@@ -137,6 +137,21 @@ mod tests {
 
     fn jv(s: &str) -> JValue {
         JValue::from_json_str(s).unwrap()
+    }
+
+    #[test]
+    fn depth_limit_applies_even_after_bytecode_is_cached() {
+        let expr = Expression::compile("1+2*3").unwrap();
+        let data = JValue::Null;
+        assert_eq!(expr.evaluate(&data).unwrap(), JValue::Number(7.0));
+        assert!(expr.bytecode.get().unwrap().is_some());
+        let options = EvaluatorOptions {
+            max_stack_depth: Some(2),
+            ..Default::default()
+        };
+        let err = expr.evaluate_with_options(&data, options).unwrap_err();
+        assert!(err.to_string().contains("D1011"));
+        assert_eq!(expr.evaluate(&data).unwrap(), JValue::Number(7.0));
     }
 
     #[test]

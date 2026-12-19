@@ -256,11 +256,16 @@ jsonatapy accepts three optional keyword arguments, on `compile()`/`JsonataExpre
 runaway or adversarial expressions. All three default to `None` (unlimited), matching prior
 behavior exactly when unspecified.
 
-- `timeout` — maximum evaluation time in milliseconds. Raises `ValueError` with a `D1012` code.
-- `max_stack_depth` — maximum recursion depth (e.g. deeply recursive lambdas). Raises `ValueError`
-  with a `D1011` code.
-- `max_sequence_length` — maximum length of a query-result sequence (`$map`/`$filter`/wildcards/
-  descendants/etc). Raises `ValueError` with a `D2015` code.
+- `timeout` is a cooperative evaluation deadline in milliseconds (`D1012`).
+  Parsing and initial bytecode generation happen outside that deadline.
+  A blocking host function must return before the evaluator can check again.
+- `max_stack_depth` bounds nested evaluations, including leaves (`D1011`).
+  A limit below the built-in backstop uses the tree-walker, even for a cached
+  expression. An untaken conditional branch consumes no depth.
+- `max_sequence_length` bounds query sequences and array appends (`D2015`).
+  With a limit of 2, `[1,2,3]` fails. An explicitly nested array is pushed
+  directly, so `[1,2,[3]]` succeeds. A later append counts all prior elements,
+  so `[[1],[2],3]` fails. This option does not bound total memory.
 
 ```python
 import jsonatapy

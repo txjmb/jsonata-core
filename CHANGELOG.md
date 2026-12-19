@@ -59,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Enforce configured depth limits on compilable expressions and leaves, and
+  sequence limits when array constructors append values across evaluation paths.
+
 - **C FFI panic and integer-truncation hardening**: wrapped all remaining C ABI entry points
   (`jsonata_bind_var`, `jsonata_free_expr`, `jsonata_free_string`, `jsonata_last_error_message`,
   `jsonata_last_error_code`, `jsonata_set_limits`) in `catch_unwind` guards so panics cannot unwind

@@ -850,7 +850,7 @@ fn try_compile_node(node: &AstNode, allowed_vars: Option<&[&str]>) -> Option<Com
         // ── Object construction ─────────────────────────────────────────
         AstNode::Object(pairs) => {
             // Instr::MakeObject's operand is a u16 element count - bail out
-            // to the (always-correct, no-limit) tree-walker rather than
+            // to the tree-walker rather than
             // silently truncating via CompiledExpr::ObjectConstruct here.
             // Duplicate literal keys raise D1009, which the tree-walker reports.
             if pairs.len() > u16::MAX as usize || duplicate_literal_key(pairs).is_some() {
@@ -872,7 +872,7 @@ fn try_compile_node(node: &AstNode, allowed_vars: Option<&[&str]>) -> Option<Com
         // ── Array construction ──────────────────────────────────────────
         AstNode::Array(elems) => {
             // Instr::MakeArray's operand is a u16 element count - bail out
-            // to the (always-correct, no-limit) tree-walker rather than
+            // to the tree-walker rather than
             // silently truncating via CompiledExpr::ArrayConstruct here.
             if elems.len() > u16::MAX as usize {
                 return None;
@@ -1497,19 +1497,7 @@ fn eval_compiled_node(
             for (elem_expr, is_nested) in elems {
                 let value =
                     eval_compiled_inner(elem_expr, data, vars, ctx, shape, options, start_time)?;
-                // Undefined values are excluded from array constructors (tree-walker parity)
-                if value.is_undefined() {
-                    continue;
-                }
-                if *is_nested {
-                    // Explicit array constructor [...] — keep nested even if it's an array
-                    result.push(value);
-                } else if let JValue::Array(arr) = value {
-                    // Non-constructor that evaluated to an array — flatten one level
-                    result.extend(arr.iter().cloned());
-                } else {
-                    result.push(value);
-                }
+                append_array_element(&mut result, value, *is_nested, options)?;
             }
             Ok(JValue::array(result))
         }
@@ -3984,12 +3972,9 @@ pub struct EvaluatorOptions {
     pub max_stack_depth: Option<usize>,
     /// Maximum length of a query-result sequence (map/filter/wildcard/descendants/
     /// keys/lookup/append/spread/each/range/path-mapping). Exceeding it raises D2015.
-    /// Does NOT currently apply to literal array construction (`MakeArray`/
-    /// `ArrayConstruct`) — NOTE this is a deliberate, temporary divergence from
-    /// upstream, not a match: jsonata-js DOES cap flat/non-nested array literals
-    /// (via `fn.append`'s `createSequence` hook in `evaluateUnary`'s `[` case).
-    /// Deferred until the separate `MakeArray(u16)` truncation bug is fixed (see
-    /// the design spec's "Sequence length → D2015" section).
+    /// In an array constructor, each append checks the resulting length.
+    /// An explicit nested constructor is pushed as one item without an append
+    /// check, matching jsonata-js `evaluateUnary`.
     pub max_sequence_length: Option<usize>,
 }
 
@@ -4744,13 +4729,42 @@ pub(crate) fn hof_result_sequence(
     Ok(JValue::sequence(result))
 }
 
-/// Checks a constructed query-result sequence's length against the configured
-/// `max_sequence_length` guardrail. Call this at sites that build a query-result
-/// sequence (map/filter/wildcard/descendants/keys/lookup/append/spread/each/range/
-/// path-mapping). NOT currently called at literal array construction (`[1,2,3]`) —
-/// unlike upstream jsonata-js, which caps flat/non-nested literals too via
-/// `fn.append`'s `createSequence()` hook. See `EvaluatorOptions::max_sequence_length`
-/// doc comment above for why this is a deliberate, temporary gap.
+impl EvaluatorOptions {
+    /// A compiled body has no AST checkpoints. A tighter depth limit needs
+    /// the tree-walker even inside a path step, predicate or callback.
+    pub(crate) fn tracks_depth(&self) -> bool {
+        self.max_stack_depth.is_some_and(|n| n < MAX_EVAL_DEPTH)
+    }
+}
+
+/// Mirror evaluateUnary's distinction between push and append. Return whether
+/// this contribution preserves the tree-walker's flat-array hint.
+#[inline]
+pub(crate) fn append_array_element(
+    items: &mut Vec<JValue>,
+    value: JValue,
+    nested: bool,
+    options: &EvaluatorOptions,
+) -> Result<bool, EvaluatorError> {
+    match value {
+        JValue::Undefined => Ok(true),
+        JValue::Array(arr) if !nested => {
+            check_sequence_length(items.len().saturating_add(arr.len()), options)?;
+            items.extend(arr.iter().cloned());
+            Ok(arr.is_flat())
+        }
+        other => {
+            if !nested {
+                check_sequence_length(items.len().saturating_add(1), options)?;
+            }
+            let flat = !flattens_in_step(&other);
+            items.push(other);
+            Ok(flat)
+        }
+    }
+}
+
+/// Check the prospective length before appending to a result sequence.
 pub(crate) fn check_sequence_length(
     len: usize,
     options: &EvaluatorOptions,
@@ -5752,9 +5766,11 @@ impl Evaluator {
         node: &AstNode,
         data: &JValue,
     ) -> Result<JValue, EvaluatorError> {
-        // Fast path for leaf nodes — skip recursion tracking overhead
-        if let Some(result) = self.evaluate_leaf(node, data) {
-            return result;
+        // A leaf still consumes one level of an explicit depth budget.
+        if !self.options.tracks_depth() {
+            if let Some(result) = self.evaluate_leaf(node, data) {
+                return result;
+            }
         }
 
         // A request to keep tuple streams reaches only a tail path: jsonata-js
@@ -5864,14 +5880,7 @@ impl Evaluator {
             AstNode::String(s) => Ok(JValue::string(s.clone())),
 
             // Bare Name outside a Path: field access on the current data.
-            // `evaluate_leaf` already intercepts the Object/LazyPyDict cases,
-            // so only array and scalar data reach here — and no expression in
-            // the reference suite, the differential corpus, or the Python
-            // suite does even that (verified by instrumentation). Delegate to
-            // `compiled_field_step`, the semantics owner for a single field
-            // step, instead of keeping a private copy that had drifted (it
-            // kept nulls, never flattened nested arrays, and knew nothing of
-            // tuples or lazy dicts).
+            // With depth tracking, even simple field reads enter this match.
             AstNode::Name(field_name) => compiled_field_step(field_name, data, &self.options),
 
             AstNode::Number(n) => {
@@ -6398,21 +6407,13 @@ impl Evaluator {
         elements: &[AstNode],
         data: &JValue,
     ) -> Result<JArray, EvaluatorError> {
-        let mut items = Vec::with_capacity(elements.len());
+        let cap = self.options.max_sequence_length.unwrap_or(elements.len());
+        let mut items = Vec::with_capacity(elements.len().min(cap));
         let mut flat = true;
         for element in elements {
             let value = self.evaluate_internal(element, data)?;
-            match value {
-                JValue::Undefined => {}
-                JValue::Array(arr) if !is_array_constructor(element) => {
-                    flat &= arr.is_flat();
-                    items.extend(arr.iter().cloned())
-                }
-                other => {
-                    flat &= !flattens_in_step(&other);
-                    items.push(other)
-                }
-            }
+            let nested = is_array_constructor(element);
+            flat &= append_array_element(&mut items, value, nested, &self.options)?;
         }
         Ok(JArray::new_flat(items, flat))
     }
@@ -11485,6 +11486,9 @@ impl Evaluator {
         node: &AstNode,
         allowed_vars: Option<&[&str]>,
     ) -> Option<CompiledExpr> {
+        if self.options.tracks_depth() {
+            return None;
+        }
         let compiled = match allowed_vars {
             Some(vars) => try_compile_expr_with_allowed_vars(node, vars)?,
             None => try_compile_expr(node)?,
@@ -11503,6 +11507,9 @@ impl Evaluator {
     /// runs (one call of a function may bind `$string`, the next not), so
     /// that is checked on every use, as `compile_in_scope` does.
     fn cached_step_body(&mut self, step: &PathStep) -> Option<Rc<CompiledBody>> {
+        if self.options.tracks_depth() {
+            return None;
+        }
         let body = match &step.node {
             AstNode::Object(_) => &step.node,
             AstNode::FunctionApplication(expr) => &**expr,
@@ -11520,6 +11527,9 @@ impl Evaluator {
     /// defined -- by what it captured, its own name, or a binding made since
     /// in its defining scope -- as its body would resolve it.
     fn usable_compiled_body<'a>(&self, stored: &'a StoredLambda) -> Option<&'a CompiledExpr> {
+        if self.options.tracks_depth() {
+            return None;
+        }
         let body = stored.compiled_body.as_ref()?;
         let unshadowed = body.builtins.iter().all(|&name| {
             if stored.self_name.as_deref() == Some(name) {
