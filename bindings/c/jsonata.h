@@ -142,7 +142,7 @@ char *jsonata_last_error_message(void);
  */
 char *jsonata_last_error_code(void);
 
-/* The jsonata-core version, e.g. "2.2.4". Static string — do NOT free. */
+/* The jsonata-core version, e.g. "2.3.4". Static string — do NOT free. */
 const char *jsonata_version(void);
 
 #ifdef __cplusplus

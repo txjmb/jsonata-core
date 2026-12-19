@@ -26,6 +26,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::rc::Rc;
 
 use crate::evaluator::{self, EvaluatorOptions};
 use crate::value::JValue;
@@ -62,9 +63,7 @@ pub type JsonataHostFn = unsafe extern "C" fn(*mut c_void, *const c_char) -> *co
 /// A registered C host function stored on the expression.
 struct CHostFnReg {
     name: String,
-    func: JsonataHostFn,
-    user_data: *mut c_void,
-    is_override: bool,
+    hf: Rc<dyn evaluator::HostFn>,
 }
 
 /// Bridges a C function pointer to the core [`evaluator::HostFn`] trait: it
@@ -73,6 +72,25 @@ struct CHostFnReg {
 struct CHostFn {
     func: JsonataHostFn,
     user_data: *mut c_void,
+}
+
+/// RAII guard that saves and restores thread-local `LAST_ERROR` around a C host
+/// function callback, so a callback that re-entrantly invokes `jsonata_*` APIs
+/// on the same thread cannot overwrite the outer call's error slot.
+struct LastErrorGuard(Option<CString>);
+
+impl LastErrorGuard {
+    fn save() -> Self {
+        let prev = LAST_ERROR.with(|e| e.borrow_mut().take());
+        Self(prev)
+    }
+}
+
+impl Drop for LastErrorGuard {
+    fn drop(&mut self) {
+        let prev = self.0.take();
+        LAST_ERROR.with(|e| *e.borrow_mut() = prev);
+    }
 }
 
 impl evaluator::HostFn for CHostFn {
@@ -88,10 +106,16 @@ impl evaluator::HostFn for CHostFn {
         let args_c = CString::new(args_json)
             .map_err(|_| err("host function arguments contained interior NUL".to_string()))?;
 
-        // SAFETY: `func`/`user_data` came from `jsonata_register_fn`; the caller
-        // guarantees the pointer stays valid for the expression's lifetime. The
-        // returned pointer is borrowed (copied below), never freed by us.
-        let ret = unsafe { (self.func)(self.user_data, args_c.as_ptr()) };
+        // Save/restore LAST_ERROR across the user callback so re-entrant C API
+        // calls on the same thread cannot clobber the outer evaluation's slot.
+        let ret = {
+            let _error_guard = LastErrorGuard::save();
+            // SAFETY: `func`/`user_data` came from `jsonata_register_fn`; the
+            // caller guarantees the pointer stays valid for the expression's
+            // lifetime. The returned pointer is borrowed (copied below), never
+            // freed by us.
+            unsafe { (self.func)(self.user_data, args_c.as_ptr()) }
+        };
         if ret.is_null() {
             return Err(err("host function returned an error (NULL)".to_string()));
         }
@@ -197,22 +221,24 @@ pub unsafe extern "C" fn jsonata_bind_var(
             return -1;
         }
     };
-    let value = match JValue::from_json_str(json) {
-        Ok(v) => v,
-        Err(e) => {
-            set_error(format!("invalid JSON for variable ${}: {}", name, e));
-            return -1;
+    guard(-1, || {
+        let value = match JValue::from_json_str(json) {
+            Ok(v) => v,
+            Err(e) => {
+                set_error(format!("invalid JSON for variable ${}: {}", name, e));
+                return -1;
+            }
+        };
+        let expr = &mut *expr;
+        let name = name.strip_prefix('$').unwrap_or(name).to_string();
+        if let Some(slot) = expr.bindings.iter_mut().find(|(n, _)| *n == name) {
+            slot.1 = value;
+        } else {
+            expr.bindings.push((name, value));
         }
-    };
-    let expr = &mut *expr;
-    let name = name.strip_prefix('$').unwrap_or(name).to_string();
-    if let Some(slot) = expr.bindings.iter_mut().find(|(n, _)| *n == name) {
-        slot.1 = value;
-    } else {
-        expr.bindings.push((name, value));
-    }
-    clear_error();
-    0
+        clear_error();
+        0
+    })
 }
 
 /// Register a host function callable from the expression as `$name(...)`.
@@ -286,17 +312,9 @@ unsafe fn register_host_fn(
     let name = name.strip_prefix('$').unwrap_or(name).to_string();
 
     guard(-1, || {
-        // Validate the collision/override rules now (fail at register-time, not
-        // evaluate-time) by exercising the same core registration on a
-        // throwaway evaluator.
-        let mut probe = evaluator::Evaluator::new();
-        let probed = CHostFn { func, user_data };
-        let res = if is_override {
-            probe.register_fn_override(name.clone(), probed)
-        } else {
-            probe.register_fn(name.clone(), probed)
-        };
-        if let Err(e) = res {
+        // Validate the collision/override rules directly against the static
+        // built-in tables (fail at register-time without allocating an Evaluator).
+        if let Err(e) = evaluator::validate_host_fn_name(&name, is_override) {
             set_error(e.message().to_string());
             return -1;
         }
@@ -305,9 +323,7 @@ unsafe fn register_host_fn(
         expr.host_fns.retain(|r| r.name != name);
         expr.host_fns.push(CHostFnReg {
             name,
-            func,
-            user_data,
-            is_override,
+            hf: Rc::new(CHostFn { func, user_data }),
         });
         clear_error();
         0
@@ -360,19 +376,7 @@ pub unsafe extern "C" fn jsonata_evaluate(
             }
             let mut ev = evaluator::Evaluator::with_options(context, expr.options.clone());
             for reg in &expr.host_fns {
-                let hf = CHostFn {
-                    func: reg.func,
-                    user_data: reg.user_data,
-                };
-                let res = if reg.is_override {
-                    ev.register_fn_override(reg.name.clone(), hf)
-                } else {
-                    ev.register_fn(reg.name.clone(), hf)
-                };
-                if let Err(e) = res {
-                    set_error(e.message().to_string());
-                    return std::ptr::null_mut();
-                }
+                ev.register_fn_rc(reg.name.clone(), Rc::clone(&reg.hf));
             }
             ev.evaluate(&expr.ast, &data)
         };
@@ -409,7 +413,9 @@ pub unsafe extern "C" fn jsonata_evaluate(
 #[no_mangle]
 pub unsafe extern "C" fn jsonata_free_expr(expr: *mut JsonataExpr) {
     if !expr.is_null() {
-        drop(Box::from_raw(expr));
+        guard((), || {
+            drop(Box::from_raw(expr));
+        });
     }
 }
 
@@ -418,7 +424,9 @@ pub unsafe extern "C" fn jsonata_free_expr(expr: *mut JsonataExpr) {
 #[no_mangle]
 pub unsafe extern "C" fn jsonata_free_string(s: *mut c_char) {
     if !s.is_null() {
-        drop(CString::from_raw(s));
+        guard((), || {
+            drop(CString::from_raw(s));
+        });
     }
 }
 
@@ -426,9 +434,11 @@ pub unsafe extern "C" fn jsonata_free_string(s: *mut c_char) {
 /// `jsonata_free_string`), or NULL if the slot is empty.
 #[no_mangle]
 pub extern "C" fn jsonata_last_error_message() -> *mut c_char {
-    LAST_ERROR.with(|e| match &*e.borrow() {
-        Some(c) => c.clone().into_raw(),
-        None => std::ptr::null_mut(),
+    guard(std::ptr::null_mut(), || {
+        LAST_ERROR.with(|e| match &*e.borrow() {
+            Some(c) => c.clone().into_raw(),
+            None => std::ptr::null_mut(),
+        })
     })
 }
 
@@ -443,16 +453,20 @@ pub extern "C" fn jsonata_last_error_message() -> *mut c_char {
 /// positions.
 #[no_mangle]
 pub extern "C" fn jsonata_last_error_code() -> *mut c_char {
-    LAST_ERROR.with(|e| {
-        let borrow = e.borrow();
-        let Some(c) = &*borrow else {
-            return std::ptr::null_mut();
-        };
-        let msg = c.to_string_lossy();
-        match extract_error_code(&msg) {
-            Some(code) => CString::new(code).unwrap().into_raw(),
-            None => std::ptr::null_mut(),
-        }
+    guard(std::ptr::null_mut(), || {
+        LAST_ERROR.with(|e| {
+            let borrow = e.borrow();
+            let Some(c) = &*borrow else {
+                return std::ptr::null_mut();
+            };
+            let msg = c.to_string_lossy();
+            match extract_error_code(&msg) {
+                Some(code) => CString::new(code)
+                    .map(CString::into_raw)
+                    .unwrap_or(std::ptr::null_mut()),
+                None => std::ptr::null_mut(),
+            }
+        })
     })
 }
 
@@ -486,15 +500,19 @@ pub unsafe extern "C" fn jsonata_set_limits(
         set_error("jsonata_set_limits: NULL expression handle".to_string());
         return -1;
     }
-    let expr = &mut *expr;
-    expr.options = EvaluatorOptions {
-        timeout_ms: (timeout_ms > 0).then_some(timeout_ms),
-        max_stack_depth: (max_stack_depth > 0).then_some(max_stack_depth as usize),
-        max_sequence_length: (max_sequence_length > 0).then_some(max_sequence_length as usize),
-        cancel: None,
-    };
-    clear_error();
-    0
+    guard(-1, || {
+        let expr = &mut *expr;
+        expr.options = EvaluatorOptions {
+            timeout_ms: (timeout_ms > 0).then_some(timeout_ms),
+            max_stack_depth: (max_stack_depth > 0)
+                .then(|| usize::try_from(max_stack_depth).unwrap_or(usize::MAX)),
+            max_sequence_length: (max_sequence_length > 0)
+                .then(|| usize::try_from(max_sequence_length).unwrap_or(usize::MAX)),
+            cancel: None,
+        };
+        clear_error();
+        0
+    })
 }
 
 #[no_mangle]
@@ -931,6 +949,50 @@ mod tests {
             let r2 = jsonata_evaluate(h, cd.as_ptr());
             assert!(!r2.is_null());
             jsonata_free_string(r2);
+            // Very large u64 limits (e.g. > u32::MAX) must not truncate to 0.
+            assert_eq!(jsonata_set_limits(h, 0, 1u64 << 32, 1u64 << 32), 0);
+            let r3 = jsonata_evaluate(h, cd.as_ptr());
+            assert!(!r3.is_null());
+            jsonata_free_string(r3);
+            jsonata_free_expr(h);
+        }
+    }
+
+    unsafe extern "C" fn reentrant_error_cb(
+        _ud: *mut c_void,
+        _args: *const c_char,
+    ) -> *const c_char {
+        // Trigger an inner C API error on the same thread; must not clobber outer LAST_ERROR.
+        let bad = CString::new("a.b[").unwrap();
+        let h = jsonata_compile(bad.as_ptr());
+        assert!(h.is_null());
+        store_result("99".to_string())
+    }
+
+    #[test]
+    fn reentrant_host_callback_preserves_outer_last_error() {
+        unsafe {
+            // Seed LAST_ERROR with a known outer error before invoking a callback
+            // that triggers an inner compile error and then fails with NULL.
+            let ce = CString::new("$reenter()").unwrap();
+            let h = jsonata_compile(ce.as_ptr());
+            assert!(!h.is_null());
+            let name = CString::new("reenter").unwrap();
+            assert_eq!(
+                jsonata_register_fn(
+                    h,
+                    name.as_ptr(),
+                    Some(reentrant_error_cb),
+                    std::ptr::null_mut()
+                ),
+                0
+            );
+            let cd = CString::new("{}").unwrap();
+            let r = jsonata_evaluate(h, cd.as_ptr());
+            assert!(!r.is_null());
+            assert_eq!(CStr::from_ptr(r).to_str().unwrap(), "99");
+            assert_eq!(last_error(), None);
+            jsonata_free_string(r);
             jsonata_free_expr(h);
         }
     }
