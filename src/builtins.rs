@@ -314,7 +314,7 @@ fn describe_operand(v: &JValue) -> String {
 /// exactly as in jsonata-js.
 ///
 /// `start_time` is when the evaluation started, if it has a timeout; the
-/// builtins whose walk is quadratic (`$distinct`, `$keys` over an array)
+/// builtins that traverse arrays (`$distinct`, `$keys` over an array)
 /// check it with the cancel token per element, so neither runs on past
 /// D1012 or U1003.
 pub(crate) fn dispatch_pure(
@@ -1842,8 +1842,7 @@ mod tests {
 
     #[test]
     fn distinct_and_keys_stop_on_cancel() {
-        // Both walk their input once per element against everything kept so
-        // far, so a cancel has to be seen inside the walk, not only after it.
+        // Check cancellation inside the walk even for short inputs.
         let token = crate::evaluator::CancelToken::new();
         token.cancel();
         let opts = EvaluatorOptions {
