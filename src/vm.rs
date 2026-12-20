@@ -9,8 +9,8 @@
 //! `CompiledExpr` tree.  Running a program involves the `Vm` struct which walks
 //! the flat `instrs` vector sequentially, using a small operand stack.
 //!
-//! Why a flat bytecode vs the tree-based `CompiledExpr`?
-//! - `Vec<Instr>` is one contiguous allocation; pointer-based trees cause cache misses
+//! Why flat bytecode vs the tree-based `CompiledExpr`?
+//! - The instruction slice is one contiguous allocation; pointer-based trees cause cache misses
 //!   every time we recurse into a `Box<CompiledExpr>`.
 //! - An iterative `match instrs[ip]` loop is branch-predictor-friendly.
 //! - Inline shape caches (per-`GetField` `Cell`) amortise IndexMap hash lookups to O(1)
@@ -46,19 +46,13 @@ pub(crate) enum Instr {
     /// Uses the inline shape cache at `shape_cache[ip]`.
     GetField(u16),
     /// Like `GetField` but operates directly on the context (`$`), skipping a push.
-    /// Peephole target for `PushData; GetField(x)`: the first step of a bare
-    /// `x...` path, which treats the top-level array input as one item.
+    /// The first step of a bare path treats a top-level array as one item.
     GetDataField(u16),
     /// The first step of a `$.x...` path: `x` of each item of an array
     /// context, the top-level one included.
     GetDataItemsField(u16),
     /// Push the variable `string_pool[idx]` from the `vars` map.
     GetVar(u16),
-    /// Shorthand for `GetVar(v); GetField(f)` — common `$var.field` pattern.
-    GetVarField {
-        var_idx: u16,
-        field_idx: u16,
-    },
 
     // ── Arithmetic ───────────────────────────────────────────────────────
     Add,
@@ -140,12 +134,12 @@ pub(crate) enum Instr {
 /// Produced by `BytecodeCompiler::compile` and evaluated by `Vm::run`.
 #[derive(Debug, Clone)]
 pub(crate) struct BytecodeProgram {
-    pub instrs: Vec<Instr>,
+    pub instrs: Box<[Instr]>,
     /// Constant value pool (string literals, numbers, booleans, null).
     pub const_pool: Vec<JValue>,
     /// String interning pool (field names, variable names, builtin names).
     pub string_pool: Vec<String>,
-    /// Per-`GetField`/`GetDataField`/`GetVarField`/`FilterByBytecode` inline
+    /// Per-`GetField`/`GetDataField`/`FilterByBytecode` inline
     /// shape cache. One slot per instruction (indexed by `ip`); `None` =
     /// cold/polymorphic. `Cell` makes `BytecodeProgram: !Sync` so single-thread
     /// interior mutability needs no lock.
@@ -313,22 +307,6 @@ fn run_inner(
                 }
                 .unwrap_or(JValue::Undefined);
                 stack.push(v);
-                ip += 1;
-            }
-            Instr::GetVarField { var_idx, field_idx } => {
-                let var_name = &string_pool[*var_idx as usize];
-                let obj = match vars {
-                    Some(m) => m.get(var_name.as_str()).copied(),
-                    None => None,
-                };
-                let field = &string_pool[*field_idx as usize];
-                let out = match obj {
-                    Some(val) => {
-                        get_field_cached(val, field, &shape_cache[ip], options, start_time, true)?
-                    }
-                    None => JValue::Undefined,
-                };
-                stack.push(out);
                 ip += 1;
             }
 
@@ -919,6 +897,35 @@ mod tests {
     use crate::compiler::BytecodeCompiler;
     use crate::evaluator::try_compile_expr;
     use crate::parser::parse;
+
+    #[test]
+    fn field_paths_use_final_jump_targets() {
+        let ast = parse("flag ? user.name : $.fallback").unwrap();
+        let prog = BytecodeCompiler::compile(&try_compile_expr(&ast).unwrap()).unwrap();
+        assert!(matches!(
+            prog.instrs.as_ref(),
+            [
+                Instr::GetDataField(_),
+                Instr::JumpIfFalsy(3),
+                Instr::GetDataField(_),
+                Instr::GetField(_),
+                Instr::Jump(1),
+                Instr::GetDataItemsField(_),
+                Instr::Return
+            ]
+        ));
+        assert_eq!(prog.shape_cache.len(), prog.instrs.len());
+        for (flag, expected) in [(true, "Ada"), (false, "B")] {
+            let data = serde_json::json!({
+                "flag": flag, "user": {"name": "Ada"}, "fallback": "B"
+            })
+            .into();
+            let actual = Vm::with_options(&prog, EvaluatorOptions::default())
+                .run(&data, None)
+                .unwrap();
+            assert_eq!(actual, JValue::string(expected));
+        }
+    }
 
     #[test]
     fn projection_distinguishes_step_arrays_from_lookup_arrays() {
