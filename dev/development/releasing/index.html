@@ -1947,6 +1947,9 @@ revision with the same inputs and dry run disabled.</p>
    during the build, the push fails without creating the tag. Both registries wait
    for this step. The GitHub Release requires both publishers to succeed.</li>
 </ol>
+<p>All release builds, wheel tests and backfills use GitHub-hosted runners.
+If a hosted macOS runner is unavailable, retry the failed jobs when capacity
+returns. Keep the persistent Mac Mini dedicated to benchmarks.</p>
 <h2 id="recover-a-partial-release">Recover a partial release<a class="headerlink" href="#recover-a-partial-release" title="Permanent link">&para;</a></h2>
 <p>Use <strong>Re-run failed jobs</strong> on the original workflow run while its artifacts are
 available. This keeps the original candidate and CI evidence. Registry uploads
@@ -1958,12 +1961,10 @@ that branch, wait for success, then dispatch the same version. If the tag points
 elsewhere, stop and reconcile the release history. Never move a published tag.</p>
 <h2 id="after-publication">After publication<a class="headerlink" href="#after-publication" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Runs the performance benchmark suite on the self-hosted Mac Mini runner</strong> (not a GitHub-hosted
-  runner — single-sample wall-clock benchmarks on shared/virtualized cloud runners are dominated
-  by noise, confirmed empirically: identical code measured twice swung -66% to +120%), records the
-  results to the <code>benchmark-data</code> branch under <code>results/macos-arm64/</code>, regenerates
-  <code>docs/performance.md</code> from this release's numbers and commits it to <code>main</code>, and opens an issue
-  if any benchmark regressed more than 10% versus the previous release.</li>
+<li>The Mac Mini measures release performance with read-only repository access.
+  A GitHub-hosted job downloads its JSON results, saves the baseline under
+  <code>results/macos-arm64/</code> on <code>benchmark-data</code>, updates the performance page and
+  README chart on <code>main</code>, and opens an issue for regressions above 10%.</li>
 <li>This runner needs Node.js manually provisioned once (<code>scripts/setup-macos-benchmark-runner.sh</code>,
     run directly on the runner host, not in CI) — everything else (Python via <code>uv</code>, the Rust
     toolchain) is installed fresh by the workflow's own GitHub Actions on every run. See that
