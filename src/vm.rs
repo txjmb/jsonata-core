@@ -637,6 +637,9 @@ fn run_inner(
                                 start_time,
                                 false,
                             )?;
+                            if value.is_undefined() {
+                                return Ok(JValue::Undefined);
+                            }
                             filter_one(value, &mut sub_stack)
                         })?
                     } else {
@@ -682,8 +685,51 @@ fn run_inner(
 // Helpers
 // ---------------------------------------------------------------------------
 
+#[inline(always)]
+fn push_projected_unbounded(
+    results: &mut Vec<JValue>,
+    flat: &mut bool,
+    per_item: bool,
+    value: JValue,
+) {
+    match value {
+        JValue::Array(inner) if !(per_item && inner.cons) => {
+            *flat = false;
+            results.extend(inner.iter().cloned());
+        }
+        other => results.push(other),
+    }
+}
+
+#[inline(always)]
+fn push_projected_bounded(
+    results: &mut Vec<JValue>,
+    flat: &mut bool,
+    length: &mut usize,
+    limit: usize,
+    per_item: bool,
+    value: JValue,
+) {
+    match value {
+        JValue::Array(inner) if !(per_item && inner.cons) => {
+            *length = length.saturating_add(inner.len());
+            if *length <= limit {
+                *flat = false;
+                results.extend(inner.iter().cloned());
+            }
+        }
+        other => {
+            *length = length.saturating_add(1);
+            if *length <= limit {
+                results.push(other);
+            }
+        }
+    }
+}
+
 /// Collect a field step directly into its output. If a plain array is
 /// the only defined field, a per-item step returns it unchanged.
+#[inline]
 fn project_items(
     items: &[JValue],
     per_item: bool,
@@ -691,54 +737,109 @@ fn project_items(
     start_time: Option<std::time::Instant>,
     mut project: impl FnMut(&JValue) -> Result<JValue, EvaluatorError>,
 ) -> Result<JValue, EvaluatorError> {
-    let limit = options.max_sequence_length.unwrap_or(usize::MAX);
-    let mut results = Vec::new();
-    let mut flat = true;
-    let mut pending = None;
-    let mut first = true;
-    let mut length = 0usize;
+    let check_timeout = options.cancel.is_some() || start_time.is_some();
+    let mut iter = items.iter();
 
-    // Retain only values that fit. Defer D2015 until all lookups have
-    // run so a later conversion or predicate error still takes priority.
-    let mut append = |results: &mut Vec<JValue>, value| match value {
-        JValue::Array(inner) if !(per_item && inner.cons) => {
-            length = length.saturating_add(inner.len());
-            if length <= limit {
-                flat = false;
-                results.extend(inner.iter().cloned());
-            }
+    // 1. Find the first defined projection without allocating.
+    let first_val = loop {
+        let Some(item) = iter.next() else {
+            return Ok(JValue::Undefined);
+        };
+        if check_timeout {
+            check_loop_timeout(options, start_time)?;
         }
-        other => {
-            length = length.saturating_add(1);
-            if length <= limit {
-                results.push(other);
-            }
+        let value = project(item)?;
+        if !value.is_undefined() {
+            break value;
         }
     };
 
-    for item in items {
-        check_loop_timeout(options, start_time)?;
-        let value = project(item)?;
-        if value.is_undefined() {
-            continue;
-        }
-        if first {
-            first = false;
-            if per_item && matches!(&value, JValue::Array(a) if !a.sequence) {
-                pending = Some(value);
-                continue;
+    // 2. If `per_item` and the first defined value is a plain (non-sequence)
+    //    array, wait for a second defined value before committing to flattening;
+    //    if no other item defines the field, return that plain array unchanged.
+    let second_val = if per_item && matches!(&first_val, JValue::Array(a) if !a.sequence) {
+        loop {
+            let Some(item) = iter.next() else {
+                if let JValue::Array(array) = first_val {
+                    check_sequence_length(array.len(), options)?;
+                    return Ok(JValue::Array(array));
+                }
+                unreachable!();
+            };
+            if check_timeout {
+                check_loop_timeout(options, start_time)?;
             }
-            results.reserve(items.len().min(limit));
-        } else if let Some(array) = pending.take() {
-            append(&mut results, array);
+            let value = project(item)?;
+            if !value.is_undefined() {
+                break Some(value);
+            }
         }
-        append(&mut results, value);
+    } else {
+        None
+    };
+
+    // Grow `results` naturally rather than reserving `items.len()` on the first
+    // hit so sparse projections (e.g. 1% present) don't allocate an input-sized
+    // buffer.
+    let mut results = Vec::new();
+    let mut flat = true;
+
+    // 3. Steady-state loop (no `first` or `pending` branches).
+    if let Some(limit) = options.max_sequence_length {
+        // Retain only values that fit. Defer D2015 until all lookups have
+        // run so a later conversion or predicate error still takes priority.
+        let mut length = 0usize;
+        push_projected_bounded(
+            &mut results,
+            &mut flat,
+            &mut length,
+            limit,
+            per_item,
+            first_val,
+        );
+        if let Some(second) = second_val {
+            push_projected_bounded(
+                &mut results,
+                &mut flat,
+                &mut length,
+                limit,
+                per_item,
+                second,
+            );
+        }
+        for item in iter {
+            if check_timeout {
+                check_loop_timeout(options, start_time)?;
+            }
+            let value = project(item)?;
+            if !value.is_undefined() {
+                push_projected_bounded(
+                    &mut results,
+                    &mut flat,
+                    &mut length,
+                    limit,
+                    per_item,
+                    value,
+                );
+            }
+        }
+        check_sequence_length(length, options)?;
+    } else {
+        push_projected_unbounded(&mut results, &mut flat, per_item, first_val);
+        if let Some(second) = second_val {
+            push_projected_unbounded(&mut results, &mut flat, per_item, second);
+        }
+        for item in iter {
+            if check_timeout {
+                check_loop_timeout(options, start_time)?;
+            }
+            let value = project(item)?;
+            if !value.is_undefined() {
+                push_projected_unbounded(&mut results, &mut flat, per_item, value);
+            }
+        }
     }
-    if let Some(JValue::Array(array)) = pending {
-        check_sequence_length(array.len(), options)?;
-        return Ok(JValue::Array(array));
-    }
-    check_sequence_length(length, options)?;
+
     Ok(match results.len() {
         0 => JValue::Undefined,
         1 => results.pop().unwrap(),
