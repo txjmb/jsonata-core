@@ -207,6 +207,7 @@ def run_child(iterations_scale: float) -> None:
     source = "active ? 1 : (" + " + ".join(["price"] * 32) + ")"
     data = {"active": True}
     n = max(1, int(5000 * iterations_scale))
+
     # Bytecode is built lazily. Include parsing and the first evaluation
     # here, then time the same expression with cached bytecode below.
     def first_call(value):
