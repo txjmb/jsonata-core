@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MSRV updated to Rust 1.88** for all feature configurations to
   match current dependency requirements (`simd-json`, `pyo3`, `rand`, `clap`, `thiserror`, `fancy-regex`).
 - **Performance improvements**:
+  - Borrow callback arguments in compiled `$map`, `$filter` and `$reduce` calls to avoid allocating variable maps.
   - Validate and aggregate numeric arrays in one pass for `$sum`, `$min`, `$max` and `$average`.
   - Index scalar `$distinct` inputs by value while preserving first-seen order and deep object comparison.
   - Reuse each binding's buffer when reducing grouped tuples to avoid repeatedly copying earlier rows.
@@ -33,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `$filter` and `$reduce` now treat a `null` input as a one-item array, as
+  jsonata-js does: `$filter(null, function($x){true})` is `null` and
+  `$reduce(null, $f, init)` calls `$f`. `$reduce` of an empty array with no
+  initial value is now undefined instead of `null`.
 - Release dry runs now leave remote branches and tags untouched. Both package
   registries wait for passing CI, wheel tests, CLI and source builds, release
   notes and Cargo package verification.
