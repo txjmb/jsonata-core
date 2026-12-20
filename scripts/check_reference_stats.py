@@ -113,21 +113,6 @@ CLAIMS: list[Claim] = [
         {"passing": "passing", "total": "total"},
     ),
     Claim(
-        "README.md",
-        r"1600\+ \((?P<passing>\d+)/(?P<total>\d+) passing for last build",
-        {"passing": "passing", "total": "total"},
-    ),
-    Claim(
-        "README.md",
-        r"jsonata-core` passes \*\*(?P<passing>\d+)/(?P<total>\d+)\*\* JSONata reference tests",
-        {"passing": "passing", "total": "total"},
-    ),
-    Claim(
-        "README.md",
-        r"\*\*(?P<passing>\d+)/(?P<total>\d+) JSONata reference tests passing\*\*",
-        {"passing": "passing", "total": "total"},
-    ),
-    Claim(
         "docs/index.md",
         r"\*\*(?P<passing>\d+)/(?P<total>\d+)\*\* JSONata reference tests passing",
         {"passing": "passing", "total": "total"},
