@@ -3,9 +3,8 @@
 //! Consumed via `expression::run_compiled` (the Rust `Expression` API, the
 //! Python wheel, and the C ABI) and by the `_bench` facade — see `vm.rs`.
 //!
-//! The compiler does a single recursive traversal of the `CompiledExpr` tree,
-//! emitting `Instr` values into a flat `Vec`.  After emission, a lightweight
-//! peephole pass simplifies common instruction sequences.
+//! Emit final instructions directly so jump offsets and shape-cache slots
+//! use the same instruction positions throughout compilation.
 
 use crate::evaluator::{CompiledArithOp, CompiledCmp, CompiledExpr};
 use crate::value::JValue;
@@ -165,16 +164,12 @@ impl BytecodeCompiler {
                 }
             }
             CompiledExpr::FieldLookup(field) => {
-                // Peephole opportunity: `PushData; GetField` → `GetDataField`
-                // We emit `PushData` then `GetField`; the peephole pass folds them.
-                self.emit(Instr::PushData);
                 let fidx = self.intern_str(field)?;
-                self.emit(Instr::GetField(fidx));
+                self.emit(Instr::GetDataField(fidx));
             }
             CompiledExpr::NestedFieldLookup(outer, inner) => {
-                self.emit(Instr::PushData);
                 let oidx = self.intern_str(outer)?;
-                self.emit(Instr::GetField(oidx));
+                self.emit(Instr::GetDataField(oidx));
                 let iidx = self.intern_str(inner)?;
                 self.emit(Instr::GetField(iidx));
             }
@@ -184,17 +179,14 @@ impl BytecodeCompiler {
                     return Some(());
                 }
                 if steps.iter().all(|s| s.filter.is_none()) {
-                    // Inline the chain. A bare `a.b` starts with `PushData`,
-                    // which the peephole folds into `GetDataField`; `$.a.b`
-                    // starts with `GetDataItemsField`, which maps over the
-                    // items of an array input, the top-level one included.
+                    // A bare path treats an outer array as one input.
+                    // An explicit `$` starts by mapping over its items.
                     let first = self.intern_str(&steps[0].field)?;
-                    if *from_dollar {
-                        self.emit(Instr::GetDataItemsField(first));
+                    self.emit(if *from_dollar {
+                        Instr::GetDataItemsField(first)
                     } else {
-                        self.emit(Instr::PushData);
-                        self.emit(Instr::GetField(first));
-                    }
+                        Instr::GetDataField(first)
+                    });
                     for step in &steps[1..] {
                         let fidx = self.intern_str(&step.field)?;
                         self.emit(Instr::GetField(fidx));
@@ -390,8 +382,7 @@ impl BytecodeCompiler {
                     body.compile_expr(val_expr)?;
                 }
                 body.emit(Instr::MakeObject(count));
-                body.emit(Instr::Return);
-                let sidx = self.add_sub_program(body.finish()?)?;
+                let sidx = self.add_sub_program(body.finish())?;
                 self.emit(Instr::ConstructObject(sidx));
             }
 
@@ -448,134 +439,18 @@ impl BytecodeCompiler {
     pub(crate) fn compile(expr: &CompiledExpr) -> Option<BytecodeProgram> {
         let mut c = BytecodeCompiler::new();
         c.compile_expr(expr)?;
-        c.emit(Instr::Return);
-        c.finish()
+        Some(c.finish())
     }
 
-    /// The program compiled so far, peephole-optimized.
-    fn finish(self) -> Option<BytecodeProgram> {
-        peephole(
-            self.instrs,
-            self.const_pool,
-            self.string_pool,
-            self.fallback_exprs,
-            self.sub_programs,
-        )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Peephole optimizations
-// ---------------------------------------------------------------------------
-
-/// Single-pass peephole optimizer producing a `BytecodeProgram`.
-///
-/// Rules applied (only semantics-preserving local rewrites):
-/// - `PushData; GetField(x)` → `GetDataField(x)`
-/// - `GetVar(v); GetField(f)` → `GetVarField { v, f }`
-/// - `Jump(0)` → remove (no-op unconditional jump)
-fn peephole(
-    instrs: Vec<Instr>,
-    const_pool: Vec<JValue>,
-    string_pool: Vec<String>,
-    fallback_exprs: Vec<CompiledExpr>,
-    sub_programs: Vec<BytecodeProgram>,
-) -> Option<BytecodeProgram> {
-    let n = instrs.len();
-    let mut out: Vec<Instr> = Vec::with_capacity(n);
-
-    // First pass: build remap[old_ip] → new_ip for jump-target patching.
-    // For each peephole rule that folds/removes instructions, both consumed
-    // instructions must map to the same new_ip in the output.
-    let mut remap = vec![0usize; n + 1];
-    {
-        let mut new_ip = 0usize;
-        let mut i = 0usize;
-        while i < n {
-            match (&instrs[i], instrs.get(i + 1)) {
-                // PushData + GetField → GetDataField (2 old instrs → 1 new)
-                (Instr::PushData, Some(Instr::GetField(_))) => {
-                    remap[i] = new_ip;
-                    remap[i + 1] = new_ip; // GetField also maps to GetDataField's slot
-                    new_ip += 1;
-                    i += 2;
-                }
-                // GetVar + GetField → GetVarField (2 old instrs → 1 new)
-                (Instr::GetVar(_), Some(Instr::GetField(_))) => {
-                    remap[i] = new_ip;
-                    remap[i + 1] = new_ip;
-                    new_ip += 1;
-                    i += 2;
-                }
-                // No-op unconditional jump (single instr removed).
-                // Note: JumpIfFalsy(0) and JumpIfTruthy(0) pop TOS and validate
-                // compiled_boolean, so they are NOT no-ops.
-                (Instr::Jump(0), _) => {
-                    remap[i] = new_ip;
-                    // new_ip NOT incremented
-                    i += 1;
-                }
-                _ => {
-                    remap[i] = new_ip;
-                    new_ip += 1;
-                    i += 1;
-                }
-            }
+    fn finish(mut self) -> BytecodeProgram {
+        self.emit(Instr::Return);
+        BytecodeProgram {
+            shape_cache: BytecodeProgram::alloc_shape_cache(self.instrs.len()),
+            instrs: self.instrs.into_boxed_slice(),
+            const_pool: self.const_pool,
+            string_pool: self.string_pool,
+            fallback_exprs: self.fallback_exprs,
+            sub_programs: self.sub_programs,
         }
-        remap[n] = new_ip; // sentinel: one past the end
     }
-
-    // Second pass: emit transformed instructions.
-    let mut i = 0usize;
-    while i < n {
-        match (&instrs[i], instrs.get(i + 1)) {
-            // PushData + GetField → GetDataField
-            (Instr::PushData, Some(Instr::GetField(fidx))) => {
-                out.push(Instr::GetDataField(*fidx));
-                i += 2;
-                continue;
-            }
-            // GetVar + GetField → GetVarField
-            (Instr::GetVar(vidx), Some(Instr::GetField(fidx))) => {
-                out.push(Instr::GetVarField {
-                    var_idx: *vidx,
-                    field_idx: *fidx,
-                });
-                i += 2;
-                continue;
-            }
-            // No-op unconditional jump
-            (Instr::Jump(0), _) => {
-                i += 1;
-                continue;
-            }
-            _ => {}
-        }
-
-        // For jump instructions: remap the target using the remap table.
-        let remap_offset = |i: usize, off: i32, new_src: usize| -> Option<i32> {
-            let old_target = usize::try_from(i as isize + 1 + off as isize).ok()?;
-            let new_target = *remap.get(old_target.min(n))?;
-            i32::try_from(new_target as isize - new_src as isize - 1).ok()
-        };
-        let patched = match &instrs[i] {
-            Instr::Jump(off) => Instr::Jump(remap_offset(i, *off, out.len())?),
-            Instr::JumpIfFalsy(off) => Instr::JumpIfFalsy(remap_offset(i, *off, out.len())?),
-            Instr::JumpIfTruthy(off) => Instr::JumpIfTruthy(remap_offset(i, *off, out.len())?),
-            Instr::JumpIfUndef(off) => Instr::JumpIfUndef(remap_offset(i, *off, out.len())?),
-            other => other.clone(),
-        };
-        out.push(patched);
-        i += 1;
-    }
-
-    let shape_cache = BytecodeProgram::alloc_shape_cache(out.len());
-    Some(BytecodeProgram {
-        instrs: out,
-        const_pool,
-        string_pool,
-        shape_cache,
-        fallback_exprs,
-        sub_programs,
-    })
 }

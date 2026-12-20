@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MSRV updated to Rust 1.88** for all feature configurations to
   match current dependency requirements (`simd-json`, `pyo3`, `rand`, `clap`, `thiserror`, `fancy-regex`).
 - **Performance improvements**:
+  - Emit field lookups directly and skip two bytecode passes on first evaluation.
   - Compile nested inline `$map`, `$filter` and `$reduce` calls in tail position.
   - Borrow callback arguments in compiled `$map`, `$filter` and `$reduce` calls to avoid allocating variable maps.
   - Validate and aggregate numeric arrays in one pass for `$sum`, `$min`, `$max` and `$average`.
