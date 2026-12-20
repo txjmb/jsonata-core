@@ -21,13 +21,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Check library with and without default features
+      - name: Check the library and CLI across feature sets
         run: |
           set -euo pipefail
           msrv=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["rust-version"])')
           rustup toolchain install "$msrv" --profile minimal --no-self-update
           cargo +"$msrv" check --locked --lib
           cargo +"$msrv" check --locked --lib --no-default-features
+          # The python feature links libpython; the runner's python3 provides it.
+          cargo +"$msrv" check --locked --lib --all-features
+          cargo +"$msrv" check --locked --bins --features cli
 
   rust-tests:
     name: Rust Tests
