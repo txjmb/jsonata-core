@@ -217,6 +217,14 @@ Both publish to the `gh-pages` branch:
   on push to main. Add a release to the version picker in
   `playground/versions.json`.
 - Both regenerate the root `sitemap.xml` (`scripts/write_pages_sitemap.py`).
+- The Ubuntu Python 3.12 test job checks README dependency versions, runs
+  the Python quick starts (usage through the Guardrails heading), compares
+  the README CLI query to pinned jsonata-js, runs Rust examples with a main
+  function from the README and the Rust guide, and
+  builds the site without deploying it. With the extension installed, run
+  `uv run --no-sync python scripts/check_doc_examples.py` from a checkout
+  with Node.js, Cargo and the reference submodule. Run the report tests with
+  `python -m unittest discover -s benchmarks/python`.
 - Preview docs locally with `uv sync --only-group docs` and
   `uv run --no-sync mkdocs serve`. CI installs the same locked `docs` group.
 

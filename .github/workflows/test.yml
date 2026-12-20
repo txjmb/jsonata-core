@@ -99,6 +99,18 @@ jobs:
           uv pip install maturin pytest pytest-xdist
           uv run maturin develop --release
 
+      - name: Check documentation examples and build the site
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          uv run --no-sync python scripts/check_doc_examples.py
+          uv run --isolated --only-group docs --frozen mkdocs build --site-dir "$RUNNER_TEMP/docs"
+
+      - name: Test benchmark report generators
+        if: >-
+          matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' &&
+          hashFiles('benchmarks/python/test_*.py') != ''
+        run: uv run --no-sync python -m unittest discover -s benchmarks/python
+
       - name: Run Python integration tests
         shell: bash
         run: |
