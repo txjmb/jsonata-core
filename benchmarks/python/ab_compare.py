@@ -31,7 +31,7 @@ def _aggregate_cases():
     """Time preconverted arrays at each size and include conversion at 10,000."""
     import jsonatapy
 
-    for size in (10, 100, 1000, 10_000, 100_000):
+    for size in (100, 10_000):
         data = {"values": list(range(size))}
         handle = jsonatapy.JsonataData(data)
         iterations = min(5000, 500_000 // size)
@@ -149,6 +149,8 @@ def run_child(iterations_scale: float) -> None:
         n = max(1, int(iterations * iterations_scale))
         if evaluate(data) != expected:
             sys.exit(f"unexpected benchmark result for {name}")
+        for _ in range(max(1, n // 10)):
+            evaluate(data)
         out[name] = _time(evaluate, data, n)
     print(json.dumps(out))
 
