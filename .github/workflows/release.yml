@@ -82,12 +82,12 @@ jobs:
       reference: ${{ steps.prepare.outputs.reference }}
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           submodules: true
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
       - name: Validate and prepare local version commit
         id: prepare
         env:
@@ -98,7 +98,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           reference=$(jq -er .version tests/jsonata-js/package.json)
           echo "reference=$reference" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.prepare.outputs.sha != github.sha
         with:
           name: release-candidate
@@ -128,25 +128,19 @@ jobs:
           - { os: 'Linux', runner: ubuntu-latest, target: aarch64-unknown-linux-gnu, manylinux: 2_28 }
           # Windows
           - { os: 'Windows', runner: windows-latest, target: x86_64-pc-windows-msvc, manylinux: auto }
-          # macOS (self-hosted Mac Mini, native ARM64 build)
-          - { os: 'macOS', runner: [self-hosted, macOS, ARM64], target: aarch64-apple-darwin, manylinux: auto }
+          # Hosted Apple Silicon runner
+          - { os: 'macOS', runner: macos-latest, target: aarch64-apple-darwin, manylinux: auto }
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
       - uses: ./.github/actions/release-candidate
         with:
           sha: ${{ needs.update-version.outputs.sha }}
 
-      # actions/setup-python needs sudo to run its .pkg installer, and the
-      # self-hosted macOS runner has no interactive terminal for that password
-      # prompt (confirmed broken: "sudo: a terminal is required to read the
-      # password"). Use uv there instead -- it installs standalone Python
-      # builds into a user-writable directory, no sudo required. See
-      # release-macos-backfill.yml, which already uses this working pattern.
-      #
+      # Keep uv-managed interpreters for native macOS wheel builds.
       # Install every interpreter we build for. maturin-action builds natively on
       # the Windows host, so each --interpreter below must exist there; the Linux
       # builds run inside the manylinux container, which carries its own
@@ -156,7 +150,7 @@ jobs:
       # to a release that is already out.
       - name: Set up Python
         if: matrix.platform.os != 'macOS'
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: |
             3.11
@@ -167,19 +161,19 @@ jobs:
 
       - name: Install uv (macOS)
         if: matrix.platform.os == 'macOS'
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
 
       - name: Install Python versions (macOS)
         if: matrix.platform.os == 'macOS'
         run: uv python install 3.11 3.12 3.13 3.14 3.15
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.platform.target }}
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.platform.target }}
 
@@ -191,7 +185,7 @@ jobs:
 
       - name: Build wheels
         if: matrix.platform.os != 'macOS'
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
           target: ${{ matrix.platform.target }}
           args: --release --out dist --interpreter 3.11 3.12 3.13 3.14 3.15
@@ -210,7 +204,7 @@ jobs:
             "$(uv python find 3.15)"
 
       - name: Upload wheels
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wheels-${{ matrix.platform.os }}-${{ matrix.platform.target }}
           if-no-files-found: error
@@ -232,12 +226,12 @@ jobs:
           - { os: 'Linux', runner: ubuntu-latest, target: aarch64-unknown-linux-gnu }
           # Windows
           - { os: 'Windows', runner: windows-latest, target: x86_64-pc-windows-msvc }
-          # macOS (self-hosted Mac Mini, native ARM64 build)
-          - { os: 'macOS', runner: [self-hosted, macOS, ARM64], target: aarch64-apple-darwin }
+          # Hosted Apple Silicon runner
+          - { os: 'macOS', runner: macos-latest, target: aarch64-apple-darwin }
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
       - uses: ./.github/actions/release-candidate
@@ -245,12 +239,12 @@ jobs:
           sha: ${{ needs.update-version.outputs.sha }}
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.platform.target }}
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: cli-${{ matrix.platform.target }}
 
@@ -285,7 +279,7 @@ jobs:
             -DestinationPath dist-cli/jsonata-v${{ needs.update-version.outputs.version }}-${{ matrix.platform.target }}.zip
 
       - name: Upload CLI binary
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cli-${{ matrix.platform.os }}-${{ matrix.platform.target }}
           if-no-files-found: error
@@ -300,7 +294,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
       - uses: ./.github/actions/release-candidate
@@ -308,18 +302,18 @@ jobs:
           sha: ${{ needs.update-version.outputs.sha }}
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.11'
 
       - name: Build sdist
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
           command: sdist
           args: --out dist
 
       - name: Upload sdist
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sdist
           if-no-files-found: error
@@ -338,83 +332,40 @@ jobs:
         platform:
           - { os: 'ubuntu-latest', runner: ubuntu-latest }
           - { os: 'windows-latest', runner: windows-latest }
-          - { os: 'macOS', runner: [self-hosted, macOS, ARM64] }
+          - { os: 'macOS', runner: macos-latest }
         python: ['3.11', '3.12', '3.13', '3.14', '3.15']
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
       - uses: ./.github/actions/release-candidate
         with:
           sha: ${{ needs.update-version.outputs.sha }}
 
-      # Same sudo/no-terminal issue as build-wheels (see the comment there) --
-      # actions/setup-python doesn't work on the self-hosted macOS runner.
       - name: Set up Python
-        if: matrix.platform.os != 'macOS'
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python }}
 
       - name: Install UV
-        uses: astral-sh/setup-uv@v7
-
-      - name: Install Python (macOS)
-        if: matrix.platform.os == 'macOS'
-        run: |
-          uv python install ${{ matrix.python }}
-          uv venv --python ${{ matrix.python }} .venv
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
 
       - name: Download wheels
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: wheels-*
           merge-multiple: true
           path: dist
 
-      - name: Install wheel (Linux/Windows)
-        if: matrix.platform.os != 'macOS'
+      - name: Install the candidate wheel and test dependencies
         shell: bash
         run: |
-          # --reinstall (implies --refresh) forces uv to re-read this exact
-          # file instead of trusting its cache, which is keyed by filename
-          # only for --find-links sources -- see the macOS comment below,
-          # which is where this actually bit us (issue #45).
-          # --no-index: dist holds only this release's wheels, so a wheel missing
-          # for this interpreter fails here instead of quietly testing PyPI's copy.
+          # Use this build even when a cached wheel shares its filename (#45).
           uv pip install --system --reinstall --no-index --find-links dist jsonatapy
+          uv pip install --system pytest pytest-xdist
           python -c "import jsonatapy; print(f'jsonatapy {jsonatapy.__version__} installed successfully')"
-
-      - name: Install wheel (macOS)
-        if: matrix.platform.os == 'macOS'
-        shell: bash
-        run: |
-          # --reinstall is required here, not just belt-and-suspenders: uv's
-          # cache for --find-links (flat index) sources is keyed by filename
-          # alone, not content. jsonatapy-<version>-<abi>-<platform>.whl is
-          # the same filename every time this version/interpreter/platform
-          # combo is built. GitHub-hosted Linux/Windows runners get a fresh
-          # uv cache every job so this never bit them, but this self-hosted
-          # Mac Mini's ~/.cache/uv persists across every job (and any local
-          # dev/testing on the same machine) forever. Without --reinstall, a
-          # wheel rebuilt with new code silently loses to a stale
-          # same-version cache entry from an earlier build/dev session --
-          # this is exactly what caused issue #45 (verified: the built wheel
-          # was correct, `uv pip install` resolved and "installed" it in
-          # ~1ms, but the parser behaved like the pre-%/@-operator code).
-          uv pip install --reinstall --no-index --find-links dist jsonatapy
-          python -c "import jsonatapy; print(f'jsonatapy {jsonatapy.__version__} installed successfully')"
-
-      - name: Install test dependencies (Linux/Windows)
-        if: matrix.platform.os != 'macOS'
-        run: uv pip install --system pytest pytest-xdist
-
-      - name: Install test dependencies (macOS)
-        if: matrix.platform.os == 'macOS'
-        run: uv pip install pytest pytest-xdist
 
       - name: Run tests
         shell: bash
@@ -444,7 +395,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - uses: ./.github/actions/release-candidate
@@ -499,7 +450,7 @@ jobs:
           EOF
 
       - name: Upload changelog
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: changelog
           if-no-files-found: error
@@ -512,11 +463,11 @@ jobs:
     needs: [update-version, test-wheels, build-cli-binaries, build-sdist, generate-changelog]
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/release-candidate
         with:
           sha: ${{ needs.update-version.outputs.sha }}
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - run: cargo package
 
   push-release:
@@ -528,7 +479,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - uses: ./.github/actions/release-candidate
@@ -555,14 +506,14 @@ jobs:
 
     steps:
       - name: Download wheels
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: wheels-*
           merge-multiple: true
           path: dist
 
       - name: Download sdist
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sdist
           path: dist
@@ -571,7 +522,7 @@ jobs:
         run: ls -lh dist/
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
           skip-existing: true
@@ -586,16 +537,16 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.update-version.outputs.sha }}
           submodules: true
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Publish to crates.io
         env:
@@ -629,22 +580,22 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
 
       - name: Download changelog
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: changelog
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           tag_name: v${{ needs.update-version.outputs.version }}
           name: ${{ github.event.inputs.release_name != '' && format('Release v{0} - "{1}"', needs.update-version.outputs.version, github.event.inputs.release_name) || format('Release v{0}', needs.update-version.outputs.version) }}
@@ -694,7 +645,7 @@ jobs:
 
     steps:
       - name: Download changelog
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: changelog
 
@@ -728,38 +679,29 @@ jobs:
           To publish this release, run the workflow again without the dry_run flag.
           EOF
 
-  benchmark-and-record:
-    name: Benchmark and Record Release Performance
-    # Runs on the self-hosted Mac Mini (physical, single-tenant hardware),
-    # not ubuntu-latest: single-sample wall-clock benchmarks on a shared
-    # cloud runner swing wildly run-to-run (confirmed empirically: two runs
-    # of IDENTICAL code varied -66% to +120%), which is what caused this
-    # job's regression check to repeatedly false-positive (#48, #51, #59,
-    # #60 - all closed as noise). min-of-5 trials (see benchmarks/python/
-    # benchmark.py's REPEAT_TRIALS) already fixes most of that on ANY
-    # hardware, but dedicated, non-virtualized hardware removes the root
-    # cause instead of just averaging around it.
+  measure:
+    name: Measure Release Performance
+    # Keep the same hardware for comparisons across releases (#48, #51).
     runs-on: [self-hosted, macOS, ARM64]
     needs: [update-version, create-github-release]
     if: needs.create-github-release.result == 'success' && !inputs.dry_run
     timeout-minutes: 30
 
     permissions:
-      contents: write
-      issues: write
+      contents: read
 
     steps:
       - name: Checkout verified release commit
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.update-version.outputs.sha }}
           submodules: true
-          fetch-depth: 0
+          persist-credentials: false
 
-      # Same sudo/no-terminal issue as build-wheels/test-wheels (see those
-      # jobs' comments) - actions/setup-python doesn't work on this runner.
       - name: Install UV
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: false
 
       - name: Install Python (macOS)
         run: |
@@ -777,10 +719,7 @@ jobs:
       # release.
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Install Python dependencies
         run: |
@@ -800,7 +739,7 @@ jobs:
       - name: Build jsonatapy (optimized)
         run: |
           maturin build --release --out dist
-          uv pip install --reinstall --find-links dist jsonatapy
+          uv pip install --reinstall --no-index --find-links dist jsonatapy
 
       - name: Verify installation
         run: |
@@ -810,78 +749,48 @@ jobs:
           test -x ../rust/target/release/jsonata-rs-bench && echo "jsonata-rs-bench built"
 
       - name: Run benchmark suite
-        id: run_benchmark
         run: |
           cd benchmarks
-          # Note: benchmark.py has no --iterations flag (each test hardcodes its
-          # own iteration count internally) - do not add one here, it would be
-          # silently ignored. On this hardware the full suite (including
-          # jsonata-python, which can be 2,300-69,000x slower than JS on some
-          # tests) takes ~3 minutes - dramatically faster than the ~40 minutes
-          # this took on ubuntu-latest, on top of the consistency win.
+          rm -f results/benchmark_results_*.json
           python python/benchmark.py
-          RESULTS_FILE=$(ls -t results/benchmark_results_*.json | head -1)
-          echo "results_file=$RESULTS_FILE" >> $GITHUB_OUTPUT
-          echo "Benchmark results saved to: $RESULTS_FILE"
+          # Require exactly one new result and hand off only the JSON file.
+          cp results/benchmark_results_*.json "$RUNNER_TEMP/release-results.json"
 
-      - name: Update docs/performance.md and the README chart
-        run: |
-          python benchmarks/python/generate_performance_doc.py \
-            "benchmarks/${{ steps.run_benchmark.outputs.results_file }}" \
-            docs/performance.md
-          python benchmarks/python/generate_readme_chart.py \
-            "benchmarks/${{ steps.run_benchmark.outputs.results_file }}"
+      - name: Upload measurements
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-measurements
+          path: ${{ runner.temp }}/release-results.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  benchmark-and-record:
+    name: Record Release Performance
+    needs: [update-version, measure]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+
+    steps:
+      - name: Checkout verified release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.update-version.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Download measurements
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-measurements
+          path: ${{ runner.temp }}/measurements
 
       - name: Commit updated performance docs
         run: |
-          # This job runs on the self-hosted Mac Mini specifically because
-          # its measurements are far more consistent than a shared cloud
-          # runner (see this job's runs-on comment) - that's exactly why
-          # docs/performance.md, the project's canonical performance
-          # reference, should be regenerated from THIS data and not the
-          # noisier PR-triggered benchmark.yml runs. Committed to main (not
-          # the release tag this job otherwise operates against) so the
-          # docs site always reflects the latest release's numbers.
-          #
-          # Uses a separate worktree against a fresh fetch of main, same
-          # pattern as "Record results to benchmark-data" below, rather than
-          # switching this job's own checkout (currently a detached HEAD at
-          # the verified commit) to a different branch mid-job.
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          # This runner is a persistent, self-hosted machine, not an
-          # ephemeral GitHub-hosted one - /tmp/performance-doc-commit
-          # survives between job runs (it's never explicitly torn down
-          # after use, on success or failure). Force-clean any leftover from
-          # a previous run before adding a fresh one, or `git worktree add`
-          # fails with "fatal: '<path>' already exists".
-          git worktree remove --force /tmp/performance-doc-commit 2>/dev/null || rm -rf /tmp/performance-doc-commit
-          git worktree prune
-
-          git fetch origin main
-          git worktree add /tmp/performance-doc-commit FETCH_HEAD
-
-          cp docs/performance.md /tmp/performance-doc-commit/docs/performance.md
-
-          # The README performance chart is generated straight INTO the
-          # worktree rather than copied from this checkout: this job's own
-          # checkout is a detached HEAD at the release tag, so copying its
-          # whole README to main would revert anything that landed on main
-          # after the tag was cut. The generator only rewrites the marked
-          # block, leaving the rest of main's README alone.
-          python "$(pwd)/benchmarks/python/generate_readme_chart.py" \
-            "$(pwd)/benchmarks/${{ steps.run_benchmark.outputs.results_file }}" \
-            /tmp/performance-doc-commit
-
-          cd /tmp/performance-doc-commit
-          if git diff --quiet -- docs/performance.md README.md docs/assets; then
-            echo "performance docs unchanged - skipping commit"
-          else
-            git add docs/performance.md README.md docs/assets
-            git commit -m "docs(benchmarks): update performance.md and README chart for v${{ needs.update-version.outputs.version }}"
-            git push origin HEAD:main
-          fi
+          bash .github/scripts/record_performance_docs.sh \
+            "$RUNNER_TEMP/measurements/release-results.json" "for v${{ needs.update-version.outputs.version }}"
 
       - name: Download previous release baseline
         id: baseline
@@ -937,44 +846,36 @@ jobs:
         if: steps.baseline.outputs.has_baseline == 'true' && steps.baseline.outputs.already_recorded != 'true'
         run: |
           cd benchmarks
-          python python/compare.py baseline/baseline.json "${{ steps.run_benchmark.outputs.results_file }}"
+          python python/compare.py baseline/baseline.json "$RUNNER_TEMP/measurements/release-results.json"
 
       - name: Record results to benchmark-data
         run: |
           VERSION="${{ needs.update-version.outputs.version }}"
-          RESULTS_FILE="$(pwd)/benchmarks/${{ steps.run_benchmark.outputs.results_file }}"
+          RESULTS_FILE="$RUNNER_TEMP/measurements/release-results.json"
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Same persistent-runner staleness as the performance-doc-commit
-          # worktree above - force-clean any leftover from a previous run
-          # before adding a fresh one.
-          git worktree remove --force /tmp/benchmark-data 2>/dev/null || rm -rf /tmp/benchmark-data
-          git worktree prune
-
-          # Read from FETCH_HEAD, not origin/benchmark-data - see the comment in
-          # the "Download previous release baseline" step above for why.
           git fetch origin benchmark-data
-          git worktree add -B benchmark-data /tmp/benchmark-data FETCH_HEAD
+          git worktree add --detach "$RUNNER_TEMP/benchmark-data" FETCH_HEAD
 
-          mkdir -p /tmp/benchmark-data/results/macos-arm64
-          cp "$RESULTS_FILE" "/tmp/benchmark-data/results/macos-arm64/v${VERSION}.json"
+          mkdir -p "$RUNNER_TEMP/benchmark-data/results/macos-arm64"
+          cp "$RESULTS_FILE" "$RUNNER_TEMP/benchmark-data/results/macos-arm64/v${VERSION}.json"
           # latest.json always becomes this release's results, even if this
           # release regressed - so a regression only opens an issue once (at
           # the release that introduced it), not on every subsequent release
           # compared against it. This matches "one fresh issue per release"
           # rather than ongoing alerting for an unfixed regression.
-          cp "$RESULTS_FILE" "/tmp/benchmark-data/results/macos-arm64/latest.json"
+          cp "$RESULTS_FILE" "$RUNNER_TEMP/benchmark-data/results/macos-arm64/latest.json"
 
-          cd /tmp/benchmark-data
+          cd "$RUNNER_TEMP/benchmark-data"
           git add "results/macos-arm64/v${VERSION}.json" results/macos-arm64/latest.json
           git commit -m "chore: record benchmark results for v${VERSION} (macos-arm64)"
           git push origin HEAD:benchmark-data
 
       - name: Open regression issue
         if: steps.compare.outputs.regression_detected == 'true'
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const fs = require('fs');
@@ -1020,7 +921,7 @@ jobs:
 
     steps:
       - name: Checkout verified release commit
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.update-version.outputs.sha }}
           fetch-depth: 0
@@ -1042,7 +943,7 @@ jobs:
           fi
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           python-version: '3.12'
 

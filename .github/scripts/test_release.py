@@ -11,13 +11,53 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-JOBS = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+
+
+def workflow(name):
+    return yaml.safe_load((ROOT / f".github/workflows/{name}.yml").read_text())
+
+
+JOBS = workflow("release")["jobs"]
+MANUAL = workflow("benchmark-manual")
+BACKFILL = workflow("release-macos-backfill")["jobs"]
 ACTION = yaml.safe_load((ROOT / ".github/actions/release-candidate/action.yml").read_text())
 LOAD = ACTION["runs"]["steps"][-1]["run"]
 GATES = ("All Tests Passed", "Lint Summary", "Security Summary")
 
 
 class ReleaseChecks(unittest.TestCase):
+    def test_release_actions_are_pinned(self):
+        jobs = [*JOBS.values(), *BACKFILL.values(), *MANUAL["jobs"].values(), ACTION["runs"]]
+        for job in jobs:
+            for step in job.get("steps", []):
+                action = step.get("uses")
+                if action and not action.startswith("./"):
+                    self.assertRegex(action, r"@[0-9a-f]{40}$")
+
+    def test_mac_runner_only_measures_release_performance(self):
+        for name in ("build-wheels", "build-cli-binaries", "test-wheels"):
+            platforms = JOBS[name]["strategy"]["matrix"]["platform"]
+            mac = [p["runner"] for p in platforms if p["os"] == "macOS"]
+            self.assertEqual(mac, ["macos-latest"])
+        self.assertEqual(JOBS["measure"]["permissions"], {"contents": "read"})
+        self.assertEqual(MANUAL["permissions"], {"contents": "read"})
+        self.assertNotIn("permissions", MANUAL["jobs"]["benchmark"])
+        self.assertEqual(MANUAL["jobs"]["record"]["if"], "inputs.record")
+        record = JOBS["benchmark-and-record"]
+        self.assertIn("measure", record["needs"])
+        self.assertEqual(record["runs-on"], "ubuntu-latest")
+
+    def test_backfill_uses_the_same_mac_runner(self):
+        plan = BACKFILL["plan"]["steps"][0]["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            env = dict(os.environ, GITHUB_OUTPUT=str(output), VERSION="1.0.1",
+                       PLATFORMS="macOS", PYTHONS="3.12")
+            subprocess.run(["bash", "-c", plan], env=env, check=True, capture_output=True)
+            matrices = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            for key in ("build_matrix", "test_matrix"):
+                self.assertEqual(json.loads(matrices[key])["platform"][0]["runner"], "macos-latest")
+
     def test_publish_requires_all_artifacts(self):
         self.assertFalse(JOBS["check-quality"].get("continue-on-error"))
         self.assertEqual(JOBS["update-version"]["needs"], "check-quality")
