@@ -3717,6 +3717,68 @@ impl Default for Context {
     }
 }
 
+/// Mirror jsonata-js `reduceTupleStream`. Keep a single binding intact,
+/// including any array flags. Only repeated bindings need an append buffer.
+fn reduce_tuple_stream(group: &[JValue]) -> IndexMap<String, JValue> {
+    use indexmap::map::Entry;
+
+    if let [JValue::Object(tuple)] = group {
+        return tuple.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    }
+
+    enum Column<'a> {
+        Single(&'a JValue),
+        Multiple(Vec<JValue>),
+    }
+
+    fn append(items: &mut Vec<JValue>, value: &JValue) {
+        match value {
+            JValue::Array(arr) => items.extend(arr.iter().cloned()),
+            other => items.push(other.clone()),
+        }
+    }
+
+    let mut columns = IndexMap::new();
+    for tuple in group {
+        let JValue::Object(obj) = tuple else {
+            continue;
+        };
+        for (key, value) in obj.iter() {
+            match columns.entry(key.as_str()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(Column::Single(value));
+                }
+                Entry::Occupied(mut entry) if key == "__tuple__" => {
+                    entry.insert(Column::Single(value));
+                }
+                Entry::Occupied(entry) => {
+                    let column = entry.into_mut();
+                    match column {
+                        Column::Single(first) => {
+                            let mut items = Vec::new();
+                            append(&mut items, first);
+                            append(&mut items, value);
+                            *column = Column::Multiple(items);
+                        }
+                        Column::Multiple(items) => append(items, value),
+                    }
+                }
+            }
+        }
+    }
+
+    columns
+        .into_iter()
+        .map(|(key, column)| {
+            let value = match column {
+                Column::Single(value) => value.clone(),
+                Column::Multiple(items) => JValue::array(items),
+            };
+            (key.to_owned(), value)
+        })
+        .collect()
+}
+
 /// Strip any lingering tuple-stream wrapper objects (`{"@":.., "__tuple__":true,
 /// ...}`) from a value about to leave the evaluator.
 ///
@@ -3732,46 +3794,6 @@ impl Default for Context {
 /// the top level. This recurses through both array elements and (non-tuple)
 /// object field values so both shapes are cleaned up, not just a bare
 /// top-level tuple array.
-/// Merge a group of tuple wrappers into a single tuple, appending each key's
-/// values across the group. Mirrors jsonata-js `reduceTupleStream`
-/// (`Object.assign(result, tuple[0]); result[prop] = append(result[prop], ...)`):
-/// a key present in one tuple stays a scalar; a key present in several becomes an
-/// array of the collected values (used by group-by value evaluation so a group
-/// of N tuples exposes `@` as the N collected `@` values and each `$focus` as the
-/// N collected focus values).
-fn reduce_tuple_stream(group: &[JValue]) -> IndexMap<String, JValue> {
-    fn append(acc: Option<JValue>, v: JValue) -> JValue {
-        match acc {
-            None => v,
-            Some(a) => {
-                let mut out: Vec<JValue> = match a {
-                    JValue::Array(arr) => arr.iter().cloned().collect(),
-                    other => vec![other],
-                };
-                match v {
-                    JValue::Array(arr) => out.extend(arr.iter().cloned()),
-                    other => out.push(other),
-                }
-                JValue::array(out)
-            }
-        }
-    }
-    let mut result: IndexMap<String, JValue> = IndexMap::new();
-    for tuple in group {
-        if let JValue::Object(obj) = tuple {
-            for (k, v) in obj.iter() {
-                if k == "__tuple__" {
-                    result.insert(k.clone(), v.clone());
-                    continue;
-                }
-                let merged = append(result.shift_remove(k), v.clone());
-                result.insert(k.clone(), merged);
-            }
-        }
-    }
-    result
-}
-
 fn unwrap_tuple_output(value: JValue) -> JValue {
     with_stack(|| unwrap_tuple_output_level(value))
 }
@@ -12981,6 +13003,21 @@ mod tests {
     // object/array-construction-nested case (found while verifying the brief's
     // illustrative fix against real output -- a plain per-element Array-only
     // recursion does not reach into a constructed object's field values).
+
+    #[test]
+    fn grouped_tuple_columns_flatten_once_and_keep_singletons() {
+        let group = [
+            serde_json::json!({"@": [1, [2]], "$i": 0, "__tuple__": true}).into(),
+            serde_json::json!({"@": 3, "$i": 1, "$single": [4], "__tuple__": true}).into(),
+            serde_json::json!({"@": [5], "$i": 2, "__tuple__": true}).into(),
+        ];
+        let merged = reduce_tuple_stream(&group);
+        assert_eq!(merged["@"], JValue::from(serde_json::json!([1, [2], 3, 5])));
+        assert_eq!(merged["$i"], JValue::from(serde_json::json!([0, 1, 2])));
+        assert_eq!(merged["$single"], JValue::from(serde_json::json!([4])));
+        assert_eq!(merged["__tuple__"], JValue::Bool(true));
+        assert_eq!(reduce_tuple_stream(&group[..1])["$i"], JValue::Number(0.0));
+    }
 
     fn dataset5_for_tuple_tests() -> JValue {
         let s = include_str!("../tests/jsonata-js/test/test-suite/datasets/dataset5.json");

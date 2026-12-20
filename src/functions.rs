@@ -2939,18 +2939,71 @@ pub mod array {
         distinct_checked(arr, || Ok::<(), FunctionError>(()))
     }
 
-    /// `distinct` with `check` called before each element, so a caller can
-    /// stop the quadratic walk part way, as the `$distinct` builtin does on
-    /// cancellation.
+    /// A borrowed key for scalar values whose equality can be hashed.
+    /// JSONata numbers compare by value, so the two signs of zero share a key.
+    #[derive(PartialEq, Eq, Hash)]
+    enum ScalarKey<'a> {
+        Null,
+        Bool(bool),
+        Number(u64),
+        String(&'a str),
+    }
+
+    fn scalar_key(value: &JValue) -> Option<ScalarKey<'_>> {
+        match value {
+            JValue::Null => Some(ScalarKey::Null),
+            JValue::Bool(b) => Some(ScalarKey::Bool(*b)),
+            JValue::Number(n) if !n.is_nan() => {
+                Some(ScalarKey::Number(if *n == 0.0 { 0 } else { n.to_bits() }))
+            }
+            JValue::String(s) => Some(ScalarKey::String(s)),
+            _ => None,
+        }
+    }
+
+    /// A long input can still repeat just a few keys. Pay for hashing only
+    /// when the number of distinct scalars would make scans expensive.
+    enum ScalarIndex<'a> {
+        Small(Vec<ScalarKey<'a>>),
+        Large(std::collections::HashSet<ScalarKey<'a>>),
+    }
+
+    impl<'a> ScalarIndex<'a> {
+        fn insert(&mut self, key: ScalarKey<'a>) -> bool {
+            match self {
+                Self::Large(keys) => keys.insert(key),
+                Self::Small(keys) => {
+                    if keys.contains(&key) {
+                        return false;
+                    }
+                    keys.push(key);
+                    if keys.len() > 16 {
+                        let index = keys.drain(..).collect();
+                        *self = Self::Large(index);
+                    }
+                    true
+                }
+            }
+        }
+    }
+
+    /// Check cancellation and timeouts before each element, including duplicates.
     pub(crate) fn distinct_checked<E: From<FunctionError>>(
         arr: &[JValue],
         mut check: impl FnMut() -> Result<(), E>,
     ) -> Result<JValue, E> {
         let mut result = Vec::new();
-        let mut seen: Vec<JValue> = Vec::new();
+        let mut seen = Vec::new();
+        let mut scalars = ScalarIndex::Small(Vec::new());
 
         for value in arr {
             check()?;
+            if let Some(key) = scalar_key(value) {
+                if scalars.insert(key) {
+                    result.push(value.clone());
+                }
+                continue;
+            }
             // Materialize a lazy element before comparing so an unconvertible
             // Python value raises `TypeError` here instead of being silently
             // treated as "always distinct from everything else" -- `values_equal`'s
@@ -2969,14 +3022,7 @@ pub mod array {
             #[cfg(not(feature = "python"))]
             let compare_value = value.clone();
 
-            let mut is_new = true;
-            for seen_value in &seen {
-                if values_equal(&compare_value, seen_value) {
-                    is_new = false;
-                    break;
-                }
-            }
-            if is_new {
+            if !seen.iter().any(|v| values_equal(&compare_value, v)) {
                 seen.push(compare_value);
                 result.push(value.clone());
             }
@@ -3800,6 +3846,32 @@ mod tests {
             array::distinct(&arr).unwrap(),
             JValue::array(vec![JValue::string("a"), JValue::string("b")])
         );
+    }
+
+    #[test]
+    fn distinct_preserves_order_and_scalar_equality_on_mixed_inputs() {
+        let mut input = vec![
+            JValue::Number(-0.0),
+            JValue::Number(0.0),
+            JValue::Bool(false),
+            JValue::Null,
+            JValue::string("0"),
+            JValue::from(serde_json::json!({"a": 1, "b": 2})),
+            JValue::from(serde_json::json!({"b": 2, "a": 1})),
+        ];
+        // Cross the indexing threshold, then repeat keys from both sides.
+        input.extend((1..=20).map(|n| JValue::Number(f64::from(n))));
+        input.extend_from_within(..);
+        input.extend([JValue::Number(f64::NAN), JValue::Number(f64::NAN)]);
+        input.push(JValue::Null);
+        let output = array::distinct(&input).unwrap();
+        let items = output.as_array().unwrap();
+        assert_eq!(items.len(), 27);
+        assert!(matches!(items[0], JValue::Number(n) if n.is_sign_negative()));
+        assert_eq!(&items[1..5], &input[2..6]);
+        assert_eq!(&items[5..25], &input[7..27]);
+        assert!(matches!(items[25], JValue::Number(n) if n.is_nan()));
+        assert!(matches!(items[26], JValue::Number(n) if n.is_nan()));
     }
 
     #[test]

@@ -6,7 +6,7 @@ on a different GitHub-hosted runner at a different time. Runner speed
 alone moves every test by 15-50% in the same direction, so that check
 can't tell a real regression from a slow machine. This script times two
 builds in alternating rounds on one machine and reports each build's best
-round, which keeps noise from the host out of the comparison.
+round alongside the median change across matched pairs.
 
 Each build is an unpacked wheel directory (the one holding `jsonatapy/`).
 Every round runs each build in its own subprocess, alternating which goes
@@ -19,11 +19,45 @@ Usage:
 import argparse
 import json
 import os
+import statistics
 import subprocess
 import sys
 import time
 
 REGRESSION_THRESHOLD_PCT = 10
+
+
+def _scaling_cases():
+    """Check the exact result before timing each size and distribution."""
+    yield "Distinct tiny", "$distinct(values)", {"values": [1, 2, 1]}, 3000, [1, 2]
+    for size, iterations in [(100, 100), (1000, 10), (10_000, 1)]:
+        values = list(range(size))
+        yield (
+            f"Distinct unique ({size})",
+            "$distinct(values)",
+            {"values": values},
+            iterations,
+            values,
+        )
+        repeated = {"values": [i % 5 for i in values]}
+        yield (
+            f"Distinct repeated ({size})",
+            "$distinct(values)",
+            repeated,
+            iterations,
+            list(range(5)),
+        )
+
+        for groups, label in [(1, "one group"), (size // 10, "many groups")]:
+            products = [{"category": f"g{i % groups}"} for i in values]
+            expected = {f"g{i}": values[i::groups] for i in range(groups)}
+            yield (
+                f"Index binding, {label} ({size})",
+                "products#$i{category: $i}",
+                {"products": products},
+                iterations,
+                expected,
+            )
 
 
 def _cases():
@@ -43,7 +77,7 @@ def _cases():
     values_1000 = {"values": list(range(1000))}
     # (name, expression, data, iterations): the same kinds of expression as
     # the categories in benchmark.py, plus the path operators (%, #, @, ^).
-    return [
+    cases = [
         ("Simple Path", "user.name", {"user": {"name": "Alice", "age": 30}}, 5000),
         ("Deep Path (5 levels)", "a.b.c.d.e", {"a": {"b": {"c": {"d": {"e": 42}}}}}, 5000),
         ("Array Index Access", "values[50]", values_100, 3000),
@@ -65,6 +99,9 @@ def _cases():
         ("Focus bind (@)", "products@$p[$p.inStock].$p.name", shop, 200),
         ("Top rated", "products[rating >= 4]^(>price)[[0..4]].name", shop, 300),
     ]
+    for case in cases:
+        yield (*case, None)
+    yield from _scaling_cases()
 
 
 def run_child(iterations_scale: float) -> None:
@@ -72,10 +109,12 @@ def run_child(iterations_scale: float) -> None:
     import jsonatapy
 
     out = {}
-    for name, expression, data, iterations in _cases():
+    for name, expression, data, iterations, expected in _cases():
         n = max(1, int(iterations * iterations_scale))
         compiled = jsonatapy.compile(expression)
-        for _ in range(max(5, n // 10)):
+        if expected is not None and compiled.evaluate(data) != expected:
+            sys.exit(f"unexpected benchmark result for {name}")
+        for _ in range(max(5 if expected is None else 1, n // 10)):
             compiled.evaluate(data)
         start = time.perf_counter()
         for _ in range(n):
@@ -116,21 +155,22 @@ def main() -> int:
     if args.rounds < 2:
         parser.error("--rounds must be at least 2, so each build runs first once")
 
-    best: dict[str, dict[str, float]] = {"base": {}, "head": {}}
+    samples: dict[str, dict[str, list[float]]] = {"base": {}, "head": {}}
     for round_no in range(args.rounds):
         order = [("base", args.base), ("head", args.head)]
         if round_no % 2:
             order.reverse()
         for label, build_dir in order:
             for name, us in time_build(build_dir, args.scale).items():
-                best[label][name] = min(us, best[label].get(name, float("inf")))
+                samples[label].setdefault(name, []).append(us)
         print(f"round {round_no + 1}/{args.rounds} done", file=sys.stderr)
 
     rows = []
     regressions = 0
     for name, *_ in _cases():
-        base_us, head_us = best["base"][name], best["head"][name]
-        change = (head_us / base_us - 1) * 100
+        base, head = samples["base"][name], samples["head"][name]
+        base_us, head_us = min(base), min(head)
+        change = statistics.median((h / b - 1) * 100 for b, h in zip(base, head, strict=True))
         flag = ""
         if change > REGRESSION_THRESHOLD_PCT:
             flag = "slower"
@@ -140,16 +180,17 @@ def main() -> int:
         rows.append((name, base_us, head_us, change, flag))
 
     if args.markdown:
-        print(f"Best of {args.rounds} interleaved rounds, microseconds per evaluation.\n")
-        print("| Test | Base | Head | Change | |")
+        print(f"Best of {args.rounds} interleaved rounds, microseconds per evaluation.")
+        print("Change is the median of the paired percentage changes across rounds.\n")
+        print("| Test | Best base | Best head | Paired change | |")
         print("|---|---:|---:|---:|---|")
         for name, base_us, head_us, change, flag in rows:
             print(f"| {name} | {base_us:.2f} | {head_us:.2f} | {change:+.1f}% | {flag} |")
         print(f"\n{regressions} test(s) more than {REGRESSION_THRESHOLD_PCT}% slower.")
     else:
-        print(f"{'Test':24} {'base us':>10} {'head us':>10} {'change':>8}")
+        print(f"{'Test':24} {'base us':>10} {'head us':>10} {'paired change':>14}")
         for name, base_us, head_us, change, flag in rows:
-            print(f"{name:24} {base_us:10.2f} {head_us:10.2f} {change:+7.1f}% {flag}")
+            print(f"{name:24} {base_us:10.2f} {head_us:10.2f} {change:+13.1f}% {flag}")
         print(f"{regressions} test(s) more than {REGRESSION_THRESHOLD_PCT}% slower.")
     return 0
 
