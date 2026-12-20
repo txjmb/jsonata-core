@@ -628,10 +628,8 @@ fn run_inner(
                         // constructor over an array): filter each item's field
                         // individually, then combine with the per-item step rule,
                         // matching `compiled_eval_field_path` and jsonata-js.
-                        let mut values: Vec<JValue> = Vec::new();
-                        for item in arr.iter() {
-                            check_loop_timeout(options, start_time)?;
-                            let field_val = get_field_cached(
+                        project_items(arr, true, options, start_time, |item| {
+                            let value = get_field_cached(
                                 item,
                                 field,
                                 &shape_cache[ip],
@@ -639,49 +637,11 @@ fn run_inner(
                                 start_time,
                                 false,
                             )?;
-                            if field_val.is_undefined() {
-                                continue;
+                            if value.is_undefined() {
+                                return Ok(JValue::Undefined);
                             }
-                            let filtered = filter_one(field_val, &mut sub_stack)?;
-                            if !filtered.is_undefined() {
-                                values.push(filtered);
-                            }
-                        }
-                        if values.len() == 1
-                            && matches!(&values[0], JValue::Array(a) if !a.sequence)
-                        {
-                            if let JValue::Array(a) = &values[0] {
-                                check_sequence_length(a.len(), options)?;
-                            }
-                            values.pop().expect("length checked")
-                        } else {
-                            let mut results: Vec<JValue> = Vec::new();
-                            let mut flat = true;
-                            for v in values {
-                                match v {
-                                    JValue::Array(inner) if !inner.cons => {
-                                        flat = false;
-                                        check_sequence_length(
-                                            results.len().saturating_add(inner.len()),
-                                            options,
-                                        )?;
-                                        results.extend(inner.iter().cloned());
-                                    }
-                                    other => {
-                                        check_sequence_length(
-                                            results.len().saturating_add(1),
-                                            options,
-                                        )?;
-                                        results.push(other);
-                                    }
-                                }
-                            }
-                            match results.len() {
-                                0 => JValue::Undefined,
-                                1 => results.pop().unwrap(),
-                                _ => JValue::sequence_flat(results, flat),
-                            }
-                        }
+                            filter_one(value, &mut sub_stack)
+                        })?
                     } else {
                         let src = get_field_cached(
                             data,
@@ -724,6 +684,168 @@ fn run_inner(
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+#[inline(always)]
+fn push_projected_unbounded(
+    results: &mut Vec<JValue>,
+    flat: &mut bool,
+    per_item: bool,
+    value: JValue,
+) {
+    match value {
+        JValue::Array(inner) if !(per_item && inner.cons) => {
+            *flat = false;
+            results.extend(inner.iter().cloned());
+        }
+        other => results.push(other),
+    }
+}
+
+#[inline(always)]
+fn push_projected_bounded(
+    results: &mut Vec<JValue>,
+    flat: &mut bool,
+    length: &mut usize,
+    limit: usize,
+    per_item: bool,
+    value: JValue,
+) {
+    match value {
+        JValue::Array(inner) if !(per_item && inner.cons) => {
+            *length = length.saturating_add(inner.len());
+            if *length <= limit {
+                *flat = false;
+                results.extend(inner.iter().cloned());
+            }
+        }
+        other => {
+            *length = length.saturating_add(1);
+            if *length <= limit {
+                results.push(other);
+            }
+        }
+    }
+}
+
+/// Collect a field step directly into its output. If a plain array is
+/// the only defined field, a per-item step returns it unchanged.
+#[inline]
+fn project_items(
+    items: &[JValue],
+    per_item: bool,
+    options: &EvaluatorOptions,
+    start_time: Option<std::time::Instant>,
+    mut project: impl FnMut(&JValue) -> Result<JValue, EvaluatorError>,
+) -> Result<JValue, EvaluatorError> {
+    let check_timeout = options.cancel.is_some() || start_time.is_some();
+    let mut iter = items.iter();
+
+    // 1. Find the first defined projection without allocating.
+    let first_val = loop {
+        let Some(item) = iter.next() else {
+            return Ok(JValue::Undefined);
+        };
+        if check_timeout {
+            check_loop_timeout(options, start_time)?;
+        }
+        let value = project(item)?;
+        if !value.is_undefined() {
+            break value;
+        }
+    };
+
+    // 2. If `per_item` and the first defined value is a plain (non-sequence)
+    //    array, wait for a second defined value before committing to flattening;
+    //    if no other item defines the field, return that plain array unchanged.
+    let second_val = if per_item && matches!(&first_val, JValue::Array(a) if !a.sequence) {
+        loop {
+            let Some(item) = iter.next() else {
+                if let JValue::Array(array) = first_val {
+                    check_sequence_length(array.len(), options)?;
+                    return Ok(JValue::Array(array));
+                }
+                unreachable!();
+            };
+            if check_timeout {
+                check_loop_timeout(options, start_time)?;
+            }
+            let value = project(item)?;
+            if !value.is_undefined() {
+                break Some(value);
+            }
+        }
+    } else {
+        None
+    };
+
+    // Grow `results` naturally rather than reserving `items.len()` on the first
+    // hit so sparse projections (e.g. 1% present) don't allocate an input-sized
+    // buffer.
+    let mut results = Vec::new();
+    let mut flat = true;
+
+    // 3. Steady-state loop (no `first` or `pending` branches).
+    if let Some(limit) = options.max_sequence_length {
+        // Retain only values that fit. Defer D2015 until all lookups have
+        // run so a later conversion or predicate error still takes priority.
+        let mut length = 0usize;
+        push_projected_bounded(
+            &mut results,
+            &mut flat,
+            &mut length,
+            limit,
+            per_item,
+            first_val,
+        );
+        if let Some(second) = second_val {
+            push_projected_bounded(
+                &mut results,
+                &mut flat,
+                &mut length,
+                limit,
+                per_item,
+                second,
+            );
+        }
+        for item in iter {
+            if check_timeout {
+                check_loop_timeout(options, start_time)?;
+            }
+            let value = project(item)?;
+            if !value.is_undefined() {
+                push_projected_bounded(
+                    &mut results,
+                    &mut flat,
+                    &mut length,
+                    limit,
+                    per_item,
+                    value,
+                );
+            }
+        }
+        check_sequence_length(length, options)?;
+    } else {
+        push_projected_unbounded(&mut results, &mut flat, per_item, first_val);
+        if let Some(second) = second_val {
+            push_projected_unbounded(&mut results, &mut flat, per_item, second);
+        }
+        for item in iter {
+            if check_timeout {
+                check_loop_timeout(options, start_time)?;
+            }
+            let value = project(item)?;
+            if !value.is_undefined() {
+                push_projected_unbounded(&mut results, &mut flat, per_item, value);
+            }
+        }
+    }
+
+    Ok(match results.len() {
+        0 => JValue::Undefined,
+        1 => results.pop().unwrap(),
+        _ => JValue::sequence_flat(results, flat),
+    })
+}
 
 /// Field access with inline shape cache.
 ///
@@ -772,48 +894,8 @@ fn get_field_cached(
         #[cfg(feature = "python")]
         JValue::LazyPyDict(lazy) => Ok(lazy.get_field(field)?),
         JValue::Array(arr) => crate::value::with_stack(|| {
-            let mut values: Vec<JValue> = Vec::with_capacity(arr.len());
-            for item in arr.iter() {
-                check_loop_timeout(options, start_time)?;
-                let v = get_field_cached(item, field, cache, options, start_time, false)?;
-                if !v.is_undefined() {
-                    values.push(v);
-                }
-            }
-            if per_item
-                && values.len() == 1
-                && matches!(&values[0], JValue::Array(a) if !a.sequence)
-            {
-                if let JValue::Array(a) = &values[0] {
-                    check_sequence_length(a.len(), options)?;
-                }
-                return Ok(values.pop().expect("length checked"));
-            }
-            let cap = match options.max_sequence_length {
-                Some(max) => values.len().min(max),
-                None => values.len(),
-            };
-            let mut results: Vec<JValue> = Vec::with_capacity(cap);
-            // Flat (#196) when no array was flattened in: what is pushed is
-            // then a non-array, or a `cons` array a step keeps whole.
-            let mut flat = true;
-            for v in values {
-                match v {
-                    JValue::Array(inner) if !(per_item && inner.cons) => {
-                        flat = false;
-                        check_sequence_length(results.len().saturating_add(inner.len()), options)?;
-                        results.extend(inner.iter().cloned());
-                    }
-                    other => {
-                        check_sequence_length(results.len().saturating_add(1), options)?;
-                        results.push(other);
-                    }
-                }
-            }
-            Ok(match results.len() {
-                0 => JValue::Undefined,
-                1 => results.pop().unwrap(),
-                _ => JValue::sequence_flat(results, flat),
+            project_items(arr, per_item, options, start_time, |item| {
+                get_field_cached(item, field, cache, options, start_time, false)
             })
         }),
         _ => Ok(JValue::Undefined),
@@ -837,6 +919,31 @@ mod tests {
     use crate::compiler::BytecodeCompiler;
     use crate::evaluator::try_compile_expr;
     use crate::parser::parse;
+
+    #[test]
+    fn projection_distinguishes_step_arrays_from_lookup_arrays() {
+        let items = [JValue::cons(vec![JValue::Null]), JValue::Number(2.0)];
+        let options = EvaluatorOptions::default();
+        let project =
+            |per_item| project_items(&items, per_item, &options, None, |v| Ok(v.clone())).unwrap();
+        assert_eq!(project(true), JValue::sequence(items.to_vec()));
+        let flat = JValue::sequence(vec![JValue::Null, items[1].clone()]);
+        assert_eq!(project(false), flat);
+    }
+
+    #[test]
+    fn projection_checks_single_and_flattened_lengths() {
+        let options = EvaluatorOptions {
+            max_sequence_length: Some(1),
+            ..Default::default()
+        };
+        let one = JValue::array(vec![JValue::Null]);
+        let two = JValue::array(vec![JValue::Null, JValue::Null]);
+        for items in [vec![two], vec![one.clone(), one]] {
+            let err = project_items(&items, true, &options, None, |v| Ok(v.clone())).unwrap_err();
+            assert!(err.to_string().contains("D2015"));
+        }
+    }
 
     /// Compile `expr_src` and assert it produced at least one
     /// `Instr::FilterByBytecode` — guards against the test silently exercising
