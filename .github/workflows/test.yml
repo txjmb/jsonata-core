@@ -109,7 +109,7 @@ jobs:
         if: >-
           matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' &&
           hashFiles('benchmarks/python/test_*.py') != ''
-        run: python -m unittest discover -s benchmarks/python
+        run: uv run --no-sync python -m unittest discover -s benchmarks/python
 
       - name: Run Python integration tests
         shell: bash

@@ -3,9 +3,9 @@
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
-import tempfile
 import tomllib
 from itertools import pairwise
 from pathlib import Path
@@ -45,18 +45,45 @@ def check_cargo_versions():
             raise ValueError(f"README.md:{line} uses {shown}, Cargo.toml uses {version}")
 
 
+def _target_dir():
+    metadata = json.loads(
+        subprocess.check_output(
+            ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+            cwd=ROOT,
+            text=True,
+        )
+    )
+    return Path(metadata["target_directory"])
+
+
 def check_rust(path):
     # Use the checkout and its locked dependencies, never a published crate.
+    # Reuse one fixed example name and delete its compiled artifacts afterwards so
+    # repeated runs never accumulate random binaries in target/debug/examples/.
     programs = [code for _, code in blocks(path, "rust") if "fn main()" in code]
     if not programs:
         raise ValueError(f"No runnable Rust examples in {path}")
-    for example in programs:
-        with tempfile.TemporaryDirectory(dir=ROOT / "examples", prefix="docs_") as temp:
-            target = Path(temp)
-            (target / "main.rs").write_text(example, encoding="utf-8")
+    example_name = "_docs_check"
+    scratch = ROOT / "examples" / example_name
+    examples_bin_dir = _target_dir() / "debug" / "examples"
+    shutil.rmtree(scratch, ignore_errors=True)
+    try:
+        scratch.mkdir(parents=True)
+        for example in programs:
+            (scratch / "main.rs").write_text(example, encoding="utf-8")
             subprocess.run(
-                ["cargo", "run", "--locked", "--example", target.name], cwd=ROOT, check=True
+                ["cargo", "run", "--locked", "--example", example_name],
+                cwd=ROOT,
+                check=True,
             )
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+        if examples_bin_dir.is_dir():
+            for artifact in examples_bin_dir.glob(f"{example_name}*"):
+                if artifact.is_dir():
+                    shutil.rmtree(artifact, ignore_errors=True)
+                else:
+                    artifact.unlink(missing_ok=True)
 
 
 def check_cli():
@@ -65,8 +92,7 @@ def check_cli():
     for _, example in blocks("README.md", "bash"):
         lines = example.splitlines()
         commands.extend(
-            (command, output) for command, output in pairwise(lines)
-            if "| jsonatapy " in command
+            (command, output) for command, output in pairwise(lines) if "| jsonatapy " in command
         )
     if len(commands) != 1:
         raise ValueError("Expected one README pipeline using jsonatapy")
@@ -79,8 +105,12 @@ const jsonata = require('./tests/jsonata-js/src/jsonata.js');
 const [query, document] = process.argv.slice(1);
 jsonata(query).evaluate(JSON.parse(document)).then(value => console.log(JSON.stringify(value)));
 """
-    expected = subprocess.check_output(["node", "-e", reference, query, document], cwd=ROOT)
-    actual = subprocess.check_output(["jsonatapy", query], input=document, text=True, cwd=ROOT)
+    expected = subprocess.check_output(
+        ["node", "-e", reference, query, document], text=True, cwd=ROOT
+    )
+    actual = subprocess.check_output(
+        [sys.executable, "-m", "jsonatapy", query], input=document, text=True, cwd=ROOT
+    )
     if not json.loads(actual) == json.loads(expected) == json.loads(output.removeprefix("# ")):
         raise ValueError(f"CLI {actual!r}, jsonata-js {expected!r} and README {output!r} differ")
 
