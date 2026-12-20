@@ -1569,12 +1569,7 @@ fn eval_compiled_node(
             let input = eval_compiled_inner(array, data, vars, ctx, shape, options, start_time)?;
             let items = match &input {
                 JValue::Undefined => return Ok(JValue::Undefined),
-                JValue::Null if matches!(expr, CompiledExpr::FilterCall { .. }) => {
-                    return Ok(JValue::Undefined);
-                }
-                JValue::Null if matches!(expr, CompiledExpr::ReduceCall { .. }) => {
-                    return Ok(JValue::Null);
-                }
+                // Null is wrapped like any other value (jsonata-js `a` signature).
                 JValue::Array(a) => a.as_slice(),
                 value => std::slice::from_ref(value),
             };
@@ -1590,7 +1585,9 @@ fn eval_compiled_node(
             };
             match expr {
                 CompiledExpr::MapCall { .. } => callback.map(items),
-                CompiledExpr::FilterCall { .. } => callback.filter(items, false),
+                CompiledExpr::FilterCall { .. } => {
+                    callback.filter(items, !matches!(input, JValue::Array(_)))
+                }
                 CompiledExpr::ReduceCall { initial, .. } => {
                     if let Some(init) = initial {
                         let acc =
@@ -1599,7 +1596,7 @@ fn eval_compiled_node(
                     } else if let Some((first, rest)) = items.split_first() {
                         callback.reduce(rest, first.clone())
                     } else {
-                        Ok(JValue::Null)
+                        Ok(JValue::Undefined)
                     }
                 }
                 _ => unreachable!(),
@@ -9244,12 +9241,8 @@ impl Evaluator {
                     return Ok(JValue::Undefined);
                 }
 
-                // Handle null input
-                if array.is_null() {
-                    return Ok(JValue::Undefined);
-                }
-
-                // Coerce non-array values to single-element arrays
+                // Coerce non-array values, null included, to single-element
+                // arrays, as jsonata-js's `a` signature does.
                 // Track if input was a single value to unwrap result appropriately
                 // Use references to avoid upfront cloning of all elements
                 let single_holder;
@@ -9318,9 +9311,10 @@ impl Evaluator {
                 // Convert single value to array (JSONata reduce accepts single values)
                 // Use references to avoid upfront cloning of all elements
                 let single_holder;
+                // Null is a value like any other here: jsonata-js's `a`
+                // signature wraps it, so `$reduce(null, $f, init)` calls $f.
                 let items: &[JValue] = match &array {
                     JValue::Array(arr) => arr.as_slice(),
-                    JValue::Null => return Ok(JValue::Null),
                     _ => {
                         single_holder = [array.clone()];
                         &single_holder[..]
@@ -9328,11 +9322,12 @@ impl Evaluator {
                 };
 
                 if items.is_empty() {
-                    // Return initial value if provided, otherwise null
+                    // jsonata-js `foldLeft`: the initial value, or undefined
+                    // when there is none.
                     return if args.len() == 3 {
                         self.evaluate_internal(&args[2], data)
                     } else {
-                        Ok(JValue::Null)
+                        Ok(JValue::Undefined)
                     };
                 }
 
@@ -12656,6 +12651,36 @@ fn transform_unshare(value: &JValue) -> Result<JValue, EvaluatorError> {
 mod tests {
     use super::*;
     use crate::ast::{BinaryOp, UnaryOp};
+
+    /// jsonata-js wraps a null `$filter`/`$reduce` input like any other
+    /// value, and `$reduce` of an empty array without an initial value is
+    /// undefined. Expected values come from the pinned jsonata-js.
+    #[test]
+    fn filter_and_reduce_null_and_empty_inputs_match_jsonata_js() {
+        let cases = [
+            ("$filter(null, function($x){true})", Some("null")),
+            ("$filter(null, function($x){false})", None),
+            ("$filter(null, function($x,$i){$i = 0})", Some("null")),
+            (
+                "$reduce(null, function($a,$b){[$a,$b]}, 5)",
+                Some("[5,null]"),
+            ),
+            ("$reduce(null, function($a,$b){$a + $b})", Some("null")),
+            ("$reduce([], function($a,$b){$a + $b})", None),
+            ("$reduce([], function($a,$b){$a + $b}, 5)", Some("5")),
+        ];
+        let options = EvaluatorOptions::default();
+        for (source, expected) in cases {
+            let expected =
+                expected.map_or(JValue::Undefined, |e| JValue::from_json_str(e).unwrap());
+            let ast = parser::parse(source).unwrap();
+            let compiled = try_compile_expr(&ast).expect("must exercise compiled callbacks");
+            let actual = eval_compiled(&compiled, &JValue::Null, None, &options, None).unwrap();
+            assert_eq!(actual, expected, "compiled: {source}");
+            let actual = Evaluator::new().evaluate(&ast, &JValue::Null).unwrap();
+            assert_eq!(actual, expected, "tree-walker: {source}");
+        }
+    }
 
     #[test]
     fn compiled_callback_bindings_shadow_and_restore_outer_parameters() {

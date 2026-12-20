@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `$filter` and `$reduce` now treat a `null` input as a one-item array, as
+  jsonata-js does: `$filter(null, function($x){true})` is `null` and
+  `$reduce(null, $f, init)` calls `$f`. `$reduce` of an empty array with no
+  initial value is now undefined instead of `null`.
 - Release dry runs now leave remote branches and tags untouched. Both package
   registries wait for passing CI, wheel tests, CLI and source builds, release
   notes and Cargo package verification.

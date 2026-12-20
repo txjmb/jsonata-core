@@ -261,6 +261,22 @@ class TestArrayFunctions:
         )
         assert expr.evaluate({}, bindings) == [[1, 3, 6], [3, 6]]
 
+    @pytest.mark.parametrize("bindings", [None, {}], ids=["default", "tree"])
+    @pytest.mark.parametrize(
+        "expr,expected",
+        [
+            ("[$filter(null, function($x){true})]", [None]),
+            ("[$filter(null, function($x){false})]", []),
+            ("$reduce(null, function($a,$b){[$a,$b]}, 5)", [5, None]),
+            ("[$reduce([], function($a,$b){$a + $b})]", []),
+            ("[$reduce([], function($a,$b){$a + $b}, 5)]", [5]),
+        ],
+    )
+    def test_filter_and_reduce_null_and_empty_inputs(self, expr, expected, bindings):
+        # Expected values from jsonata-js: null is wrapped like any other
+        # value, and an empty $reduce without an initial value is undefined.
+        assert jsonatapy.compile(expr).evaluate({}, bindings) == expected
+
     def test_stored_reducer_keeps_definition_input(self):
         expr = jsonatapy.compile(
             "($f := function($a,$v){$a + $v + offset}; items.$reduce(values,$f,0))"
