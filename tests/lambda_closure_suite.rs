@@ -211,6 +211,18 @@ fn stored_lambda_by_name_as_hof_callback() {
     );
 }
 
+#[test]
+fn stored_lambda_missing_arguments_and_wide_captures() {
+    assert_eval(
+        "($f := function($a,$b){$exists($b) ? $b : $a}; [$f(1,5),$f(2),$f(3,4)])",
+        "[5,2,4]",
+    );
+    assert_eval(
+        "($f := function($a,$b,$c){$map([1,2],function($b){$a + $b + $c})}; $f(20,30,40))",
+        "[61,62]",
+    );
+}
+
 // ── Signatures through stored lambdas ────────────────────────────────────────
 
 #[test]

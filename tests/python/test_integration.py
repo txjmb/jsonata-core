@@ -254,6 +254,20 @@ class TestNumericFunctions:
 class TestArrayFunctions:
     """Test built-in array functions"""
 
+    @pytest.mark.parametrize("bindings", [None, {}], ids=["default", "tree"])
+    def test_nested_indexed_callbacks(self, bindings):
+        expr = jsonatapy.compile(
+            "$map([3,8],function($x,$i){$filter([1,3,6],function($x,$j){$j >= $i})})"
+        )
+        assert expr.evaluate({}, bindings) == [[1, 3, 6], [3, 6]]
+
+    def test_stored_reducer_keeps_definition_input(self):
+        expr = jsonatapy.compile(
+            "($f := function($a,$v){$a + $v + offset}; items.$reduce(values,$f,0))"
+        )
+        data = {"offset": 10, "items": [{"values": [1, 2], "offset": 99}, {"values": [3]}]}
+        assert expr.evaluate(data) == [23, 13]
+
     def test_count(self):
         data = {"items": [1, 2, 3, 4, 5]}
         result = jsonatapy.evaluate("$count(items)", data)

@@ -219,7 +219,7 @@ pub(crate) enum CompiledExpr {
     /// array, at either level, it follows the general path rules.
     NestedFieldLookup(String, String),
     /// Variable lookup from enclosing scope (e.g. `$var`).
-    /// Resolved at eval time via a provided variable map.
+    /// Resolved against the innermost matching parameter at evaluation time.
     VariableLookup(String),
 
     // ── Comparison ──────────────────────────────────────────────────────
@@ -345,7 +345,7 @@ pub(crate) fn try_compile_expr(node: &AstNode) -> Option<CompiledExpr> {
 
 /// Like `try_compile_expr` but additionally allows the specified variable names
 /// to be compiled as `VariableLookup`. Used by HOF integration where lambda
-/// parameters are known and will be provided via the `vars` map at eval time.
+/// parameters are known and will be provided at evaluation time.
 /// Private for the same reason as `try_compile_expr`'s caveat.
 fn try_compile_expr_with_allowed_vars(
     node: &AstNode,
@@ -786,7 +786,7 @@ fn try_compile_node(node: &AstNode, allowed_vars: Option<&[&str]>) -> Option<Com
         // ── Variable lookup ─────────────────────────────────────────────
         // $ (empty name) always refers to the current element.
         // Named variables: in HOF mode (allowed_vars=Some), only compile if the
-        // variable is in the allowed set (lambda params supplied via vars map).
+        // variable is in the allowed set of lambda parameters.
         // Otherwise they fall back to the tree-walker (see below).
         AstNode::Variable(var) if var.is_empty() => Some(CompiledExpr::VariableLookup(var.clone())),
         AstNode::Variable(var) => {
@@ -1050,8 +1050,7 @@ fn compile_hof_array_and_body(
     allowed_vars: Option<&[&str]>,
 ) -> Option<(Box<CompiledExpr>, Box<CompiledExpr>)> {
     let array = try_compile_expr_inner(array_node, allowed_vars)?;
-    // The enclosing lambda's parameters stay visible in the body (the
-    // evaluator merges them into the inner call's variables), and shadow
+    // The enclosing lambda's parameters stay visible in the body and shadow
     // builtins there as well.
     let mut param_refs: Vec<&str> = params.iter().map(|s| s.as_str()).collect();
     param_refs.extend(allowed_vars.unwrap_or_default().iter().copied());
@@ -1166,7 +1165,8 @@ pub(crate) fn eval_compiled(
     options: &EvaluatorOptions,
     start_time: Option<Instant>,
 ) -> Result<JValue, EvaluatorError> {
-    eval_compiled_inner(expr, data, vars, None, None, options, start_time)
+    let vars = vars.map(CompiledVars::Map);
+    eval_compiled_inner(expr, data, vars.as_ref(), None, None, options, start_time)
 }
 
 /// Like `eval_compiled` but with an optional shape cache for O(1) positional
@@ -1176,7 +1176,7 @@ pub(crate) fn eval_compiled(
 fn eval_compiled_shaped(
     expr: &CompiledExpr,
     data: &JValue,
-    vars: Option<&HashMap<&str, &JValue>>,
+    vars: Option<&CompiledVars<'_>>,
     shape: &ShapeCache,
     options: &EvaluatorOptions,
     start_time: Option<Instant>,
@@ -1184,16 +1184,100 @@ fn eval_compiled_shaped(
     eval_compiled_inner(expr, data, vars, None, Some(shape), options, start_time)
 }
 
-/// Clone the outer variable bindings into a new HashMap with the given capacity hint.
-/// Used by HOF eval arms to create per-iteration variable scopes that merge outer vars
-/// with lambda parameters.
-#[inline]
-fn clone_outer_vars<'a>(
-    vars: Option<&HashMap<&'a str, &'a JValue>>,
-    capacity: usize,
-) -> HashMap<&'a str, &'a JValue> {
-    vars.map(|v| v.iter().map(|(&k, v)| (k, *v)).collect())
-        .unwrap_or_else(|| HashMap::with_capacity(capacity))
+/// A compiled callback borrows its arguments and enclosing bindings for
+/// the duration of the call. Wider stored lambdas keep their indexed map.
+enum CompiledVars<'a> {
+    Map(&'a HashMap<&'a str, &'a JValue>),
+    Frame {
+        params: &'a [String],
+        args: [&'a JValue; 2],
+        parent: Option<&'a Self>,
+    },
+}
+
+impl CompiledVars<'_> {
+    fn get(&self, name: &str) -> Option<&JValue> {
+        let mut scope = self;
+        loop {
+            match scope {
+                Self::Map(vars) => return vars.get(name).copied(),
+                Self::Frame {
+                    params,
+                    args,
+                    parent,
+                } => {
+                    // Later parameters win on duplicate names, as in jsonata-js.
+                    if let Some(i) = params.iter().rposition(|p| p == name) {
+                        return Some(args[i]);
+                    }
+                    scope = (*parent)?;
+                }
+            }
+        }
+    }
+}
+
+/// The compiled and tree-walking paths share the same callback loops.
+/// The caller decides whether the body is safe to compile in this scope.
+struct CompiledCallback<'a> {
+    params: &'a [String],
+    body: Cow<'a, CompiledExpr>,
+    data: &'a JValue,
+    parent: Option<&'a CompiledVars<'a>>,
+    ctx: Option<&'a Context>,
+    shape: Option<&'a ShapeCache>,
+    options: &'a EvaluatorOptions,
+    start_time: Option<Instant>,
+}
+
+impl CompiledCallback<'_> {
+    #[inline]
+    fn call(&self, first: &JValue, second: &JValue) -> Result<JValue, EvaluatorError> {
+        debug_assert!(self.params.len() <= 2);
+        let vars = CompiledVars::Frame {
+            params: self.params,
+            args: [first, second],
+            parent: self.parent,
+        };
+        eval_compiled_inner(
+            &self.body,
+            self.data,
+            Some(&vars),
+            self.ctx,
+            self.shape,
+            self.options,
+            self.start_time,
+        )
+    }
+
+    fn map(&self, items: &[JValue]) -> Result<JValue, EvaluatorError> {
+        let mut result = Vec::with_capacity(items.len());
+        for (i, item) in items.iter().enumerate() {
+            let mapped = self.call(item, &JValue::Number(i as f64))?;
+            if !mapped.is_undefined() {
+                result.push(mapped);
+            }
+        }
+        hof_result_sequence(result, self.options)
+    }
+
+    fn filter(&self, items: &[JValue], single: bool) -> Result<JValue, EvaluatorError> {
+        let mut result = Vec::with_capacity(items.len() / 2);
+        for (i, item) in items.iter().enumerate() {
+            let predicate = self.call(item, &JValue::Number(i as f64))?;
+            if compiled_boolean(&predicate)? {
+                result.push(item.clone());
+            }
+        }
+        filter_result(result, single, self.options)
+    }
+
+    fn reduce(&self, items: &[JValue], mut acc: JValue) -> Result<JValue, EvaluatorError> {
+        for item in items {
+            acc = self.call(&acc, item)?;
+        }
+        Ok(acc)
+    }
 }
 
 /// Evaluate one compiled node, applying jsonata-js's generic unwrap to its
@@ -1201,7 +1285,7 @@ fn clone_outer_vars<'a>(
 fn eval_compiled_inner(
     expr: &CompiledExpr,
     data: &JValue,
-    vars: Option<&HashMap<&str, &JValue>>,
+    vars: Option<&CompiledVars<'_>>,
     ctx: Option<&Context>,
     shape: Option<&ShapeCache>,
     options: &EvaluatorOptions,
@@ -1214,7 +1298,7 @@ fn eval_compiled_inner(
 fn eval_compiled_node(
     expr: &CompiledExpr,
     data: &JValue,
-    vars: Option<&HashMap<&str, &JValue>>,
+    vars: Option<&CompiledVars<'_>>,
     ctx: Option<&Context>,
     shape: Option<&ShapeCache>,
     options: &EvaluatorOptions,
@@ -1226,7 +1310,7 @@ fn eval_compiled_node(
     // path, evaluate_function_call's inline $map/$filter fast-path loops, and any future
     // caller -- funnels through this one function (both eval_compiled and
     // eval_compiled_shaped delegate here), so checking once at entry covers all of them
-    // without having to enumerate call sites. Deliberately timeout-only, no depth check:
+    // without having to enumerate call sites. Timeout and cancellation only, no depth check:
     // self-recursive lambdas cannot compile to CompiledExpr, so genuine recursion always
     // routes through evaluate_internal's own (already guarded) recursion-depth counter.
     check_loop_timeout(options, start_time)?;
@@ -1286,10 +1370,8 @@ fn eval_compiled_node(
         },
 
         CompiledExpr::VariableLookup(var) => {
-            if let Some(vars) = vars {
-                if let Some(val) = vars.get(var.as_str()) {
-                    return Ok((*val).clone());
-                }
+            if let Some(value) = vars.and_then(|scope| scope.get(var)) {
+                return Ok(value.clone());
             }
             // $ (empty var name) refers to the current data
             if var.is_empty() {
@@ -1468,197 +1550,60 @@ fn eval_compiled_node(
         }
 
         // ── Higher-order functions ─────────────────────────────────────────────
-        //
-        // These variants are emitted by try_compile_hof_expr when the HOF argument
-        // is an inline lambda literal with a compilable body. Outer vars are merged
-        // with the lambda params so that nested HOF can access variables from
-        // enclosing lambda scopes (e.g. `$map(a, function($x) { $map(b, function($y) { $x + $y }) })`).
         CompiledExpr::MapCall {
             array,
             params,
             body,
-        } => {
-            let arr_val = eval_compiled_inner(array, data, vars, ctx, shape, options, start_time)?;
-            let single_holder;
-            let items: &[JValue] = match &arr_val {
-                JValue::Array(a) => a.as_slice(),
-                JValue::Undefined => return Ok(JValue::Undefined),
-                other => {
-                    single_holder = [other.clone()];
-                    &single_holder[..]
-                }
-            };
-            let mut result = Vec::with_capacity(items.len());
-            let p0 = params.first().map(|s| s.as_str());
-
-            if let Some(p1) = params.get(1).map(|s| s.as_str()) {
-                // 2-param lambda (element + index): build per-iteration because idx_val
-                // is loop-local and cannot outlive the iteration.
-                for (idx, item) in items.iter().enumerate() {
-                    check_loop_timeout(options, start_time)?;
-                    let idx_val = JValue::Number(idx as f64);
-                    let mut call_vars = clone_outer_vars(vars, 2);
-                    if let Some(p) = p0 {
-                        call_vars.insert(p, item);
-                    }
-                    call_vars.insert(p1, &idx_val);
-                    let mapped = eval_compiled_inner(
-                        body,
-                        data,
-                        Some(&call_vars),
-                        ctx,
-                        shape,
-                        options,
-                        start_time,
-                    )?;
-                    if !mapped.is_undefined() {
-                        result.push(mapped);
-                    }
-                }
-            } else if let Some(p0) = p0 {
-                // 1-param lambda (most common): build HashMap once, update element ref each iteration.
-                let mut call_vars = clone_outer_vars(vars, 1);
-                for item in items.iter() {
-                    check_loop_timeout(options, start_time)?;
-                    call_vars.insert(p0, item);
-                    let mapped = eval_compiled_inner(
-                        body,
-                        data,
-                        Some(&call_vars),
-                        ctx,
-                        shape,
-                        options,
-                        start_time,
-                    )?;
-                    if !mapped.is_undefined() {
-                        result.push(mapped);
-                    }
-                }
-            }
-            // Sequence semantics, same as the tree-walker's `$map`: an empty
-            // result is undefined and a single result unwraps.
-            hof_result_sequence(result, options)
         }
-
-        CompiledExpr::FilterCall {
+        | CompiledExpr::FilterCall {
             array,
             params,
             body,
-        } => {
-            let arr_val = eval_compiled_inner(array, data, vars, ctx, shape, options, start_time)?;
-            if arr_val.is_undefined() || arr_val.is_null() {
-                return Ok(JValue::Undefined);
-            }
-            let single_holder;
-            let (items, was_single) = match &arr_val {
-                JValue::Array(a) => (a.as_slice(), false),
-                other => {
-                    single_holder = [other.clone()];
-                    (&single_holder[..], true)
-                }
-            };
-            let mut result = Vec::with_capacity(items.len() / 2);
-            let p0 = params.first().map(|s| s.as_str());
-
-            if let Some(p1) = params.get(1).map(|s| s.as_str()) {
-                for (idx, item) in items.iter().enumerate() {
-                    check_loop_timeout(options, start_time)?;
-                    let idx_val = JValue::Number(idx as f64);
-                    let mut call_vars = clone_outer_vars(vars, 2);
-                    if let Some(p) = p0 {
-                        call_vars.insert(p, item);
-                    }
-                    call_vars.insert(p1, &idx_val);
-                    let pred = eval_compiled_inner(
-                        body,
-                        data,
-                        Some(&call_vars),
-                        ctx,
-                        shape,
-                        options,
-                        start_time,
-                    )?;
-                    if compiled_boolean(&pred)? {
-                        result.push(item.clone());
-                    }
-                }
-            } else if let Some(p0) = p0 {
-                let mut call_vars = clone_outer_vars(vars, 1);
-                for item in items.iter() {
-                    check_loop_timeout(options, start_time)?;
-                    call_vars.insert(p0, item);
-                    let pred = eval_compiled_inner(
-                        body,
-                        data,
-                        Some(&call_vars),
-                        ctx,
-                        shape,
-                        options,
-                        start_time,
-                    )?;
-                    if compiled_boolean(&pred)? {
-                        result.push(item.clone());
-                    }
-                }
-            }
-            // `was_single` used to gate the unwrap; the sequence rule is the
-            // same whether the input was an array or a lone value.
-            let _ = was_single;
-            hof_result_sequence(result, options)
         }
-
-        CompiledExpr::ReduceCall {
+        | CompiledExpr::ReduceCall {
             array,
             params,
             body,
-            initial,
+            ..
         } => {
-            let arr_val = eval_compiled_inner(array, data, vars, ctx, shape, options, start_time)?;
-            let single_holder;
-            let items: &[JValue] = match &arr_val {
-                JValue::Array(a) => a.as_slice(),
-                JValue::Null => return Ok(JValue::Null),
+            let input = eval_compiled_inner(array, data, vars, ctx, shape, options, start_time)?;
+            let items = match &input {
                 JValue::Undefined => return Ok(JValue::Undefined),
-                other => {
-                    single_holder = [other.clone()];
-                    &single_holder[..]
+                JValue::Null if matches!(expr, CompiledExpr::FilterCall { .. }) => {
+                    return Ok(JValue::Undefined);
                 }
-            };
-            let (start_idx, mut accumulator) = if let Some(init_expr) = initial {
-                let init_val =
-                    eval_compiled_inner(init_expr, data, vars, ctx, shape, options, start_time)?;
-                if items.is_empty() {
-                    return Ok(init_val);
-                }
-                (0usize, init_val)
-            } else {
-                if items.is_empty() {
+                JValue::Null if matches!(expr, CompiledExpr::ReduceCall { .. }) => {
                     return Ok(JValue::Null);
                 }
-                (1, items[0].clone())
+                JValue::Array(a) => a.as_slice(),
+                value => std::slice::from_ref(value),
             };
-            let acc_param = params[0].as_str();
-            let item_param = params[1].as_str();
-            for item in items[start_idx..].iter() {
-                check_loop_timeout(options, start_time)?;
-                // Per-iteration HashMap: &accumulator borrow must be released before we
-                // can reassign `accumulator`. `drop(call_vars)` ends the borrow.
-                let mut call_vars = clone_outer_vars(vars, 2);
-                call_vars.insert(acc_param, &accumulator);
-                call_vars.insert(item_param, item);
-                let new_acc = eval_compiled_inner(
-                    body,
-                    data,
-                    Some(&call_vars),
-                    ctx,
-                    shape,
-                    options,
-                    start_time,
-                )?;
-                drop(call_vars);
-                accumulator = new_acc;
+            let callback = CompiledCallback {
+                params,
+                body: Cow::Borrowed(body),
+                data,
+                parent: vars,
+                ctx,
+                shape,
+                options,
+                start_time,
+            };
+            match expr {
+                CompiledExpr::MapCall { .. } => callback.map(items),
+                CompiledExpr::FilterCall { .. } => callback.filter(items, false),
+                CompiledExpr::ReduceCall { initial, .. } => {
+                    if let Some(init) = initial {
+                        let acc =
+                            eval_compiled_inner(init, data, vars, ctx, shape, options, start_time)?;
+                        callback.reduce(items, acc)
+                    } else if let Some((first, rest)) = items.split_first() {
+                        callback.reduce(rest, first.clone())
+                    } else {
+                        Ok(JValue::Null)
+                    }
+                }
+                _ => unreachable!(),
             }
-            Ok(accumulator)
         }
     }
 }
@@ -2141,7 +2086,7 @@ fn try_compile_path(
 fn field_chain_by_path_rules(
     fields: &[&String],
     data: &JValue,
-    vars: Option<&HashMap<&str, &JValue>>,
+    vars: Option<&CompiledVars<'_>>,
     ctx: Option<&Context>,
     options: &EvaluatorOptions,
     start_time: Option<Instant>,
@@ -2161,7 +2106,7 @@ fn compiled_eval_field_path(
     steps: &[CompiledStep],
     from_dollar: bool,
     data: &JValue,
-    vars: Option<&HashMap<&str, &JValue>>,
+    vars: Option<&CompiledVars<'_>>,
     ctx: Option<&Context>,
     options: &EvaluatorOptions,
     start_time: Option<Instant>,
@@ -2399,7 +2344,7 @@ fn compiled_apply_filter(
     filter: &CompiledExpr,
     value: &JValue,
     shape: Option<&ShapeCache>,
-    vars: Option<&HashMap<&str, &JValue>>,
+    vars: Option<&CompiledVars<'_>>,
     ctx: Option<&Context>,
     options: &EvaluatorOptions,
     start_time: Option<Instant>,
@@ -5169,6 +5114,25 @@ impl Evaluator {
             // A parameter without an argument is undefined, as on the
             // tree-walking path. A compiled body reads only its parameters.
             let undefined = JValue::Undefined;
+            if stored.params.len() <= 2 {
+                let vars = CompiledVars::Frame {
+                    params: &stored.params,
+                    args: [
+                        args.first().unwrap_or(&undefined),
+                        args.get(1).unwrap_or(&undefined),
+                    ],
+                    parent: None,
+                };
+                return eval_compiled_inner(
+                    ce,
+                    call_data,
+                    Some(&vars),
+                    None,
+                    None,
+                    &self.options,
+                    self.start_time,
+                );
+            }
             let vars: HashMap<&str, &JValue> = stored
                 .params
                 .iter()
@@ -5196,6 +5160,46 @@ impl Evaluator {
             stored.thunk,
             Some(stored),
         )
+    }
+
+    /// Resolve a direct or stored callback once before iterating. Inline
+    /// bodies use the current input, stored bodies retain their captured input.
+    fn compiled_callback<'a>(
+        &'a self,
+        node: &'a AstNode,
+        data: &'a JValue,
+        arity: std::ops::RangeInclusive<usize>,
+    ) -> Option<CompiledCallback<'a>> {
+        let (params, body, data) = match node {
+            AstNode::Variable(name) => {
+                let stored = self.context.lookup_lambda_value(name)?;
+                if !arity.contains(&stored.params.len()) {
+                    return None;
+                }
+                let body = self.usable_compiled_body(stored)?;
+                let input = stored.captured_data.as_ref().unwrap_or(data);
+                (&stored.params, Cow::Borrowed(body), input)
+            }
+            _ => {
+                let (params, body) = extract_inline_lambda(node)?;
+                if !arity.contains(&params.len()) {
+                    return None;
+                }
+                let names: Vec<_> = params.iter().map(String::as_str).collect();
+                let compiled = self.compile_in_scope(body, Some(&names))?;
+                (params, Cow::Owned(compiled), data)
+            }
+        };
+        Some(CompiledCallback {
+            params,
+            body,
+            data,
+            parent: None,
+            ctx: None,
+            shape: None,
+            options: &self.options,
+            start_time: self.start_time,
+        })
     }
 
     /// Get the number of parameters a callback function expects by inspecting its AST.
@@ -9189,71 +9193,11 @@ impl Evaluator {
 
                 match array {
                     JValue::Array(arr) => {
-                        // Detect how many parameters the callback expects
-                        let param_count = self.get_callback_param_count(&args[1]);
-
-                        // CompiledExpr fast path: direct lambda with 1 param, compilable body
-                        if param_count == 1 {
-                            if let AstNode::Lambda {
-                                params,
-                                body,
-                                signature: None,
-                                thunk: false,
-                            } = &args[1]
-                            {
-                                let var_refs: Vec<&str> =
-                                    params.iter().map(|s| s.as_str()).collect();
-                                if let Some(compiled) = self.compile_in_scope(body, Some(&var_refs))
-                                {
-                                    let param_name = params[0].as_str();
-                                    let mut result = Vec::with_capacity(arr.len());
-                                    let mut vars = HashMap::new();
-                                    for item in arr.iter() {
-                                        vars.insert(param_name, item);
-                                        let mapped = eval_compiled(
-                                            &compiled,
-                                            data,
-                                            Some(&vars),
-                                            &self.options,
-                                            self.start_time,
-                                        )?;
-                                        if !mapped.is_undefined() {
-                                            result.push(mapped);
-                                        }
-                                    }
-                                    return hof_result_sequence(result, &self.options);
-                                }
-                            }
-                            // Stored lambda variable fast path: $var with pre-compiled body
-                            if let AstNode::Variable(var_name) = &args[1] {
-                                if let Some(stored) =
-                                    self.context.lookup_lambda_value(var_name).cloned()
-                                {
-                                    if let Some(ce) = self.usable_compiled_body(&stored) {
-                                        let param_name = stored.params[0].as_str();
-                                        let call_data =
-                                            stored.captured_data.as_ref().unwrap_or(data);
-                                        let mut result = Vec::with_capacity(arr.len());
-                                        let mut vars: HashMap<&str, &JValue> = HashMap::new();
-                                        for item in arr.iter() {
-                                            vars.insert(param_name, item);
-                                            let mapped = eval_compiled(
-                                                ce,
-                                                call_data,
-                                                Some(&vars),
-                                                &self.options,
-                                                self.start_time,
-                                            )?;
-                                            if !mapped.is_undefined() {
-                                                result.push(mapped);
-                                            }
-                                        }
-                                        return hof_result_sequence(result, &self.options);
-                                    }
-                                }
-                            }
+                        if let Some(callback) = self.compiled_callback(&args[1], data, 1..=2) {
+                            return callback.map(&arr);
                         }
 
+                        let param_count = self.get_callback_param_count(&args[1]);
                         // Only create the array value if callback uses 3 parameters
                         let arr_value = if param_count >= 3 {
                             Some(JValue::Array(arr.clone()))
@@ -9317,66 +9261,11 @@ impl Evaluator {
                     }
                 };
 
-                // Detect how many parameters the callback expects
-                let param_count = self.get_callback_param_count(&args[1]);
-
-                // CompiledExpr fast path: direct lambda with 1 param, compilable body
-                if param_count == 1 {
-                    if let AstNode::Lambda {
-                        params,
-                        body,
-                        signature: None,
-                        thunk: false,
-                    } = &args[1]
-                    {
-                        let var_refs: Vec<&str> = params.iter().map(|s| s.as_str()).collect();
-                        if let Some(compiled) = self.compile_in_scope(body, Some(&var_refs)) {
-                            let param_name = params[0].as_str();
-                            let mut result = Vec::with_capacity(items.len() / 2);
-                            let mut vars = HashMap::new();
-                            for item in items.iter() {
-                                vars.insert(param_name, item);
-                                let pred_result = eval_compiled(
-                                    &compiled,
-                                    data,
-                                    Some(&vars),
-                                    &self.options,
-                                    self.start_time,
-                                )?;
-                                if compiled_boolean(&pred_result)? {
-                                    result.push(item.clone());
-                                }
-                            }
-                            return filter_result(result, was_single_value, &self.options);
-                        }
-                    }
-                    // Stored lambda variable fast path: $var with pre-compiled body
-                    if let AstNode::Variable(var_name) = &args[1] {
-                        if let Some(stored) = self.context.lookup_lambda_value(var_name).cloned() {
-                            if let Some(ce) = self.usable_compiled_body(&stored) {
-                                let param_name = stored.params[0].as_str();
-                                let call_data = stored.captured_data.as_ref().unwrap_or(data);
-                                let mut result = Vec::with_capacity(items.len() / 2);
-                                let mut vars: HashMap<&str, &JValue> = HashMap::new();
-                                for item in items.iter() {
-                                    vars.insert(param_name, item);
-                                    let pred_result = eval_compiled(
-                                        ce,
-                                        call_data,
-                                        Some(&vars),
-                                        &self.options,
-                                        self.start_time,
-                                    )?;
-                                    if compiled_boolean(&pred_result)? {
-                                        result.push(item.clone());
-                                    }
-                                }
-                                return filter_result(result, was_single_value, &self.options);
-                            }
-                        }
-                    }
+                if let Some(callback) = self.compiled_callback(&args[1], data, 1..=2) {
+                    return callback.filter(items, was_single_value);
                 }
 
+                let param_count = self.get_callback_param_count(&args[1]);
                 // Only create the array value if callback uses 3 parameters
                 let arr_value = if param_count >= 3 {
                     Some(callback_array_arg(&array, items))
@@ -9456,59 +9345,8 @@ impl Evaluator {
 
                 let start_idx = if args.len() == 3 { 0 } else { 1 };
 
-                // CompiledExpr fast path: direct lambda with 2 params, compilable body
-                if param_count == 2 {
-                    if let AstNode::Lambda {
-                        params,
-                        body,
-                        signature: None,
-                        thunk: false,
-                    } = &args[1]
-                    {
-                        let var_refs: Vec<&str> = params.iter().map(|s| s.as_str()).collect();
-                        if let Some(compiled) = self.compile_in_scope(body, Some(&var_refs)) {
-                            let acc_name = params[0].as_str();
-                            let item_name = params[1].as_str();
-                            for item in items[start_idx..].iter() {
-                                let vars: HashMap<&str, &JValue> =
-                                    HashMap::from([(acc_name, &accumulator), (item_name, item)]);
-                                accumulator = eval_compiled(
-                                    &compiled,
-                                    data,
-                                    Some(&vars),
-                                    &self.options,
-                                    self.start_time,
-                                )?;
-                            }
-                            return Ok(accumulator);
-                        }
-                    }
-                    // Stored lambda variable fast path: $var with pre-compiled body
-                    if let AstNode::Variable(var_name) = &args[1] {
-                        if let Some(stored) = self.context.lookup_lambda_value(var_name).cloned() {
-                            if stored.params.len() == 2 {
-                                if let Some(ce) = self.usable_compiled_body(&stored) {
-                                    let acc_param = stored.params[0].as_str();
-                                    let item_param = stored.params[1].as_str();
-                                    let call_data = stored.captured_data.as_ref().unwrap_or(data);
-                                    for item in items[start_idx..].iter() {
-                                        let vars: HashMap<&str, &JValue> = HashMap::from([
-                                            (acc_param, &accumulator),
-                                            (item_param, item),
-                                        ]);
-                                        accumulator = eval_compiled(
-                                            ce,
-                                            call_data,
-                                            Some(&vars),
-                                            &self.options,
-                                            self.start_time,
-                                        )?;
-                                    }
-                                    return Ok(accumulator);
-                                }
-                            }
-                        }
-                    }
+                if let Some(callback) = self.compiled_callback(&args[1], data, 2..=2) {
+                    return callback.reduce(&items[start_idx..], accumulator);
                 }
 
                 // Only create the array value if callback uses 4 parameters
@@ -12818,6 +12656,24 @@ fn transform_unshare(value: &JValue) -> Result<JValue, EvaluatorError> {
 mod tests {
     use super::*;
     use crate::ast::{BinaryOp, UnaryOp};
+
+    #[test]
+    fn compiled_callback_bindings_shadow_and_restore_outer_parameters() {
+        for (source, expected) in [
+            (
+                "$map([3,8], function($x,$i) { \
+                 $reduce([1,2], function($a,$x){$a + $x + $i}, $x) + $x })",
+                "[9,21]",
+            ),
+            ("$map([6,9],function($x,$x){$x})", "[0,1]"),
+        ] {
+            let ast = parser::parse(source).unwrap();
+            let compiled = try_compile_expr(&ast).expect("must exercise compiled callbacks");
+            let options = EvaluatorOptions::default();
+            let actual = eval_compiled(&compiled, &JValue::Null, None, &options, None).unwrap();
+            assert_eq!(actual, JValue::from_json_str(expected).unwrap(), "{source}");
+        }
+    }
 
     // --- 2.2.17: transform matches by identity --------------------------------
 

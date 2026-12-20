@@ -129,6 +129,13 @@ def _callback_cases():
         1 + sum(values),
     )
     yield (
+        "Stored reducer without initial value",
+        "($f := function($a,$v){$a + $v}; $reduce(values,$f))",
+        data,
+        25,
+        sum(values),
+    )
+    yield (
         "Nested map with capture",
         "$map(values, function($x) { $map([1, 2], function($y) { $x + $y }) })",
         data,
