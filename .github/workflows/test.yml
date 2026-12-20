@@ -103,7 +103,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         run: |
           uv run --no-sync python scripts/check_doc_examples.py
-          uv run --isolated --only-group docs --frozen mkdocs build --site-dir "$RUNNER_TEMP/docs"
+          uv run --isolated --only-group docs --frozen mkdocs build --strict --site-dir "$RUNNER_TEMP/docs"
 
       - name: Test benchmark report generators
         if: >-
