@@ -34,6 +34,15 @@ class ReleaseChecks(unittest.TestCase):
                 if action and not action.startswith("./"):
                     self.assertRegex(action, r"@[0-9a-f]{40}$")
 
+    def test_hosted_record_jobs_call_python3(self):
+        # These jobs set up no Python, and they only run after a real
+        # publish, so a missing `python` would fail too late to retry cheaply.
+        script = (ROOT / ".github/scripts/record_performance_docs.sh").read_text()
+        steps = [*JOBS["benchmark-and-record"]["steps"], *MANUAL["jobs"]["record"]["steps"]]
+        for text in [script, *(step.get("run", "") for step in steps)]:
+            for line in text.splitlines():
+                self.assertNotRegex(line.strip(), r"^python ")
+
     def test_mac_runner_only_measures_release_performance(self):
         for name in ("build-wheels", "build-cli-binaries", "test-wheels"):
             platforms = JOBS[name]["strategy"]["matrix"]["platform"]

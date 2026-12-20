@@ -846,7 +846,7 @@ jobs:
         if: steps.baseline.outputs.has_baseline == 'true' && steps.baseline.outputs.already_recorded != 'true'
         run: |
           cd benchmarks
-          python python/compare.py baseline/baseline.json "$RUNNER_TEMP/measurements/release-results.json"
+          python3 python/compare.py baseline/baseline.json "$RUNNER_TEMP/measurements/release-results.json"
 
       - name: Record results to benchmark-data
         run: |
