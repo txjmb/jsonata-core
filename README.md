@@ -119,14 +119,13 @@ Compare [benchmarks by workload](https://github.com/txjmb/jsonata-core/blob/main
     <source media="(prefers-color-scheme: dark)"
             srcset="https://raw.githubusercontent.com/txjmb/jsonata-core/main/docs/assets/realistic-workload-dark.svg">
     <img width="880"
-         alt="Realistic-workload benchmark on a 100-product dataset, lower is better: jsonatapy is 7.9x faster than the jsonata-js reference on the geometric mean of 5 e-commerce queries, and the pure-Rust jsonata-core engine is faster still."
+         alt="Microseconds per evaluation on 100 products. The geometric mean of jsonata-js time divided by jsonatapy time is 7.9 across 5 queries."
          src="https://raw.githubusercontent.com/txjmb/jsonata-core/main/docs/assets/realistic-workload-light.svg">
   </picture>
 </a>
 
-*Click the chart for the full category-by-category tables, including jsonata-python
-and jsonata-rs, which are left off the chart because at 68 ms–9 s they would
-flatten everything else into a sliver.*
+*Open the chart for iteration counts, measurement conditions and the
+jsonata-python and jsonata-rs comparisons.*
 <!-- END generated performance chart -->
 
 ## Compatibility and project history
