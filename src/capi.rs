@@ -23,18 +23,18 @@
 //!   (message prefixed "internal error:"); they do not unwind into the
 //!   caller or abort the host process.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 
 use crate::evaluator::{self, EvaluatorOptions};
+use crate::parser;
 use crate::value::JValue;
-use crate::{parser, vm};
 
 pub struct JsonataExpr {
     ast: crate::ast::AstNode,
-    bytecode: OnceCell<Option<vm::BytecodeProgram>>,
+    cache: crate::expression::CompilationCache,
     /// Variables registered via `jsonata_bind_var`, applied on every
     /// subsequent `jsonata_evaluate`. Non-empty bindings force the
     /// tree-walker (the VM path takes no user context), mirroring the
@@ -179,7 +179,7 @@ pub unsafe extern "C" fn jsonata_compile(expr_utf8: *const c_char) -> *mut Jsona
             clear_error();
             Box::into_raw(Box::new(JsonataExpr {
                 ast,
-                bytecode: OnceCell::new(),
+                cache: crate::expression::CompilationCache::default(),
                 bindings: Vec::new(),
                 host_fns: Vec::new(),
                 options: EvaluatorOptions::default(),
@@ -368,7 +368,7 @@ pub unsafe extern "C" fn jsonata_evaluate(
         // bytecode AND no user bindings or host functions exist, tree-walker
         // otherwise (the VM takes no host registry).
         let result = if expr.bindings.is_empty() && expr.host_fns.is_empty() {
-            crate::expression::run_compiled(&expr.ast, &expr.bytecode, &data, expr.options.clone())
+            crate::expression::run_compiled(&expr.ast, &expr.cache, &data, expr.options.clone())
         } else {
             let mut context = evaluator::Context::new();
             for (name, value) in &expr.bindings {
