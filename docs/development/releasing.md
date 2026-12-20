@@ -50,6 +50,10 @@ The optional `release_name` appears in the changelog and GitHub Release title.
    during the build, the push fails without creating the tag. Both registries wait
    for this step. The GitHub Release requires both publishers to succeed.
 
+All release builds, wheel tests and backfills use GitHub-hosted runners.
+If a hosted macOS runner is unavailable, retry the failed jobs when capacity
+returns. Keep the persistent Mac Mini dedicated to benchmarks.
+
 ## Recover a partial release
 
 Use **Re-run failed jobs** on the original workflow run while its artifacts are
@@ -64,12 +68,10 @@ elsewhere, stop and reconcile the release history. Never move a published tag.
 
 ## After publication
 
-- **Runs the performance benchmark suite on the self-hosted Mac Mini runner** (not a GitHub-hosted
-  runner — single-sample wall-clock benchmarks on shared/virtualized cloud runners are dominated
-  by noise, confirmed empirically: identical code measured twice swung -66% to +120%), records the
-  results to the `benchmark-data` branch under `results/macos-arm64/`, regenerates
-  `docs/performance.md` from this release's numbers and commits it to `main`, and opens an issue
-  if any benchmark regressed more than 10% versus the previous release.
+- The Mac Mini measures release performance with read-only repository access.
+  A GitHub-hosted job downloads its JSON results, saves the baseline under
+  `results/macos-arm64/` on `benchmark-data`, updates the performance page and
+  README chart on `main`, and opens an issue for regressions above 10%.
   - This runner needs Node.js manually provisioned once (`scripts/setup-macos-benchmark-runner.sh`,
     run directly on the runner host, not in CI) — everything else (Python via `uv`, the Rust
     toolchain) is installed fresh by the workflow's own GitHub Actions on every run. See that
