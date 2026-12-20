@@ -255,6 +255,24 @@ class TestArrayFunctions:
     """Test built-in array functions"""
 
     @pytest.mark.parametrize("bindings", [None, {}], ids=["default", "tree"])
+    @pytest.mark.parametrize(
+        "expr,expected",
+        [
+            ("$map([1,2],function($v){$map([],function($x){$x})})", [[], []]),
+            ("$map([1,2],function($v){$map(missing,function($x){$x})})", None),
+            ("$map([1,2],function($v){$map([$v],function($x){$x+offset})})", [[11], [12]]),
+            ("$map([1,2],function($x){$reduce([1,2],function($a,$v){$a+$v+$x},0)})", [5, 7]),
+            (
+                "($filter := function($xs,$f){42}; "
+                "$map([1,2],function($v){$filter([$v],function($x){true})}))",
+                [42, 42],
+            ),
+        ],
+    )
+    def test_nested_tail_callbacks(self, expr, expected, bindings):
+        assert jsonatapy.compile(expr).evaluate({"offset": 10}, bindings) == expected
+
+    @pytest.mark.parametrize("bindings", [None, {}], ids=["default", "tree"])
     def test_nested_indexed_callbacks(self, bindings):
         expr = jsonatapy.compile(
             "$map([3,8],function($x,$i){$filter([1,3,6],function($x,$j){$j >= $i})})"

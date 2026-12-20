@@ -142,6 +142,13 @@ def _callback_cases():
         10,
         [[v + 1, v + 2] for v in values],
     )
+    yield (
+        "Nested reduce with capture",
+        "$map(values, function($x) { $reduce([1,2], function($a,$v) { $a + $v + $x }, 0) })",
+        data,
+        10,
+        [3 + 2 * v for v in values],
+    )
 
 
 def _cases():

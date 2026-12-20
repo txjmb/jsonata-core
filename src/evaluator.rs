@@ -1026,18 +1026,29 @@ fn try_compile_node(node: &AstNode, allowed_vars: Option<&[&str]>) -> Option<Com
     }
 }
 
-/// Extract an inline lambda's params and body from an AST node, returning `None` if the
-/// node is not a simple lambda (i.e. has a signature or is a TCO thunk).
+/// Only direct calls to the three compiled higher-order builtins can skip
+/// the tail-call trampoline. The body still has to compile in scope, which
+/// rules out shadowed builtins, recursion and unsupported inner callbacks.
 fn extract_inline_lambda(node: &AstNode) -> Option<(&Vec<String>, &AstNode)> {
-    match node {
-        AstNode::Lambda {
-            params,
-            body,
-            signature: None,
-            thunk: false,
-        } => Some((params, body)),
-        _ => None,
+    let AstNode::Lambda {
+        params,
+        body,
+        signature: None,
+        thunk,
+    } = node
+    else {
+        return None;
+    };
+    if *thunk
+        && !matches!(
+            body.as_ref(),
+            AstNode::Function { name, is_builtin: true, .. }
+                if matches!(name.as_str(), "map" | "filter" | "reduce")
+        )
+    {
+        return None;
     }
+    Some((params, body))
 }
 
 /// Compile the array argument + lambda body for a HOF call, returning `None` if either
@@ -1064,7 +1075,7 @@ fn compile_hof_array_and_body(
 /// Returns `None` when:
 /// - The callback is not an inline lambda (e.g. a stored variable `$f`) — fall back so
 ///   the tree-walker can look up the lambda at runtime.
-/// - The lambda has a signature or is a TCO thunk — semantics require the full evaluator.
+/// - The lambda has a signature or needs the tail-call trampoline.
 /// - The lambda body is not fully compilable — fall back transparently.
 /// - Param count is outside the supported range (see per-function constraints below).
 fn try_compile_hof_expr(
@@ -1239,7 +1250,7 @@ impl CompiledCallback<'_> {
             args: [first, second],
             parent: self.parent,
         };
-        eval_compiled_inner(
+        let result = eval_compiled_node(
             &self.body,
             self.data,
             Some(&vars),
@@ -1247,7 +1258,15 @@ impl CompiledCallback<'_> {
             self.shape,
             self.options,
             self.start_time,
-        )
+        )?;
+        // Like jsonata-js's trampoline, return a direct tail call's raw
+        // result (#250). An enclosing map must see [] and [x] as items.
+        match self.body.as_ref() {
+            CompiledExpr::MapCall { .. }
+            | CompiledExpr::FilterCall { .. }
+            | CompiledExpr::ReduceCall { .. } => Ok(result),
+            _ => Ok(result.unwrap_sequence()),
+        }
     }
 
     fn map(&self, items: &[JValue]) -> Result<JValue, EvaluatorError> {
@@ -12683,7 +12702,8 @@ mod tests {
     }
 
     #[test]
-    fn compiled_callback_bindings_shadow_and_restore_outer_parameters() {
+    fn compiled_callbacks_preserve_scope_and_sequence_boundaries() {
+        // Expected values from the pinned jsonata-js.
         for (source, expected) in [
             (
                 "$map([3,8], function($x,$i) { \
@@ -12691,12 +12711,48 @@ mod tests {
                 "[9,21]",
             ),
             ("$map([6,9],function($x,$x){$x})", "[0,1]"),
+            (
+                "$map([1,2],function($v){$filter([1],function($x){$x=$v})})",
+                "[[1],[]]",
+            ),
+            (
+                "$map([1,2],function($x){$map([1,2],function($y){ \
+                 $map([$y],function($z){$x+$y+$z}) })})",
+                "[[[3],[5]],[[4],[6]]]",
+            ),
+            (
+                "$map([1,2],function($x){$reduce([2,3],function($a,$v){$a+$v},$x)})",
+                "[6,7]",
+            ),
+            (
+                "$map([1,2],function($x){$reduce([1,2],function($a,$v){ \
+                 $map([$v],function($x){$x}) },0)})",
+                "[[2],[2]]",
+            ),
+            (
+                "$map([1,2],function($x){$map([$x],function($v){$v}) + 10})",
+                "[11,12]",
+            ),
         ] {
             let ast = parser::parse(source).unwrap();
             let compiled = try_compile_expr(&ast).expect("must exercise compiled callbacks");
             let options = EvaluatorOptions::default();
             let actual = eval_compiled(&compiled, &JValue::Null, None, &options, None).unwrap();
             assert_eq!(actual, JValue::from_json_str(expected).unwrap(), "{source}");
+        }
+    }
+
+    #[test]
+    fn unsupported_tail_callbacks_still_use_the_trampoline() {
+        for source in [
+            "$map([1],function($v){$keys({})})",
+            "$map([1],function($v){$f($v)})",
+            "$map([1],function($v){$v ? $map([1],function($x){$x}) : 0})",
+            "$map([1],function($v)<n:a>{$map([$v],function($x){$x})})",
+            "$map([1],function($filter){$filter([1],function($x){true})})",
+        ] {
+            let ast = parser::parse(source).unwrap();
+            assert!(try_compile_expr(&ast).is_none(), "{source}");
         }
     }
 
