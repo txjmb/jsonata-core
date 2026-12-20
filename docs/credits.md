@@ -88,7 +88,7 @@ jsonatapy relies on excellent open-source libraries:
 - **regex** - Regular expression engine
 - **thiserror** - Error handling macros
 
-See [Cargo.toml](../Cargo.toml) for the complete dependency list.
+See [Cargo.toml](https://github.com/txjmb/jsonata-core/blob/main/Cargo.toml) for the complete dependency list.
 
 ### Python Packages
 
@@ -159,18 +159,6 @@ Documentation references and inspiration:
 - **PyCharm** for Python development
 - **Vim/Neovim** with LSP support
 
-## Recognition
-
-### Performance Achievements
-
-jsonatapy achieves **4.5x faster than JavaScript** on average, thanks to:
-- Rust's zero-cost abstractions
-- Efficient memory management (Rc-wrapped values)
-- Optimized evaluation strategies
-- Native compiled code vs interpreted JavaScript
-
-This performance enables new use cases and higher throughput applications.
-
 ## How to Contribute
 
 Want to be part of the credits? See our [Contributing Guide](development/contributing.md) to get started!
@@ -186,7 +174,6 @@ Want to be part of the credits? See our [Contributing Guide](development/contrib
 
 - **Issues:** [GitHub Issues](https://github.com/txjmb/jsonata-core/issues)
 - **Discussions:** [GitHub Discussions](https://github.com/txjmb/jsonata-core/discussions)
-- **Email:** Contact information (if available)
 
 ## License
 

@@ -154,16 +154,6 @@ CLAIMS: list[Claim] = [
     ),
     Claim(
         "docs/migration-from-jsonata-python.md",
-        r"Passes (?P<passing>\d+)/(?P<total>\d+) reference test suite tests",
-        {"passing": "passing", "total": "total"},
-    ),
-    Claim(
-        "docs/migration-from-jsonata-python.md",
-        r"implements the JSONata (?P<version>[\d.]+) specification \((?P<passing>\d+)/(?P<total>\d+)",
-        {"version": "version", "passing": "passing", "total": "total"},
-    ),
-    Claim(
-        "docs/migration-from-jsonata-python.md",
         r"passes \*\*(?P<passing>\d+)/(?P<total>\d+)\*\*(?: \([\d.]+%\))? of the official JSONata reference test suite",
         {"passing": "passing", "total": "total"},
     ),
@@ -191,14 +181,6 @@ CLAIMS: list[Claim] = [
     Claim(
         "docs/jsonata-language.md",
         r"\*\*(?P<passing>\d+)/(?P<total>\d+) tests passing\*\*",
-        {"passing": "passing", "total": "total"},
-    ),
-    Claim(
-        "docs/README.md", r"Full JSONata (?P<version>[\d.]+) support", {"version": "implemented"}
-    ),
-    Claim(
-        "docs/README.md",
-        r"(?P<passing>\d+)/(?P<total>\d+) test suite compatibility",
         {"passing": "passing", "total": "total"},
     ),
     Claim(

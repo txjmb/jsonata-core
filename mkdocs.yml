@@ -5,6 +5,8 @@ site_url: https://txjmb.github.io/jsonata-core
 
 # Disable Jekyll processing on GitHub Pages
 use_directory_urls: true
+exclude_docs: |
+  /README.md
 
 repo_name: jsonata-core
 repo_url: https://github.com/txjmb/jsonata-core
