@@ -39,6 +39,22 @@ def test_lazy_matches_eager_vm(expr):
     assert lazy_eval(expr, PRODUCTS) == eager_eval(expr, PRODUCTS)
 
 
+@pytest.mark.parametrize(
+    "items,expected",
+    [
+        ([{}, {"v": []}, {}], []),
+        ([{"v": [1]}, {}], [1]),
+        ([{"v": []}, {"v": [2]}], 2),
+        ([{"v": [1]}, {"v": None}], [1, None]),
+        ([{}, [{"v": [1]}]], 1),
+    ],
+)
+def test_projection_preserves_single_array_only_for_one_defined_field(items, expected):
+    data = {"items": items}
+    assert lazy_eval("items.v", data) == expected
+    assert eager_eval("items.v", data) == expected
+
+
 def test_lazy_missing_field_is_undefined():
     # Field-mapping shape (VM-compiled, same route as products.price):
     # a missing key on lazy elements yields undefined -> None.
@@ -207,6 +223,11 @@ class TestLazyErrors:
     def test_touched_bad_field_raises_typeerror(self):
         with pytest.raises(TypeError):
             jsonatapy.compile("bad").evaluate(self.BAD)
+
+    def test_later_field_error_precedes_projection_length_error(self):
+        data = {"items": [{"bad": 1}, {"bad": 2}, self.BAD]}
+        with pytest.raises(TypeError):
+            jsonatapy.compile("items.bad").evaluate(data, max_sequence_length=1)
 
     def test_materializing_bad_object_raises_typeerror(self):
         with pytest.raises(TypeError):
