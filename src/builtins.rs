@@ -388,6 +388,55 @@ fn spread_array(
     Ok(JValue::array(result))
 }
 
+/// These four builtins share the signature `<a<n>:n>`. For exactly one
+/// array, check the element type while folding. All other calls still go
+/// through signature validation for arity, scalar coercion and undefined.
+fn numeric_aggregate(
+    name: &str,
+    args: &[JValue],
+    context: Option<&JValue>,
+) -> Result<JValue, EvaluatorError> {
+    fn fold(
+        values: &[JValue],
+        mut acc: f64,
+        combine: impl Fn(f64, f64) -> f64,
+    ) -> Result<f64, EvaluatorError> {
+        for value in values {
+            let JValue::Number(n) = value else {
+                let error = crate::signature::SignatureError::ArrayTypeMismatch {
+                    index: 1,
+                    expected: "Number".to_string(),
+                };
+                return Err(EvaluatorError::TypeError(error.to_string()));
+            };
+            acc = combine(acc, *n);
+        }
+        Ok(acc)
+    }
+
+    let coerced = if matches!(args, [JValue::Array(_)]) {
+        None
+    } else {
+        crate::evaluator::validate_builtin_args(name, args, context)?
+    };
+    let [JValue::Array(values)] = coerced.as_deref().unwrap_or(args) else {
+        return Ok(JValue::Undefined);
+    };
+    if values.is_empty() && name != "sum" {
+        return Ok(JValue::Undefined);
+    }
+
+    let sum = || fold(values, 0.0, |a, b| a + b);
+    let result = match name {
+        "sum" => sum()?,
+        "average" => sum()? / values.len() as f64,
+        "min" => fold(values, f64::INFINITY, |a, b| if b < a { b } else { a })?,
+        "max" => fold(values, f64::NEG_INFINITY, |a, b| if b > a { b } else { a })?,
+        _ => unreachable!("unexpected numeric aggregate"),
+    };
+    Ok(JValue::Number(result))
+}
+
 /// `dispatch_pure`, with `context` `None` for a call that takes no argument
 /// from the context (a builtin's partial application, #287): it is then
 /// undefined, and no argument is shifted behind it.
@@ -457,6 +506,10 @@ pub(crate) fn dispatch_pure_with(
     };
 
     // 3. Validate and coerce against the jsonata-js signature.
+    if matches!(name, "sum" | "min" | "max" | "average") {
+        return numeric_aggregate(name, args, validation_context);
+    }
+
     let sig_storage: Vec<JValue>;
     let args: &[JValue] =
         match crate::evaluator::validate_builtin_args(name, args, validation_context)? {
@@ -1003,43 +1056,6 @@ pub(crate) fn dispatch_pure_with(
         }
 
         // ── Aggregation functions ───────────────────────────────────────
-        "sum" => match args.first() {
-            Some(v) if v.is_undefined() => Ok(JValue::Undefined),
-            None => Err(EvaluatorError::EvaluationError(
-                "sum() requires exactly 1 argument".to_string(),
-            )),
-            Some(JValue::Null) => Ok(JValue::Null),
-            Some(JValue::Array(arr)) => Ok(crate::evaluator::aggregation::sum(arr)?),
-            Some(JValue::Number(n)) => Ok(JValue::Number(*n)),
-            Some(other) => Ok(functions::numeric::sum(std::slice::from_ref(other))?),
-        },
-        "max" => match args.first() {
-            Some(v) if v.is_undefined() => Ok(JValue::Undefined),
-            Some(JValue::Null) | None => Ok(JValue::Null),
-            Some(JValue::Array(arr)) => Ok(crate::evaluator::aggregation::max(arr)?),
-            Some(v @ JValue::Number(_)) => Ok(v.clone()),
-            _ => Err(EvaluatorError::TypeError(
-                "max() requires an array or number argument".to_string(),
-            )),
-        },
-        "min" => match args.first() {
-            Some(v) if v.is_undefined() => Ok(JValue::Undefined),
-            Some(JValue::Null) | None => Ok(JValue::Null),
-            Some(JValue::Array(arr)) => Ok(crate::evaluator::aggregation::min(arr)?),
-            Some(v @ JValue::Number(_)) => Ok(v.clone()),
-            _ => Err(EvaluatorError::TypeError(
-                "min() requires an array or number argument".to_string(),
-            )),
-        },
-        "average" => match args.first() {
-            Some(v) if v.is_undefined() => Ok(JValue::Undefined),
-            Some(JValue::Null) | None => Ok(JValue::Null),
-            Some(JValue::Array(arr)) => Ok(crate::evaluator::aggregation::average(arr)?),
-            Some(v @ JValue::Number(_)) => Ok(v.clone()),
-            _ => Err(EvaluatorError::TypeError(
-                "average() requires an array or number argument".to_string(),
-            )),
-        },
         "count" => match args.first() {
             Some(v) if v.is_undefined() => Ok(JValue::from(0i64)),
             Some(JValue::Null) | None => Ok(JValue::from(0i64)),
@@ -1728,6 +1744,28 @@ mod tests {
         assert_eq!(actual, expected.into_iter().collect());
 
         assert!(!is_pure_builtin("nosuchfunction"));
+    }
+
+    #[test]
+    fn numeric_aggregates_keep_signature_errors() {
+        let opts = EvaluatorOptions::default();
+        for name in ["sum", "min", "max", "average"] {
+            assert_eq!(builtin_spec(name).unwrap().signature, Some("<a<n>:n>"));
+            let nested = JValue::array(vec![JValue::Number(1.0)]);
+            for args in [
+                vec![JValue::array(vec![JValue::Number(1.0), JValue::Null])],
+                vec![JValue::array(vec![nested])],
+                vec![JValue::array(vec![]), JValue::Number(2.0)],
+            ] {
+                let expected = crate::evaluator::validate_builtin_args(name, &args, None);
+                let actual = dispatch_pure_with(name, &args, None, &opts, None);
+                assert_eq!(
+                    actual.unwrap_err().to_string(),
+                    expected.unwrap_err().to_string(),
+                    "{name}({args:?})"
+                );
+            }
+        }
     }
 
     #[test]

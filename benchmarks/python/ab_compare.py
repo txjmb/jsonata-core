@@ -28,6 +28,34 @@ REGRESSION_THRESHOLD_PCT = 10
 _UNCHECKED = object()  # None is the expected result for an empty projection.
 
 
+def _aggregate_cases():
+    """Time preconverted arrays at each size and include conversion at 10,000."""
+    import jsonatapy
+
+    for size in (100, 10_000):
+        data = {"values": list(range(size))}
+        handle = jsonatapy.JsonataData(data)
+        iterations = min(5000, 500_000 // size)
+        for name, expected in (
+            ("sum", size * (size - 1) // 2),
+            ("average", (size - 1) / 2),
+            ("min", 0),
+            ("max", size - 1),
+        ):
+            expr = jsonatapy.compile(f"${name}(values)")
+            label = f"Numeric {name} ({size})"
+            yield f"{label} handle", expr.evaluate_with_data, handle, iterations, expected
+            if size == 10_000:
+                yield f"{label} dict", expr.evaluate, data, iterations, expected
+
+
+def _time(evaluate, data, iterations):
+    start = time.perf_counter()
+    for _ in range(iterations):
+        evaluate(data)
+    return (time.perf_counter() - start) / iterations * 1e6
+
+
 def _scaling_cases():
     """Check the exact result before timing each size and distribution."""
     yield "Distinct tiny", "$distinct(values)", {"values": [1, 2, 1]}, 3000, [1, 2]
@@ -167,10 +195,14 @@ def run_child(iterations_scale: float) -> None:
             sys.exit(f"unexpected benchmark result for {name}")
         for _ in range(max(5 if expected is _UNCHECKED else 1, n // 10)):
             compiled.evaluate(data)
-        start = time.perf_counter()
-        for _ in range(n):
-            compiled.evaluate(data)
-        out[name] = (time.perf_counter() - start) / n * 1e6
+        out[name] = _time(compiled.evaluate, data, n)
+    for name, evaluate, data, iterations, expected in _aggregate_cases():
+        n = max(1, int(iterations * iterations_scale))
+        if evaluate(data) != expected:
+            sys.exit(f"unexpected benchmark result for {name}")
+        for _ in range(max(1, n // 10)):
+            evaluate(data)
+        out[name] = _time(evaluate, data, n)
     print(json.dumps(out))
 
 
@@ -218,7 +250,7 @@ def main() -> int:
 
     rows = []
     regressions = 0
-    for name, *_ in _cases():
+    for name in samples["base"]:
         base, head = samples["base"][name], samples["head"][name]
         base_us, head_us = min(base), min(head)
         change = statistics.median((h / b - 1) * 100 for b, h in zip(base, head, strict=True))

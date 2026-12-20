@@ -216,6 +216,16 @@ class TestNumericFunctions:
         result = jsonatapy.evaluate("$average(numbers)", data)
         assert result == 5
 
+    @pytest.mark.parametrize("name", ["sum", "min", "max", "average"])
+    def test_numeric_array_validation(self, name):
+        expr = jsonatapy.compile(f"${name}(numbers)")
+        for numbers in ([1, 2, None], [1, [2]]):
+            with pytest.raises(ValueError, match="T0412"):
+                expr.evaluate({"numbers": numbers})
+        assert expr.evaluate({"numbers": []}) == (0 if name == "sum" else None)
+        assert expr.evaluate({"numbers": -2.5}) == -2.5
+        assert expr.evaluate({}) is None
+
     def test_abs(self):
         result = jsonatapy.evaluate("$abs(-42)", {})
         assert result == 42
