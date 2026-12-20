@@ -376,6 +376,14 @@ on one machine instead:
 python benchmarks/python/ab_compare.py --rounds 12 BASE_DIR HEAD_DIR
 ```
 
+The projection cases keep 10,000 input objects and vary field presence from 0% to 100%.
+Callback cases cover indexed mapping and filtering, reduction with an initial value and
+nested lambdas that capture an outer variable. Each checks its result before timing.
+
+For Rust, `cargo bench --bench evaluator_bench -- expression_reuse` measures compilation
+plus first evaluation separately from repeated evaluation with default, generous and
+tight stack limits.
+
 The **Compare Benchmarks (Mac Mini)** workflow (`.github/workflows/benchmark-compare.yml`)
 is the PR benchmark check. It runs this comparison on the self-hosted Mac Mini whenever a
 non-draft PR from this repository that touches the code or benchmarks is opened or pushed to,

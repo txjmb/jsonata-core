@@ -25,6 +25,7 @@ import sys
 import time
 
 REGRESSION_THRESHOLD_PCT = 10
+_UNCHECKED = object()  # None is the expected result for an empty projection.
 
 
 def _scaling_cases():
@@ -58,6 +59,54 @@ def _scaling_cases():
                 iterations,
                 expected,
             )
+
+
+def _projection_cases():
+    """Vary the number of matches without changing the number of input objects."""
+    size = 10_000
+    for percent in (0, 1, 10, 50, 100):
+        products = [{"price": i} if i % 100 < percent else {} for i in range(size)]
+        expected = [p["price"] for p in products if "price" in p]
+        yield (
+            f"Projection ({percent}% present)",
+            "products.price",
+            {"products": products},
+            5,
+            expected or None,
+        )
+
+
+def _callback_cases():
+    values = list(range(1000))
+    data = {"values": values}
+    yield (
+        "Indexed map",
+        "$map(values, function($v, $i) { $v + $i })",
+        data,
+        25,
+        [2 * v for v in values],
+    )
+    yield (
+        "Indexed filter",
+        "$filter(values, function($v, $i) { $i % 2 = 0 })",
+        data,
+        25,
+        values[::2],
+    )
+    yield (
+        "Reduce with initial value",
+        "$reduce(values, function($acc, $v) { $acc + $v }, 1)",
+        data,
+        25,
+        1 + sum(values),
+    )
+    yield (
+        "Nested map with capture",
+        "$map(values, function($x) { $map([1, 2], function($y) { $x + $y }) })",
+        data,
+        10,
+        [[v + 1, v + 2] for v in values],
+    )
 
 
 def _cases():
@@ -100,8 +149,10 @@ def _cases():
         ("Top rated", "products[rating >= 4]^(>price)[[0..4]].name", shop, 300),
     ]
     for case in cases:
-        yield (*case, None)
+        yield (*case, _UNCHECKED)
     yield from _scaling_cases()
+    yield from _projection_cases()
+    yield from _callback_cases()
 
 
 def run_child(iterations_scale: float) -> None:
@@ -112,9 +163,9 @@ def run_child(iterations_scale: float) -> None:
     for name, expression, data, iterations, expected in _cases():
         n = max(1, int(iterations * iterations_scale))
         compiled = jsonatapy.compile(expression)
-        if expected is not None and compiled.evaluate(data) != expected:
+        if expected is not _UNCHECKED and compiled.evaluate(data) != expected:
             sys.exit(f"unexpected benchmark result for {name}")
-        for _ in range(max(5 if expected is None else 1, n // 10)):
+        for _ in range(max(5 if expected is _UNCHECKED else 1, n // 10)):
             compiled.evaluate(data)
         start = time.perf_counter()
         for _ in range(n):
