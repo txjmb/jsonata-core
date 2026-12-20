@@ -58,7 +58,8 @@ from run to run.
 **`benchmark-compare.yml` (PR check, Mac Mini)**
 **Triggers:** PRs from this repository touching code or benchmarks (opened, pushed, reopened,
 ready for review; drafts skipped), the `benchmark-mac` label, Manual
-- Builds the PR's base and head on the same machine and times them in alternating rounds
+- Builds and measures both revisions on the Mac Mini with read-only repository permissions
+- Posts the Markdown report from a hosted runner using the base revision’s helper
 - Keeps one PR comment with the latest comparison table
 - PRs from forks never run on the self-hosted runner
 

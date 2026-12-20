@@ -40,8 +40,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
-  issues: write
 
 jobs:
   # Decides, on a GitHub-hosted runner, whether an automatic PR run is worth
@@ -73,6 +71,25 @@ jobs:
             echo "No code or benchmark changes, so the Mac Mini comparison is skipped."
           fi
 
+  clear-label:
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+      github.event.label.name == 'benchmark-mac' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Remove the trigger label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          curl -fsS -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/$PR/labels/benchmark-mac" > /dev/null || true
+
   compare:
     name: Compare Benchmarks (Mac Mini)
     needs: changes
@@ -102,14 +119,17 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # actions/setup-python doesn't work on this runner (see
       # benchmark-manual.yml).
       - name: Install UV
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: false
 
       - name: Install Python (macOS)
         run: |
@@ -118,20 +138,10 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Install maturin
         run: uv pip install --upgrade maturin
-
-      - name: Remove the trigger label
-        if: github.event_name == 'pull_request' && github.event.action == 'labeled'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          curl -fsS -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/$PR/labels/benchmark-mac" > /dev/null || true
 
       - name: Build both refs
         run: |
@@ -179,29 +189,15 @@ jobs:
           } > "$RUNNER_TEMP/ab/report.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/ab/report.md"
 
-      - name: Post the table on the PR
+      - name: Upload the PR report
         if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: python3 "$GITHUB_WORKSPACE/.github/scripts/upsert_benchmark_comment.py" "$RUNNER_TEMP/ab/report.md"
-
-      # Say on the PR that the run failed, replacing any older table, so a
-      # stale result doesn't read as the latest one.
-      - name: Report a failed run on the PR
-        if: failure() && github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          {
-            echo "<!-- mac-mini-benchmark-compare -->"
-            echo "## Benchmark comparison (Mac Mini)"
-            echo
-            echo "The comparison for \`${HEAD_REF:0:7}\` failed. See the [run log]($run). Push again or add the \`benchmark-mac\` label to retry."
-          } > "$RUNNER_TEMP/failure.md"
-          python3 "$GITHUB_WORKSPACE/.github/scripts/upsert_benchmark_comment.py" "$RUNNER_TEMP/failure.md"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: comparison
+          path: ${{ runner.temp }}/ab/report.md
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
       - name: Clean up
         if: always()
@@ -209,3 +205,52 @@ jobs:
           git worktree remove --force "$RUNNER_TEMP/ab/src-base" 2>/dev/null || true
           git worktree remove --force "$RUNNER_TEMP/ab/src-head" 2>/dev/null || true
           git worktree prune
+
+  comment:
+    name: Post comparison
+    needs: compare
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (needs.compare.result == 'success' || needs.compare.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Use the base revision's helper. Only the Markdown comes from the Mac.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.compare.result == 'success'
+        with:
+          name: comparison
+          path: ${{ runner.temp }}/comparison
+      - name: Update the current PR's comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.sha }}
+          RESULT: ${{ needs.compare.result }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
+          if [[ "$current" != "$HEAD_REF" ]]; then
+            echo "A newer revision is already on the PR."
+            exit 0
+          fi
+          report="$RUNNER_TEMP/comparison/report.md"
+          if [[ "$RESULT" == failure ]]; then
+            report="$RUNNER_TEMP/failure.md"
+            run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            {
+              echo "## Benchmark comparison (Mac Mini)"
+              echo
+              echo "The comparison for \`${HEAD_REF:0:7}\` failed. See the [run log]($run). Push again or add the \`benchmark-mac\` label to retry."
+            } > "$report"
+          fi
+          python3 -I .github/scripts/upsert_benchmark_comment.py "$report"
