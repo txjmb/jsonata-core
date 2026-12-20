@@ -134,7 +134,8 @@ class BenchmarkSuite:
 
     def __init__(self, output_json: bool = True, output_graphs: bool = True):
         self.results: list[BenchmarkResult] = []
-        self.node_available = self._check_node()
+        self.node_version = self._check_node()
+        self.node_available = self.node_version is not None
         self.jsonata_rs_available = self._check_jsonata_rs()
         self.jsonata_core_available = self._check_jsonata_core()
         self.output_json = output_json
@@ -166,7 +167,7 @@ class BenchmarkSuite:
         except ImportError:
             print("⚠ rich not available - will use plain text output")
 
-    def _check_node(self) -> bool:
+    def _check_node(self) -> str | None:
         """Check if Node.js is available."""
         try:
             result = subprocess.run(
@@ -178,10 +179,10 @@ class BenchmarkSuite:
 
         if result is not None and result.returncode == 0:
             print(f"✓ Node.js detected: {result.stdout.strip()}")
-            return True
+            return result.stdout.strip()
 
         print("⚠ Node.js not found - JavaScript benchmarks will be skipped")
-        return False
+        return None
 
     def _check_jsonata_core(self) -> bool:
         """Check if the jsonata-core pure-Rust benchmark binary is available."""
@@ -889,7 +890,12 @@ class BenchmarkSuite:
 
         output_path = output_dir / filename
 
+        js_package = Path(__file__).parent.parent / "javascript/node_modules/jsonata/package.json"
+        js_version = json.loads(js_package.read_text())["version"] if js_package.is_file() else "-"
         data = {
+            "jsonatapy_version": jsonatapy.__version__ if JSONATAPY_AVAILABLE else "-",
+            "node_version": self.node_version or "-",
+            "jsonata_js_version": js_version,
             "timestamp": datetime.now().isoformat(),
             "platform": _describe_platform(),
             "python_version": sys.version.split()[0],
