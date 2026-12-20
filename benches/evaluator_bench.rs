@@ -14,9 +14,10 @@
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use indexmap::IndexMap;
-use jsonata_core::evaluator::Evaluator;
+use jsonata_core::evaluator::{Evaluator, EvaluatorOptions};
 use jsonata_core::parser;
 use jsonata_core::value::JValue;
+use jsonata_core::Expression;
 use std::hint::black_box;
 
 #[cfg(feature = "bench")]
@@ -612,8 +613,39 @@ fn bench_vm_vs_tree_walker(c: &mut Criterion) {
 #[cfg(not(feature = "bench"))]
 fn bench_vm_vs_tree_walker(_c: &mut Criterion) {}
 
+/// Include lazy bytecode compilation in the cold case only. The tight limit
+/// admits the evaluated path but forces depth tracking in the tree-walker.
+fn bench_expression_reuse(c: &mut Criterion) {
+    let mut group = c.benchmark_group("expression_reuse");
+    let source = "1 + 2 * 3";
+    let data = JValue::Null;
+    group.bench_function("compile_and_run", |b| {
+        b.iter(|| {
+            let expr = Expression::compile(black_box(source)).unwrap();
+            expr.evaluate(black_box(&data)).unwrap()
+        })
+    });
+    for (name, max_stack_depth) in [
+        ("default", None),
+        ("generous_limit", Some(1000)),
+        ("tight_limit", Some(3)),
+    ] {
+        let options = EvaluatorOptions {
+            max_stack_depth,
+            ..Default::default()
+        };
+        let expr = Expression::compile_with_options(source, options).unwrap();
+        assert_eq!(expr.evaluate(&data).unwrap(), JValue::Number(7.0));
+        group.bench_function(name, |b| {
+            b.iter(|| expr.evaluate(black_box(&data)).unwrap())
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
+    bench_expression_reuse,
     bench_simple_paths,
     bench_array_operations,
     bench_complex_transformations,
