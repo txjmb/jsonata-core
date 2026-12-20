@@ -1259,6 +1259,11 @@ impl CompiledCallback<'_> {
             self.options,
             self.start_time,
         )?;
+        // Most callbacks return scalars. Only inspect the body when the
+        // result could actually be unwrapped.
+        if !matches!(&result, JValue::Array(arr) if arr.sequence) {
+            return Ok(result);
+        }
         // Like jsonata-js's trampoline, return a direct tail call's raw
         // result (#250). An enclosing map must see [] and [x] as items.
         match self.body.as_ref() {
