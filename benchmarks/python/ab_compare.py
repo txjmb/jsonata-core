@@ -188,6 +188,20 @@ def run_child(iterations_scale: float) -> None:
     import jsonatapy
 
     out = {}
+    # The untaken branch adds structure without adding runtime work. Compare
+    # the same expression with and without a compile-time depth limit.
+    source = "active ? 1 : (" + " + ".join(["price"] * 32) + ")"
+    data = {"active": True}
+    n = max(1, int(5000 * iterations_scale))
+    for limit in (None, 1000):
+        compiled = jsonatapy.compile(source, max_stack_depth=limit)
+        if compiled.evaluate(data) != 1:
+            sys.exit(f"unexpected conditional result with depth limit {limit}")
+        start = time.perf_counter()
+        for _ in range(n):
+            compiled.evaluate(data)
+        out[f"Conditional depth ({limit})"] = (time.perf_counter() - start) / n * 1e6
+
     for name, expression, data, iterations, expected in _cases():
         n = max(1, int(iterations * iterations_scale))
         compiled = jsonatapy.compile(expression)

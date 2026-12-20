@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Validate and aggregate numeric arrays in one pass for `$sum`, `$min`, `$max` and `$average`.
   - Index scalar `$distinct` inputs by value while preserving first-seen order and deep object comparison.
   - Reuse each binding's buffer when reducing grouped tuples to avoid repeatedly copying earlier rows.
+  - Reuse the compiled depth bound across evaluations while checking each call's stack limit.
   - Strided timeout clock checks (every 256 AST/VM checkpoints) to avoid per-node `Instant::elapsed()` overhead when `timeout_ms` is set.
   - Replaced O(N²) constant-pool deduplication in the bytecode compiler with an O(1) hash index, and eliminated per-instruction temporary `Vec` allocations in the VM and redundant AST ancestry cloning when no `@`/`#` aliases are present.
   - Eliminated throwaway `Evaluator::new()` probes during host-function registration and reused `Rc<dyn HostFn>` handles across C API evaluations.

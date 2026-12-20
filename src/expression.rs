@@ -42,6 +42,14 @@ pub(crate) fn set_force_tree_walker(on: bool) {
     FORCE_TREE_WALKER.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Per-expression state shared by the Rust, Python and C entry points.
+/// Only calls with a restrictive depth limit need the structural bound.
+#[derive(Default)]
+pub(crate) struct CompilationCache {
+    bytecode: OnceCell<Option<BytecodeProgram>>,
+    depth_bound: OnceCell<usize>,
+}
+
 /// The one bytecode-or-tree-walker dispatch, shared by [`Expression`], the
 /// Python bindings' `run_eval`, and the C ABI. Lowers the AST to bytecode on
 /// first call (memoized in `bytecode`; `None` = not compilable) and runs the
@@ -52,19 +60,19 @@ pub(crate) fn set_force_tree_walker(on: bool) {
 /// (tree-walker) is enforced at each binding surface.
 pub(crate) fn run_compiled(
     ast: &AstNode,
-    bytecode: &OnceCell<Option<BytecodeProgram>>,
+    cache: &CompilationCache,
     data: &JValue,
     options: EvaluatorOptions,
 ) -> Result<JValue, EvaluatorError> {
     if !force_tree_walker() {
-        let bytecode = bytecode.get_or_init(|| {
+        let bytecode = cache.bytecode.get_or_init(|| {
             evaluator::try_compile_expr(ast)
                 .and_then(|ce| crate::compiler::BytecodeCompiler::compile(&ce))
         });
         // The VM has no depth checkpoints: under a tighter depth limit it
         // runs only an expression too shallow to reach that limit.
         if let Some(bc) = bytecode {
-            if options.compiled_fits(ast) {
+            if options.compiled_fits(ast, &cache.depth_bound) {
                 return crate::vm::Vm::with_options(bc, options).run(data, None);
             }
         }
@@ -82,7 +90,7 @@ pub(crate) fn run_compiled(
 /// both of those require the tree-walker.
 pub struct Expression {
     ast: AstNode,
-    bytecode: OnceCell<Option<BytecodeProgram>>,
+    cache: CompilationCache,
     options: EvaluatorOptions,
 }
 
@@ -100,7 +108,7 @@ impl Expression {
     ) -> Result<Self, ParserError> {
         Ok(Expression {
             ast: parser::parse(source)?,
-            bytecode: OnceCell::new(),
+            cache: CompilationCache::default(),
             options,
         })
     }
@@ -109,7 +117,7 @@ impl Expression {
     pub fn from_ast(ast: AstNode) -> Self {
         Expression {
             ast,
-            bytecode: OnceCell::new(),
+            cache: CompilationCache::default(),
             options: EvaluatorOptions::default(),
         }
     }
@@ -121,7 +129,7 @@ impl Expression {
 
     /// Evaluate against `data` with this expression's options.
     pub fn evaluate(&self, data: &JValue) -> Result<JValue, EvaluatorError> {
-        run_compiled(&self.ast, &self.bytecode, data, self.options.clone())
+        run_compiled(&self.ast, &self.cache, data, self.options.clone())
     }
 
     /// Evaluate against `data` with per-call options overriding the
@@ -131,7 +139,7 @@ impl Expression {
         data: &JValue,
         options: EvaluatorOptions,
     ) -> Result<JValue, EvaluatorError> {
-        run_compiled(&self.ast, &self.bytecode, data, options)
+        run_compiled(&self.ast, &self.cache, data, options)
     }
 }
 
@@ -144,33 +152,26 @@ mod tests {
     }
 
     #[test]
-    fn depth_limit_applies_even_after_bytecode_is_cached() {
+    fn depth_bound_is_lazy_and_each_call_uses_its_own_limit() {
         let expr = Expression::compile("1+2*3").unwrap();
         let data = JValue::Null;
-        assert_eq!(expr.evaluate(&data).unwrap(), JValue::Number(7.0));
-        assert!(expr.bytecode.get().unwrap().is_some());
-        let options = EvaluatorOptions {
-            max_stack_depth: Some(2),
-            ..Default::default()
-        };
-        let err = expr.evaluate_with_options(&data, options).unwrap_err();
-        assert!(err.to_string().contains("D1011"));
-        assert_eq!(expr.evaluate(&data).unwrap(), JValue::Number(7.0));
-    }
-
-    #[test]
-    fn depth_limit_keeps_the_vm_for_shallow_expressions() {
-        let expr = Expression::compile("1+2*3").unwrap();
         let limit = |n| EvaluatorOptions {
             max_stack_depth: Some(n),
             ..Default::default()
         };
-        assert!(limit(1000).compiled_fits(&expr.ast));
-        assert!(!limit(3).compiled_fits(&expr.ast));
-        let value = expr
-            .evaluate_with_options(&JValue::Null, limit(1000))
-            .unwrap();
-        assert_eq!(value, JValue::Number(7.0));
+        assert_eq!(expr.evaluate(&data).unwrap(), JValue::Number(7.0));
+        assert!(expr.cache.bytecode.get().unwrap().is_some());
+        let bound = &expr.cache.depth_bound;
+        assert!(bound.get().is_none());
+
+        let run = |n| expr.evaluate_with_options(&data, limit(n));
+        assert_eq!(run(1000).unwrap(), JValue::Number(7.0));
+        assert!(bound.get().is_some());
+        assert!(limit(1000).compiled_fits(&expr.ast, bound));
+        assert!(!limit(3).compiled_fits(&expr.ast, bound));
+        assert!(run(2).unwrap_err().to_string().contains("D1011"));
+        assert_eq!(run(3).unwrap(), JValue::Number(7.0));
+        assert_eq!(run(1000).unwrap(), JValue::Number(7.0));
     }
 
     #[test]

@@ -33,6 +33,7 @@ class TestStackDepthD1011:
     @pytest.mark.parametrize("bindings", [None, {}], ids=["default", "tree"])
     def test_depth_counts_only_evaluated_nodes(self, bindings):
         expr = jsonatapy.compile("1+2*3")
+        assert expr.evaluate(None, bindings, max_stack_depth=1000) == 7
         for limit in (1, 2):
             with pytest.raises(ValueError, match="D1011"):
                 expr.evaluate(None, bindings, max_stack_depth=limit)

@@ -280,10 +280,7 @@ impl JsonataData {
 struct JsonataExpression {
     /// The parsed Abstract Syntax Tree
     ast: ast::AstNode,
-    /// Lazily compiled bytecode — populated on first evaluate() call.
-    /// `Some(bc)` = fast VM path; `None` = must use tree-walker.
-    /// `OnceCell` ensures compilation happens at most once per expression instance.
-    bytecode: std::cell::OnceCell<Option<vm::BytecodeProgram>>,
+    cache: expression::CompilationCache,
     /// Default guardrail options set at `compile()` time. Per-call `evaluate*()`
     /// kwargs override these on a field-by-field basis (see the `.or(...)` merges
     /// in the `#[pymethods]` impl below).
@@ -326,7 +323,7 @@ impl JsonataExpression {
         // has no view of the host registry. Take the fast path only when neither
         // is in play.
         if bindings.is_none() && self.host_fns.is_empty() {
-            expression::run_compiled(&self.ast, &self.bytecode, data, options)
+            expression::run_compiled(&self.ast, &self.cache, data, options)
                 .map_err(evaluator_error_to_py)
         } else {
             let mut ev = create_evaluator(py, bindings, options, pystack::StackEntry::here())?;
@@ -617,7 +614,7 @@ fn compile(
 
     Ok(JsonataExpression {
         ast,
-        bytecode: std::cell::OnceCell::new(),
+        cache: expression::CompilationCache::default(),
         default_options: build_evaluator_options(timeout, max_stack_depth, max_sequence_length),
         host_fns: Vec::new(),
     })

@@ -4592,9 +4592,11 @@ impl EvaluatorOptions {
 
     /// Whether a whole compilable expression `ast` (bytecode or compiled)
     /// can run without depth checkpoints under these options.
-    pub(crate) fn compiled_fits(&self, ast: &AstNode) -> bool {
+    pub(crate) fn compiled_fits(&self, ast: &AstNode, bound: &std::cell::OnceCell<usize>) -> bool {
         match self.max_stack_depth {
-            Some(limit) if limit < MAX_EVAL_DEPTH => compiled_depth_bound(ast_height(ast)) <= limit,
+            Some(limit) if limit < MAX_EVAL_DEPTH => {
+                *bound.get_or_init(|| compiled_depth_bound(ast_height(ast))) <= limit
+            }
             _ => true,
         }
     }
