@@ -84,7 +84,7 @@ FOOTER_H = 34
 
 
 def load_rows(results_path):
-    with open(results_path) as f:
+    with open(results_path, encoding="utf-8") as f:
         data = json.load(f)
     rows = []
     for r in data.get("results", []):

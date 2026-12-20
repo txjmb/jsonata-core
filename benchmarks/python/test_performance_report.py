@@ -5,7 +5,7 @@ from xml.etree import ElementTree
 
 from generate_performance_doc import render
 from generate_readme_chart import CATEGORY, build_svg
-from performance_metrics import category_ratio
+from performance_metrics import category_ratio, microseconds
 
 
 def measurement(name, count, python_ms, js_ms):
@@ -37,6 +37,14 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertIsNone(category_ratio(rows))
         self.assertIn("| A | tiny | 100 | 10.000 |", render({"results": rows}))
         self.assertEqual(category_ratio([*rows, measurement("C", 10, 2, 1)]), 0.5)
+
+    def test_non_positive_or_missing_iterations_return_none(self):
+        for row in (
+            {"jsonatapy_ms": 1.0, "iterations": 0},
+            {"jsonatapy_ms": 1.0, "iterations": -5},
+            {"jsonatapy_ms": 1.0},
+        ):
+            self.assertIsNone(microseconds(row, "jsonatapy_ms"))
 
 
 if __name__ == "__main__":

@@ -6,7 +6,10 @@ from statistics import geometric_mean
 def microseconds(row, field):
     """Recorded timings are totals in milliseconds for this row's iteration count."""
     total = row.get(field)
-    return total * 1000 / row["iterations"] if total is not None else None
+    iterations = row.get("iterations")
+    if total is None or not iterations or iterations <= 0:
+        return None
+    return total * 1000 / iterations
 
 
 def js_ratio(row):

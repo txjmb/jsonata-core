@@ -891,7 +891,11 @@ class BenchmarkSuite:
         output_path = output_dir / filename
 
         js_package = Path(__file__).parent.parent / "javascript/node_modules/jsonata/package.json"
-        js_version = json.loads(js_package.read_text())["version"] if js_package.is_file() else "-"
+        js_version = (
+            json.loads(js_package.read_text(encoding="utf-8"))["version"]
+            if js_package.is_file()
+            else "-"
+        )
         data = {
             "jsonatapy_version": jsonatapy.__version__ if JSONATAPY_AVAILABLE else "-",
             "node_version": self.node_version or "-",
