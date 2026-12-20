@@ -1751,9 +1751,10 @@ mod tests {
         let opts = EvaluatorOptions::default();
         for name in ["sum", "min", "max", "average"] {
             assert_eq!(builtin_spec(name).unwrap().signature, Some("<a<n>:n>"));
+            let nested = JValue::array(vec![JValue::Number(1.0)]);
             for args in [
                 vec![JValue::array(vec![JValue::Number(1.0), JValue::Null])],
-                vec![JValue::array(vec![JValue::array(vec![JValue::Number(1.0)])])],
+                vec![JValue::array(vec![nested])],
                 vec![JValue::array(vec![]), JValue::Number(2.0)],
             ] {
                 let expected = crate::evaluator::validate_builtin_args(name, &args, None);
