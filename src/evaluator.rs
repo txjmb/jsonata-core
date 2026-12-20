@@ -1242,8 +1242,20 @@ struct CompiledCallback<'a> {
 }
 
 impl CompiledCallback<'_> {
+    /// Like jsonata-js's trampoline, a direct tail call returns its raw
+    /// result (#250). An enclosing map must see [] and [x] as items.
+    /// Resolve this once for the whole loop.
+    fn returns_raw_sequence(&self) -> bool {
+        matches!(
+            self.body.as_ref(),
+            CompiledExpr::MapCall { .. }
+                | CompiledExpr::FilterCall { .. }
+                | CompiledExpr::ReduceCall { .. }
+        )
+    }
+
     #[inline]
-    fn call(&self, first: &JValue, second: &JValue) -> Result<JValue, EvaluatorError> {
+    fn call(&self, first: &JValue, second: &JValue, raw: bool) -> Result<JValue, EvaluatorError> {
         debug_assert!(self.params.len() <= 2);
         let vars = CompiledVars::Frame {
             params: self.params,
@@ -1258,26 +1270,19 @@ impl CompiledCallback<'_> {
             self.shape,
             self.options,
             self.start_time,
-        )?;
-        // Most callbacks return scalars. Only inspect the body when the
-        // result could actually be unwrapped.
-        if !matches!(&result, JValue::Array(arr) if arr.sequence) {
-            return Ok(result);
-        }
-        // Like jsonata-js's trampoline, return a direct tail call's raw
-        // result (#250). An enclosing map must see [] and [x] as items.
-        match self.body.as_ref() {
-            CompiledExpr::MapCall { .. }
-            | CompiledExpr::FilterCall { .. }
-            | CompiledExpr::ReduceCall { .. } => Ok(result),
-            _ => Ok(result.unwrap_sequence()),
+        );
+        if raw {
+            result
+        } else {
+            result.map(JValue::unwrap_sequence)
         }
     }
 
     fn map(&self, items: &[JValue]) -> Result<JValue, EvaluatorError> {
         let mut result = Vec::with_capacity(items.len());
+        let raw = self.returns_raw_sequence();
         for (i, item) in items.iter().enumerate() {
-            let mapped = self.call(item, &JValue::Number(i as f64))?;
+            let mapped = self.call(item, &JValue::Number(i as f64), raw)?;
             if !mapped.is_undefined() {
                 result.push(mapped);
             }
@@ -1287,8 +1292,9 @@ impl CompiledCallback<'_> {
 
     fn filter(&self, items: &[JValue], single: bool) -> Result<JValue, EvaluatorError> {
         let mut result = Vec::with_capacity(items.len() / 2);
+        let raw = self.returns_raw_sequence();
         for (i, item) in items.iter().enumerate() {
-            let predicate = self.call(item, &JValue::Number(i as f64))?;
+            let predicate = self.call(item, &JValue::Number(i as f64), raw)?;
             if compiled_boolean(&predicate)? {
                 result.push(item.clone());
             }
@@ -1297,8 +1303,9 @@ impl CompiledCallback<'_> {
     }
 
     fn reduce(&self, items: &[JValue], mut acc: JValue) -> Result<JValue, EvaluatorError> {
+        let raw = self.returns_raw_sequence();
         for item in items {
-            acc = self.call(&acc, item)?;
+            acc = self.call(&acc, item, raw)?;
         }
         Ok(acc)
     }
