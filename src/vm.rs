@@ -682,8 +682,8 @@ fn run_inner(
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// Collect a field step directly into its output. Look ahead only when the
-/// first defined value is a plain array that might be the whole result.
+/// Collect a field step directly into its output. If a plain array is
+/// the only defined field, a per-item step returns it unchanged.
 fn project_items(
     items: &[JValue],
     per_item: bool,
@@ -697,39 +697,55 @@ fn project_items(
             check_loop_timeout(options, start_time)?;
             project(item)
         })
-        .filter(|value| !matches!(value, Ok(JValue::Undefined)))
-        .enumerate()
-        .peekable();
+        .filter(|value| !matches!(value, Ok(JValue::Undefined)));
 
-    let mut results = Vec::new();
-    let mut flat = true;
-    while let Some((i, value)) = values.next() {
-        let value = value?;
-        let flatten = match &value {
-            JValue::Array(a) if i == 0 && per_item && !a.sequence && values.peek().is_none() => {
+    let Some(first) = values.next().transpose()? else {
+        return Ok(JValue::Undefined);
+    };
+    // Look ahead only for a potential singleton array. An empty array
+    // still counts as a defined field when another value follows it.
+    let second = match &first {
+        JValue::Array(a) if per_item && !a.sequence => match values.next().transpose()? {
+            Some(value) => Some(value),
+            None => {
                 check_sequence_length(a.len(), options)?;
-                return Ok(value);
+                return Ok(first);
             }
-            JValue::Array(a) if !(per_item && a.cons) => Some(a),
-            _ => None,
-        };
-        let added = flatten.map_or(1, |a| a.len());
-        if let Err(err) = check_sequence_length(results.len().saturating_add(added), options) {
-            // The old two-pass collector evaluated every field before checking
-            // the combined length. Keep later lookup and predicate errors ahead
-            // of D2015 without retaining any more values.
-            for (_, remaining) in values {
-                remaining?;
+        },
+        _ => None,
+    };
+
+    let cap = options.max_sequence_length.unwrap_or(usize::MAX);
+    let mut results = Vec::with_capacity(items.len().min(cap));
+    let mut flat = true;
+    let mut append = |value| -> Result<(), EvaluatorError> {
+        match value {
+            JValue::Array(inner) if !(per_item && inner.cons) => {
+                check_sequence_length(results.len().saturating_add(inner.len()), options)?;
+                flat = false;
+                results.extend(inner.iter().cloned());
             }
-            return Err(err);
+            other => {
+                check_sequence_length(results.len().saturating_add(1), options)?;
+                results.push(other);
+            }
         }
-        if let Some(inner) = flatten {
-            flat = false;
-            results.extend(inner.iter().cloned());
-        } else {
-            results.push(value);
+        Ok(())
+    };
+
+    // Finish evaluating fields even after exceeding the length limit:
+    // later lookup and predicate errors take precedence over D2015.
+    let mut length_check = append(first);
+    if let Some(value) = second {
+        length_check = length_check.and_then(|()| append(value));
+    }
+    for value in values {
+        let value = value?;
+        if length_check.is_ok() {
+            length_check = append(value);
         }
     }
+    length_check?;
     Ok(match results.len() {
         0 => JValue::Undefined,
         1 => results.pop().unwrap(),
@@ -814,9 +830,8 @@ mod tests {
     fn projection_distinguishes_step_arrays_from_lookup_arrays() {
         let items = [JValue::cons(vec![JValue::Null]), JValue::Number(2.0)];
         let options = EvaluatorOptions::default();
-        let project = |per_item| {
-            project_items(&items, per_item, &options, None, |v| Ok(v.clone())).unwrap()
-        };
+        let project =
+            |per_item| project_items(&items, per_item, &options, None, |v| Ok(v.clone())).unwrap();
         assert_eq!(project(true), JValue::sequence(items.to_vec()));
         let flat = JValue::sequence(vec![JValue::Null, items[1].clone()]);
         assert_eq!(project(false), flat);
