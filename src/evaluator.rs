@@ -1261,7 +1261,7 @@ impl CompiledCallback<'_> {
         hof_result_sequence(result, self.options)
     }
 
-    fn filter(&self, items: &[JValue], single: bool) -> Result<JValue, EvaluatorError> {
+    fn filter(&self, items: &[JValue]) -> Result<JValue, EvaluatorError> {
         let mut result = Vec::with_capacity(items.len() / 2);
         for (i, item) in items.iter().enumerate() {
             let predicate = self.call(item, &JValue::Number(i as f64))?;
@@ -1269,7 +1269,7 @@ impl CompiledCallback<'_> {
                 result.push(item.clone());
             }
         }
-        filter_result(result, single, self.options)
+        hof_result_sequence(result, self.options)
     }
 
     fn reduce(&self, items: &[JValue], mut acc: JValue) -> Result<JValue, EvaluatorError> {
@@ -1567,11 +1567,8 @@ fn eval_compiled_node(
             ..
         } => {
             let input = eval_compiled_inner(array, data, vars, ctx, shape, options, start_time)?;
-            let items = match &input {
-                JValue::Undefined => return Ok(JValue::Undefined),
-                // Null is wrapped like any other value (jsonata-js `a` signature).
-                JValue::Array(a) => a.as_slice(),
-                value => std::slice::from_ref(value),
+            let Some(items) = hof_items(&input) else {
+                return Ok(JValue::Undefined);
             };
             let callback = CompiledCallback {
                 params,
@@ -1585,19 +1582,16 @@ fn eval_compiled_node(
             };
             match expr {
                 CompiledExpr::MapCall { .. } => callback.map(items),
-                CompiledExpr::FilterCall { .. } => {
-                    callback.filter(items, !matches!(input, JValue::Array(_)))
-                }
+                CompiledExpr::FilterCall { .. } => callback.filter(items),
                 CompiledExpr::ReduceCall { initial, .. } => {
-                    if let Some(init) = initial {
-                        let acc =
-                            eval_compiled_inner(init, data, vars, ctx, shape, options, start_time)?;
-                        callback.reduce(items, acc)
-                    } else if let Some((first, rest)) = items.split_first() {
-                        callback.reduce(rest, first.clone())
-                    } else {
-                        Ok(JValue::Undefined)
-                    }
+                    let seed = match initial {
+                        Some(init) => {
+                            eval_compiled_inner(init, data, vars, ctx, shape, options, start_time)?
+                        }
+                        None => JValue::Undefined,
+                    };
+                    let (acc, start) = reduce_start(items, seed);
+                    callback.reduce(&items[start..], acc)
                 }
                 _ => unreachable!(),
             }
@@ -4496,18 +4490,23 @@ fn item_at(items: &[JValue], position: f64) -> Option<&JValue> {
     (index >= 0.0).then(|| items.get(index as usize)).flatten()
 }
 
-/// `$filter`'s result: its matches as a sequence. One match of a single
-/// value is a one-item sequence too, as in jsonata-js, which a `[]` before
-/// a `~>` keeps (#292); no match of one is undefined.
-fn filter_result(
-    result: Vec<JValue>,
-    was_single_value: bool,
-    options: &EvaluatorOptions,
-) -> Result<JValue, EvaluatorError> {
-    if was_single_value && result.is_empty() {
-        return Ok(JValue::Undefined);
+/// The `a` signature of map, filter and reduce wraps every scalar (including
+/// null) as one item. Undefined input skips the operation entirely.
+fn hof_items(input: &JValue) -> Option<&[JValue]> {
+    match input {
+        JValue::Undefined => None,
+        JValue::Array(items) => Some(items.as_slice()),
+        value => Some(std::slice::from_ref(value)),
     }
-    hof_result_sequence(result, options)
+}
+
+/// jsonata-js `foldLeft` uses the first item when the evaluated seed is
+/// undefined, even if a third argument was supplied. Keep the original index.
+fn reduce_start(items: &[JValue], seed: JValue) -> (JValue, usize) {
+    match (seed, items.first()) {
+        (JValue::Undefined, Some(first)) => (first.clone(), 1),
+        (seed, _) => (seed, 0),
+    }
 }
 
 /// Wrap a higher-order function's results as a JSONata *sequence*.
@@ -9177,53 +9176,27 @@ impl Evaluator {
                     ));
                 }
 
-                // Evaluate the array argument
                 let array = self.evaluate_internal(&args[0], data)?;
-
-                // A non-array argument is the singleton sequence containing it,
-                // so `$map({"p": 1}, fn)` maps over the one object rather than
-                // raising. `$filter` already did this; undefined stays undefined.
-                let array = match array {
-                    JValue::Array(_) | JValue::Undefined => array,
-                    other => JValue::array(vec![other]),
+                let Some(items) = hof_items(&array) else {
+                    return Ok(JValue::Undefined);
                 };
-
-                match array {
-                    JValue::Array(arr) => {
-                        if let Some(callback) = self.compiled_callback(&args[1], data, 1..=2) {
-                            return callback.map(&arr);
-                        }
-
-                        let param_count = self.get_callback_param_count(&args[1]);
-                        // Only create the array value if callback uses 3 parameters
-                        let arr_value = if param_count >= 3 {
-                            Some(JValue::Array(arr.clone()))
-                        } else {
-                            None
-                        };
-
-                        let mut result = Vec::with_capacity(arr.len());
-                        for (index, item) in arr.iter().enumerate() {
-                            // hofFuncArgs shaping (see hof_array_call_args)
-                            let call_args =
-                                hof_array_call_args(item, index, arr_value.as_ref(), param_count);
-
-                            check_loop_timeout(&self.options, self.start_time)?;
-                            let mapped = self.apply_function(&args[1], &call_args, data)?;
-                            // Filter out undefined results but keep explicit null (JSONata map semantics)
-                            // undefined comes from missing else clause, null is explicit
-                            if !mapped.is_undefined() {
-                                result.push(mapped);
-                            }
-                        }
-                        hof_result_sequence(result, &self.options)
-                    }
-                    JValue::Null => Ok(JValue::Null),
-                    JValue::Undefined => Ok(JValue::Undefined),
-                    _ => Err(EvaluatorError::TypeError(
-                        "map() first argument must be an array".to_string(),
-                    )),
+                if let Some(callback) = self.compiled_callback(&args[1], data, 1..=2) {
+                    return callback.map(items);
                 }
+
+                let param_count = self.get_callback_param_count(&args[1]);
+                let arr_value = (param_count >= 3).then(|| callback_array_arg(&array, items));
+                let mut result = Vec::with_capacity(items.len());
+                for (index, item) in items.iter().enumerate() {
+                    let call_args =
+                        hof_array_call_args(item, index, arr_value.as_ref(), param_count);
+                    check_loop_timeout(&self.options, self.start_time)?;
+                    let mapped = self.apply_function(&args[1], &call_args, data)?;
+                    if !mapped.is_undefined() {
+                        result.push(mapped);
+                    }
+                }
+                hof_result_sequence(result, &self.options)
             }
 
             "filter" => {
@@ -9233,39 +9206,16 @@ impl Evaluator {
                     ));
                 }
 
-                // Evaluate the array argument
                 let array = self.evaluate_internal(&args[0], data)?;
-
-                // Handle undefined input - return undefined
-                if array.is_undefined() {
+                let Some(items) = hof_items(&array) else {
                     return Ok(JValue::Undefined);
-                }
-
-                // Coerce non-array values, null included, to single-element
-                // arrays, as jsonata-js's `a` signature does.
-                // Track if input was a single value to unwrap result appropriately
-                // Use references to avoid upfront cloning of all elements
-                let single_holder;
-                let (items, was_single_value): (&[JValue], bool) = match &array {
-                    JValue::Array(arr) => (arr.as_slice(), false),
-                    _ => {
-                        single_holder = [array.clone()];
-                        (&single_holder[..], true)
-                    }
                 };
-
                 if let Some(callback) = self.compiled_callback(&args[1], data, 1..=2) {
-                    return callback.filter(items, was_single_value);
+                    return callback.filter(items);
                 }
 
                 let param_count = self.get_callback_param_count(&args[1]);
-                // Only create the array value if callback uses 3 parameters
-                let arr_value = if param_count >= 3 {
-                    Some(callback_array_arg(&array, items))
-                } else {
-                    None
-                };
-
+                let arr_value = (param_count >= 3).then(|| callback_array_arg(&array, items));
                 let mut result = Vec::with_capacity(items.len() / 2);
 
                 for (index, item) in items.iter().enumerate() {
@@ -9280,9 +9230,9 @@ impl Evaluator {
                     }
                 }
 
-                // If input was a single value, return the single matching item
-                // (or undefined if no match)
-                filter_result(result, was_single_value, &self.options)
+                // A tail call returns the raw sequence, even for a scalar
+                // that did not match. Ordinary evaluation unwraps it later.
+                hof_result_sequence(result, &self.options)
             }
 
             "reduce" => {
@@ -9292,11 +9242,10 @@ impl Evaluator {
                     ));
                 }
 
-                // Evaluate the array argument
                 let array = self.evaluate_internal(&args[0], data)?;
-                if array.is_undefined() {
+                let Some(items) = hof_items(&array) else {
                     return Ok(JValue::Undefined);
-                }
+                };
 
                 // As jsonata-js `foldLeft`: the callback must take at least
                 // two arguments, whatever kind of function it is. A host
@@ -9308,62 +9257,21 @@ impl Evaluator {
                     ));
                 }
 
-                // Convert single value to array (JSONata reduce accepts single values)
-                // Use references to avoid upfront cloning of all elements
-                let single_holder;
-                // Null is a value like any other here: jsonata-js's `a`
-                // signature wraps it, so `$reduce(null, $f, init)` calls $f.
-                let items: &[JValue] = match &array {
-                    JValue::Array(arr) => arr.as_slice(),
-                    _ => {
-                        single_holder = [array.clone()];
-                        &single_holder[..]
-                    }
+                let seed = match args.get(2) {
+                    Some(init) => self.evaluate_internal(init, data)?,
+                    None => JValue::Undefined,
                 };
-
-                if items.is_empty() {
-                    // jsonata-js `foldLeft`: the initial value, or undefined
-                    // when there is none.
-                    return if args.len() == 3 {
-                        self.evaluate_internal(&args[2], data)
-                    } else {
-                        Ok(JValue::Undefined)
-                    };
+                let (mut accumulator, start_idx) = reduce_start(items, seed);
+                if start_idx == items.len() {
+                    return Ok(accumulator);
                 }
-
-                // Get initial accumulator
-                let mut accumulator = if args.len() == 3 {
-                    self.evaluate_internal(&args[2], data)?
-                } else {
-                    items[0].clone()
-                };
-
-                let start_idx = if args.len() == 3 { 0 } else { 1 };
 
                 if let Some(callback) = self.compiled_callback(&args[1], data, 2..=2) {
                     return callback.reduce(&items[start_idx..], accumulator);
                 }
 
-                // Only create the array value if callback uses 4 parameters
-                let arr_value = if param_count >= 4 {
-                    Some(callback_array_arg(&array, items))
-                } else {
-                    None
-                };
-
-                // Apply function to each element
-                for (idx, item) in items[start_idx..].iter().enumerate() {
-                    // For reduce, the function receives (accumulator, value, index, array)
-                    // Callbacks may use any subset of these parameters
-                    let actual_idx = start_idx + idx;
-
-                    // Build argument list based on what callback expects. The
-                    // D3050 check above only inspects a literal inline
-                    // lambda; a by-reference callback (stored lambda or
-                    // builtin) with arity below 2 slips past it, so guard
-                    // here too rather than let `arr_value.unwrap()` panic --
-                    // jsonata-js would have raised D3050 before ever reaching
-                    // this loop for such a callback.
+                let arr_value = (param_count >= 4).then(|| callback_array_arg(&array, items));
+                for (actual_idx, item) in items.iter().enumerate().skip(start_idx) {
                     let call_args = match param_count {
                         0..=2 => vec![accumulator.clone(), item.clone()],
                         3 => vec![
@@ -12656,7 +12564,7 @@ mod tests {
     /// value, and `$reduce` of an empty array without an initial value is
     /// undefined. Expected values come from the pinned jsonata-js.
     #[test]
-    fn filter_and_reduce_null_and_empty_inputs_match_jsonata_js() {
+    fn filter_and_reduce_boundaries_match_jsonata_js() {
         let cases = [
             ("$filter(null, function($x){true})", Some("null")),
             ("$filter(null, function($x){false})", None),
@@ -12668,6 +12576,9 @@ mod tests {
             ("$reduce(null, function($a,$b){$a + $b})", Some("null")),
             ("$reduce([], function($a,$b){$a + $b})", None),
             ("$reduce([], function($a,$b){$a + $b}, 5)", Some("5")),
+            ("$reduce([2,3], function($a,$b){$a+$b}, missing)", Some("5")),
+            ("$reduce([7], function($a,$b){42}, missing)", Some("7")),
+            ("$reduce([7], function($a,$b){42}, null)", Some("42")),
         ];
         let options = EvaluatorOptions::default();
         for (source, expected) in cases {

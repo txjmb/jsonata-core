@@ -270,9 +270,13 @@ class TestArrayFunctions:
             ("$reduce(null, function($a,$b){[$a,$b]}, 5)", [5, None]),
             ("[$reduce([], function($a,$b){$a + $b})]", []),
             ("[$reduce([], function($a,$b){$a + $b}, 5)]", [5]),
+            ("$map(5,function($v,$i,$all){[$v,$i,$type($all)]})", [5, 0, "array"]),
+            ("$reduce([2,3,5],function($a,$v,$i,$all){$a+$v*$i+$count($all)},missing)", 21),
+            ("$map([1,2],function($v){$filter(1,function($x){$x=$v})})", [[1], []]),
+            ("$map([1,2],function($v){$filter(null,function($x){false})})", [[], []]),
         ],
     )
-    def test_filter_and_reduce_null_and_empty_inputs(self, expr, expected, bindings):
+    def test_callback_sequence_boundaries(self, expr, expected, bindings):
         # Expected values from jsonata-js: null is wrapped like any other
         # value, and an empty $reduce without an initial value is undefined.
         assert jsonatapy.compile(expr).evaluate({}, bindings) == expected
