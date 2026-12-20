@@ -691,61 +691,54 @@ fn project_items(
     start_time: Option<std::time::Instant>,
     mut project: impl FnMut(&JValue) -> Result<JValue, EvaluatorError>,
 ) -> Result<JValue, EvaluatorError> {
-    let mut values = items
-        .iter()
-        .map(|item| {
-            check_loop_timeout(options, start_time)?;
-            project(item)
-        })
-        .filter(|value| !matches!(value, Ok(JValue::Undefined)));
-
-    let Some(first) = values.next().transpose()? else {
-        return Ok(JValue::Undefined);
-    };
-    // Look ahead only for a potential singleton array. An empty array
-    // still counts as a defined field when another value follows it.
-    let second = match &first {
-        JValue::Array(a) if per_item && !a.sequence => match values.next().transpose()? {
-            Some(value) => Some(value),
-            None => {
-                check_sequence_length(a.len(), options)?;
-                return Ok(first);
-            }
-        },
-        _ => None,
-    };
-
-    let cap = options.max_sequence_length.unwrap_or(usize::MAX);
-    let mut results = Vec::with_capacity(items.len().min(cap));
+    let limit = options.max_sequence_length.unwrap_or(usize::MAX);
+    let mut results = Vec::new();
     let mut flat = true;
-    let mut append = |value| -> Result<(), EvaluatorError> {
-        match value {
-            JValue::Array(inner) if !(per_item && inner.cons) => {
-                check_sequence_length(results.len().saturating_add(inner.len()), options)?;
+    let mut pending = None;
+    let mut first = true;
+    let mut length = 0usize;
+
+    // Retain only values that fit. Defer D2015 until all lookups have
+    // run so a later conversion or predicate error still takes priority.
+    let mut append = |results: &mut Vec<JValue>, value| match value {
+        JValue::Array(inner) if !(per_item && inner.cons) => {
+            length = length.saturating_add(inner.len());
+            if length <= limit {
                 flat = false;
                 results.extend(inner.iter().cloned());
             }
-            other => {
-                check_sequence_length(results.len().saturating_add(1), options)?;
+        }
+        other => {
+            length = length.saturating_add(1);
+            if length <= limit {
                 results.push(other);
             }
         }
-        Ok(())
     };
 
-    // Finish evaluating fields even after exceeding the length limit:
-    // later lookup and predicate errors take precedence over D2015.
-    let mut length_check = append(first);
-    if let Some(value) = second {
-        length_check = length_check.and_then(|()| append(value));
-    }
-    for value in values {
-        let value = value?;
-        if length_check.is_ok() {
-            length_check = append(value);
+    for item in items {
+        check_loop_timeout(options, start_time)?;
+        let value = project(item)?;
+        if value.is_undefined() {
+            continue;
         }
+        if first {
+            first = false;
+            if per_item && matches!(&value, JValue::Array(a) if !a.sequence) {
+                pending = Some(value);
+                continue;
+            }
+            results.reserve(items.len().min(limit));
+        } else if let Some(array) = pending.take() {
+            append(&mut results, array);
+        }
+        append(&mut results, value);
     }
-    length_check?;
+    if let Some(JValue::Array(array)) = pending {
+        check_sequence_length(array.len(), options)?;
+        return Ok(JValue::Array(array));
+    }
+    check_sequence_length(length, options)?;
     Ok(match results.len() {
         0 => JValue::Undefined,
         1 => results.pop().unwrap(),
