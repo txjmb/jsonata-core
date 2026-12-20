@@ -1,29 +1,9 @@
 # Examples
 
-This page provides practical examples of using jsonatapy for common tasks.
+Each example runs independently after [installation](installation.md).
+For a first query and an explanation of result shapes, see the [quick start](usage.md).
 
 ## Basic Queries
-
-### Simple Path Navigation
-
-```python
-import jsonatapy
-
-data = {
-    "user": {
-        "name": "Alice",
-        "email": "alice@example.com"
-    }
-}
-
-# Simple path
-result = jsonatapy.evaluate("user.name", data)
-print(result)  # "Alice"
-
-# Nested path
-result = jsonatapy.evaluate("user.email", data)
-print(result)  # "alice@example.com"
-```
 
 ### Array Operations
 
@@ -48,7 +28,7 @@ result = jsonatapy.evaluate("products.name", data)
 
 # Filter and map
 result = jsonatapy.evaluate("products[price > 10].name", data)
-# Returns: ["Gadget"]
+assert result == ["Widget", "Gadget"]
 ```
 
 ## Data Transformation
@@ -91,13 +71,18 @@ data = {
 
 # Transform array
 expression = '''
-orders{
+orders.{
     "orderId": id,
-    "averagePrice": total / items
+    "averagePrice": $round(total / items, 2)
 }
 '''
 
 result = jsonatapy.evaluate(expression, data)
+assert result == [
+    {"orderId": 1, "averagePrice": 33.33},
+    {"orderId": 2, "averagePrice": 50},
+    {"orderId": 3, "averagePrice": 37.5},
+]
 ```
 
 ## Aggregation
@@ -247,45 +232,62 @@ result = jsonatapy.evaluate(expression, data)
 # Returns: "Warm"
 ```
 
-## Performance Optimization
+## Real-world examples
 
-### Using JsonataData Handles
-
-For repeated queries on the same data, use `JsonataData` handles to avoid re-parsing the data:
+### API Response Transformation
 
 ```python
 import jsonatapy
 
-# Parse data once
-data_handle = jsonatapy.JsonataData(large_dataset)
+api_response = {
+    "data": {
+        "user": {
+            "id": 123,
+            "firstName": "Alice",
+            "lastName": "Smith",
+            "orders": [
+                {"id": 1, "total": 100},
+                {"id": 2, "total": 200}
+            ]
+        }
+    }
+}
 
-# Reuse the parsed data for multiple queries
-expr1 = jsonatapy.JsonataExpression("products[category='Electronics']")
-result1 = expr1.evaluate_with_data(data_handle)
+expr = jsonatapy.compile('''
+{
+    "userId": data.user.id,
+    "fullName": data.user.firstName & " " & data.user.lastName,
+    "totalSpent": $sum(data.user.orders.total)
+}
+''')
 
-expr2 = jsonatapy.JsonataExpression("$sum(products.price)")
-result2 = expr2.evaluate_with_data(data_handle)
-
-# Much faster than calling evaluate() multiple times with the same dict
+result = expr.evaluate(api_response)
+# {"userId": 123, "fullName": "Alice Smith", "totalSpent": 300}
 ```
 
-### Pre-compiling Expressions
-
-For repeated evaluations with different data, pre-compile the expression:
+### ETL Pipeline
 
 ```python
 import jsonatapy
 
-# Compile once
-expr = jsonatapy.JsonataExpression("products[price > threshold].name")
+raw_data = {
+    "records": [
+        {"name": "alice", "status": "active", "amount": 100},
+        {"name": "bob", "status": "inactive", "amount": 200},
+        {"name": "charlie", "status": "active", "amount": 150}
+    ]
+}
 
-# Evaluate multiple times with different data
-for dataset in datasets:
-    result = expr.evaluate(dataset)
-    print(result)
+transform = jsonatapy.compile('''
+records[status="active"].{
+    "name": $uppercase(name),
+    "value": $round(amount * 1.1, 2)
+}
+''')
+
+result = transform.evaluate(raw_data)
+assert result == [{"name": "ALICE", "value": 110}, {"name": "CHARLIE", "value": 165}]
 ```
-
-## Real-World Example
 
 ### E-Commerce Order Processing
 
@@ -318,24 +320,23 @@ orders_data = {
 expression = '''
 {
     "totalOrders": $count(orders),
-    "totalRevenue": $sum(orders.items.(price * qty)),
+    "totalRevenue": $round($sum(orders.items.(price * qty)), 2),
     "pendingOrders": $count(orders[status='pending']),
-    "averageOrderValue": $sum(orders.items.(price * qty)) / $count(orders)
+    "averageOrderValue": $round($sum(orders.items.(price * qty)) / $count(orders), 2)
 }
 '''
 
 result = jsonatapy.evaluate(expression, orders_data)
-print(result)
-# {
-#     "totalOrders": 2,
-#     "totalRevenue": 76.92,
-#     "pendingOrders": 1,
-#     "averageOrderValue": 38.46
-# }
+assert result == {
+    "totalOrders": 2,
+    "totalRevenue": 76.92,
+    "pendingOrders": 1,
+    "averageOrderValue": 38.46,
+}
 ```
 
 ## See Also
 
 - [API Reference](api.md) - Complete API documentation
 - [JSONata Language](jsonata-language.md) - Language specification
-- [Performance](performance.md) - Performance optimization guide
+- [Optimization tips](optimization-tips.md) for repeated queries

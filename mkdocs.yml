@@ -87,7 +87,9 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Playground: https://txjmb.github.io/jsonata-core/playground/
-  - Getting Started:
+  - Command Line: cli.md
+  - C and C++: https://github.com/txjmb/jsonata-core/blob/main/bindings/c/README.md
+  - Getting Started with Python:
       - Installation: installation.md
       - Quick Start: usage.md
       - Examples: examples.md

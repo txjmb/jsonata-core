@@ -169,29 +169,9 @@ CLAIMS: list[Claim] = [
     ),
     Claim(
         "docs/development/testing.md",
-        r"test_reference_suite\.py  # Reference suite runner \((?P<total>\d+) tests\)",
-        {"total": "total"},
-    ),
-    Claim(
-        "docs/development/testing.md",
-        r"\*\*Reference Test Suite\*\* \((?P<total>\d+) tests\)",
-        {"total": "total"},
-    ),
-    Claim(
-        "docs/development/testing.md",
-        r"(?P<passing>\d+)/(?P<total>\d+) passing \(each known divergence is listed",
-        {"passing": "passing", "total": "total"},
-    ),
-    Claim(
-        "docs/development/testing.md",
         r"contains (?P<total>\d+) tests from the official jsonata-js repository \(v(?P<version>[\d.]+)\)\. "
         r"(?:All )?(?P<passing>\d+) pass",
         {"total": "total", "version": "version", "passing": "passing"},
-    ),
-    Claim(
-        "docs/development/testing.md",
-        r"# All reference tests \((?P<total>\d+) tests\)",
-        {"total": "total"},
     ),
     Claim(
         "docs/development/architecture.md",

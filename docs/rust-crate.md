@@ -6,48 +6,25 @@ use in Rust projects that don't need Python bindings.
 
 ## Installation
 
-```toml
-[dependencies]
-jsonata-core = "2.1.2"
-```
-
-By default this enables SIMD-accelerated JSON parsing. To disable:
-
-```toml
-jsonata-core = { version = "2.1.2", default-features = false }
-```
-
-To enable Python bindings (used internally by `jsonatapy`):
-
-```toml
-jsonata-core = { version = "2.1.2", features = ["python"] }
-```
+In your Rust project, run `cargo add jsonata-core`. This enables SIMD parsing
+by default. Use `cargo add jsonata-core --no-default-features` for a new
+dependency without SIMD. See [Features](#features) for optional bindings.
 
 ## Quick start
 
+Compile once with `Expression` and evaluate it against each input document.
+The brackets around the path keep the result an array even for one match.
+
 ```rust
-use jsonata_core::evaluator::Evaluator;
-use jsonata_core::parser;
-use jsonata_core::value::JValue;
+use jsonata_core::{value::JValue, Expression};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Parse expression once
-    let ast = parser::parse("products[price > 100].name")?;
-
-    // Build data directly or parse from JSON
-    let data = JValue::from_json_str(r#"{
-        "products": [
-            {"name": "Laptop", "price": 1200},
-            {"name": "Mouse",  "price": 25},
-            {"name": "Monitor","price": 450}
-        ]
-    }"#)?;
-
-    // Evaluate
-    let result = Evaluator::new().evaluate(&ast, &data)?;
-    println!("{}", result.to_json_string()?);
-    // ["Laptop","Monitor"]
-
+    let expr = Expression::compile("[products[price > 100].name]")?;
+    let data = JValue::from_json_str(r#"{"products":[
+        {"name":"Laptop","price":1200},
+        {"name":"Mouse","price":25}
+    ]}"#)?;
+    assert_eq!(expr.evaluate(&data)?.to_json_string()?, r#"["Laptop"]"#);
     Ok(())
 }
 ```
@@ -60,97 +37,35 @@ comments), see **[docs.rs/jsonata-core](https://docs.rs/jsonata-core)**.
 
 ### `Expression`
 
-```rust
-pub fn compile(source: &str) -> Result<Expression, ParserError>
-pub fn compile_with_options(source: &str, options: EvaluatorOptions) -> Result<Expression, ParserError>
-pub fn evaluate(&self, data: &JValue) -> Result<JValue, EvaluatorError>
-pub fn ast(&self) -> &AstNode
-```
-
-The recommended compile-once entry point. Parses the expression and, on first
-evaluation, lowers it to bytecode where possible — the same bytecode-VM
-dispatch the Python and C bindings have always used, with the tree-walking
-`Evaluator` as the fallback for non-compilable expressions. Bindings and host
-functions require the tree-walker: use `Evaluator` directly (reusing
-`expr.ast()` if you already compiled) for those.
-
-```rust
-use jsonata_core::{Expression, value::JValue};
-
-let expr = Expression::compile("$sum(orders.price)")?;
-for payload in payloads {
-    let data = JValue::from_json_str(payload)?;
-    let total = expr.evaluate(&data)?;
-}
-```
-
-### `parser::parse`
-
-```rust
-pub fn parse(expression: &str) -> Result<AstNode, ParserError>
-```
-
-Parses a JSONata expression string into an AST. Parsing is the expensive step —
-do it once and reuse the `AstNode` across many evaluations (or use
-`Expression`, which does this for you and adds the bytecode fast path).
-
-### `Evaluator`
-
-```rust
-pub struct Evaluator { ... }
-
-impl Evaluator {
-    pub fn new() -> Self;
-    pub fn with_context(context: Context) -> Self;
-    pub fn evaluate(&mut self, node: &AstNode, data: &JValue)
-        -> Result<JValue, EvaluatorError>;
-}
-```
-
-`Evaluator` is stateful (holds the scope stack). Construct a fresh one per
-top-level `evaluate()` call, or reuse one if you're managing scope manually.
+`Expression::compile` parses the source. On first evaluation the engine
+tries to compile bytecode and caches the result. Expressions outside the VM's
+supported subset use the tree-walker. Use `expr.ast()` to access the parsed
+expression without parsing it again.
 
 ### `JValue`
 
-The runtime value type. All JSONata values are represented as `JValue`.
+Parse input with `JValue::from_json_str` and serialize results with
+`to_json_string`. Check `is_undefined()` before serialization if you need to
+distinguish a missing value from `JValue::Null`. Cloning an array, object or
+string shares its reference-counted storage.
+
+### `Evaluator` and `Context`
+
+Use the tree-walker directly to bind variables or register host functions.
+The evaluator maintains scope. Create a fresh one for each independent call.
+This example binds `$threshold` using its name without the dollar sign.
 
 ```rust
-// Constructors
-JValue::from_json_str(s: &str) -> Result<JValue, ...>  // parse JSON string
-JValue::object(map: IndexMap<String, JValue>) -> JValue
-JValue::array(vec: Vec<JValue>) -> JValue
-JValue::string(s: impl Into<Rc<str>>) -> JValue
-JValue::from(n: f64) -> JValue                          // Number
-JValue::Bool(b: bool)
-JValue::Null
-JValue::Undefined
+use jsonata_core::{evaluator::Evaluator, parser, value::JValue};
 
-// Serialisation
-value.to_json_string() -> Result<String, ...>
-```
-
-`JValue` clones are O(1) — heap variants (`String`, `Array`, `Object`) use
-`Rc` reference counting, so cloning shares the allocation.
-
-### `Context`
-
-```rust
-pub struct Context { ... }
-
-impl Context {
-    pub fn new() -> Self;
-    pub fn bind(&mut self, name: String, value: JValue);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let ast = parser::parse("price > $threshold")?;
+    let data = JValue::from_json_str(r#"{"price":150}"#)?;
+    let mut evaluator = Evaluator::new();
+    evaluator.bind("threshold".to_string(), JValue::Number(100.0));
+    assert_eq!(evaluator.evaluate(&ast, &data)?, JValue::Bool(true));
+    Ok(())
 }
-```
-
-Used to inject variable bindings before evaluation:
-
-```rust
-let mut ctx = Context::new();
-ctx.bind("threshold".to_string(), JValue::from(100.0));
-
-let mut ev = Evaluator::with_context(ctx);
-let result = ev.evaluate(&ast, &data)?;  // $threshold available in expression
 ```
 
 ### Host (custom) functions
@@ -161,27 +76,8 @@ enrichment/lookup functions, host-owned formatting, or scoring logic to an
 expression that is otherwise pure. Evaluation stays synchronous: a host function
 that does I/O simply blocks (run evaluations across threads for concurrency).
 
-```rust
-pub trait HostFn { /* blanket-impl'd for Fn(&[JValue]) -> Result<JValue, EvaluatorError> */ }
-
-impl Evaluator {
-    pub fn register_fn(&mut self, name: impl Into<String>, f: impl HostFn + 'static)
-        -> Result<(), EvaluatorError>;
-    pub fn register_fn_override(&mut self, name: impl Into<String>, f: impl HostFn + 'static)
-        -> Result<(), EvaluatorError>;
-}
-```
-
-```rust
-let mut ev = Evaluator::new();
-ev.register_fn("productName", |args: &[JValue]| {
-    let sku = args.first().and_then(|v| v.as_str()).unwrap_or("");
-    Ok(JValue::from(lookup_name(sku)))
-})?;
-
-let ast = parse("items.{ 'sku': sku, 'name': $productName(sku) }")?;
-let out = ev.evaluate(&ast, &data)?;
-```
+Try the [host functions example](https://github.com/txjmb/jsonata-core/blob/main/examples/host_functions.rs)
+with `cargo run --example host_functions` from the repository root.
 
 Resolution and shadowing rules:
 
@@ -202,33 +98,11 @@ Resolution and shadowing rules:
   of `g` to return. `HostFn::arity` says how many of (value, index, array) a
   higher-order function such as `$map` passes it (every one, by default).
 
-See `examples/host_functions.rs` for a runnable walkthrough.
-
 ## Performance
 
-Criterion benchmark results (pure Rust, no Python, release build):
-
-| Expression | Time |
-|-----------|------|
-| Simple field lookup | 81 ns |
-| Arithmetic | 140 ns |
-| Conditional | 106 ns |
-| String operations | 126–284 ns |
-| `$sum` (100 elements) | 287 ns |
-| `$sum` (1000 elements) | 1.88 µs |
-| Filter predicate (100 objects) | 7.9 µs |
-| Realistic workload (100 products) | 9–79 µs |
-
-Compared to `jsonata-rs` (the next fastest Rust implementation): **~40x faster**
-across typical workloads.
-
-Run benchmarks:
-
-```bash
-git clone https://github.com/txjmb/jsonata-core.git
-cd jsonata-core
-cargo bench --no-default-features --features simd
-```
+The [benchmark report](performance.md) includes a pure Rust column for
+precompiled expressions and pre-parsed data. Run `cargo bench` from the
+repository root to measure the Criterion workloads locally.
 
 ## Untrusted inputs and guardrails
 
@@ -236,7 +110,9 @@ By default `EvaluatorOptions` leaves `timeout_ms`, `max_stack_depth`, and
 `max_sequence_length` unbounded (`None`), and `MAX_EVAL_DEPTH` allows up to
 30,000 nested calls on heap-grown stack segments. When evaluating untrusted
 expressions or data, configure explicit limits via `Expression::compile_with_options`
-or `Evaluator::with_options`:
+or `Evaluator::with_options`. The deadline is cooperative and excludes parsing
+and initial bytecode compilation. A blocking host function must return before
+the next check. The following excerpt assumes a source string named `source`.
 
 ```rust
 use jsonata_core::{Expression, evaluator::EvaluatorOptions};

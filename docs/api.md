@@ -1,22 +1,20 @@
 # API Reference
 
-Complete Python API for jsonatapy.
-
 ## Quick Reference
+
+Run the examples with `import jsonatapy`. The same query works with a Python
+object, a reusable handle or JSON text.
 
 ```python
 import jsonatapy
 
-# One-off evaluation
-result = jsonatapy.evaluate(expression, data, bindings=None)
-
-# Compile and reuse
-expr = jsonatapy.compile(expression)
-result = expr.evaluate(data, bindings=None)
-
-# Pre-convert data for repeated evaluation (fastest path)
-data = jsonatapy.JsonataData(large_dataset)
-result = expr.evaluate_with_data(data)
+data = {"items": [2, 3]}
+query = "$sum(items)"
+assert jsonatapy.evaluate(query, data) == 5
+expr = jsonatapy.compile(query)
+assert expr.evaluate(data) == 5
+assert expr.evaluate_with_data(jsonatapy.JsonataData(data)) == 5
+assert expr.evaluate_json('{"items":[2,3]}') == "5"
 ```
 
 ## Functions
@@ -126,7 +124,7 @@ Python to JSONata:
 - `dict` → object
 
 JSONata to Python:
-- null → `None`
+- null and undefined → `None`
 - boolean → `bool`
 - number → `int` or `float`
 - string → `str`
@@ -135,7 +133,7 @@ JSONata to Python:
 
 ### `evaluate_json(json_str, bindings=None, *, timeout=None, max_stack_depth=None, max_sequence_length=None)`
 
-Evaluate with JSON string input/output for maximum performance.
+Pass JSON text directly when the input and output are both JSON strings.
 
 **Parameters:**
 - `json_str` (str): Input data as JSON string
@@ -159,11 +157,8 @@ result_str = expr.evaluate_json(json_str)
 result = json.loads(result_str)
 ```
 
-**Use for:**
-- Large datasets (1000+ items)
-- High-frequency evaluation
-- Data already in JSON format
-- Performance-critical code
+A missing result and an explicit null both serialize as `"null"`.
+Use the following method if the distinction matters.
 
 ### `evaluate_json_or_none(json_str, bindings=None, *, timeout=None, max_stack_depth=None, max_sequence_length=None)`
 
@@ -185,9 +180,7 @@ assert field.evaluate_json_or_none('{"a": null}') == "null"
 
 ### `evaluate_with_data(data, bindings=None, *, timeout=None, max_stack_depth=None, max_sequence_length=None)`
 
-Evaluate against a pre-converted `JsonataData` handle — fastest path for repeated
-evaluation of the same data, since the Python→Rust conversion happens once (at
-`JsonataData` construction) instead of on every call.
+Reuse the conversion performed by `JsonataData` for each query on the same input.
 
 **Parameters:**
 - `data` (JsonataData): A pre-converted data handle — see [JsonataData Class](#jsonatadata-class)
@@ -204,15 +197,12 @@ evaluation of the same data, since the Python→Rust conversion happens once (at
 data = jsonatapy.JsonataData({"orders": [{"price": 150}, {"price": 50}]})
 expr = jsonatapy.compile("orders[price > 100]")
 
-result = expr.evaluate_with_data(data)  # 3-15x faster than evaluate(dict) for repeated use
+result = expr.evaluate_with_data(data)
 ```
 
 ### `evaluate_data_to_json(data, bindings=None, *, timeout=None, max_stack_depth=None, max_sequence_length=None)`
 
-Evaluate against a pre-converted `JsonataData` handle and return a JSON string —
-combines `evaluate_with_data`'s input-side savings with `evaluate_json`'s
-output-side savings, for the fastest path when both the input and the consumer
-of the result are JSON.
+Evaluate a prepared input and return JSON text directly.
 
 **Parameters:**
 - `data` (JsonataData): A pre-converted data handle — see [JsonataData Class](#jsonatadata-class)
@@ -395,9 +385,7 @@ result = expr.evaluate_with_data(data)
 
 ### `JsonataData.from_json(json_str)`
 
-Create a handle from a JSON string directly — the fastest way to construct one,
-since it skips Python object conversion entirely and parses JSON straight into
-jsonatapy's internal representation.
+Parse JSON text into a reusable handle without building an intermediate Python object.
 
 **Parameters:**
 - `json_str` (str): Input data as a JSON string
@@ -436,13 +424,14 @@ keyword-only arguments that protect against runaway or adversarial expressions:
 
 | Parameter             | Limits                                                       | Error code |
 |------------------------|--------------------------------------------------------------|------------|
-| `timeout`              | Max evaluation time, in milliseconds                          | `D1012`    |
+| `timeout`              | Cooperative deadline in milliseconds                          | `D1012`    |
 | `max_stack_depth`      | Max recursion depth (e.g. recursive lambdas)                   | `D1011`    |
 | `max_sequence_length`  | Max length of a query-result sequence (`$map`/`$filter`/wildcards/descendants/etc) | `D2015` |
 
 All three default to `None` (unlimited), matching behavior with no guardrails configured. Set
 them at `compile()` time as defaults for every subsequent `evaluate*()` call, or pass them to an
-individual `evaluate*()` call to override the compile-time default for that call only:
+individual `evaluate*()` call to override the default for that call.
+See [guardrail behavior](usage.md#guardrails) for timing and sequence limits.
 
 ```python
 import jsonatapy
@@ -451,7 +440,7 @@ import jsonatapy
 expr = jsonatapy.compile("$sum(items.price)", timeout=1000, max_sequence_length=1_000_000)
 
 # Per-call override
-result = expr.evaluate(data, timeout=5000)
+result = expr.evaluate({"items": [{"price": 5}]}, timeout=5000)
 
 # Raised on violation
 try:
@@ -465,7 +454,7 @@ messages.
 
 ## Error Handling
 
-All functions raise `ValueError` with descriptive messages on errors.
+Catch `ValueError` for JSONata parse and evaluation errors. See [error handling](error-handling.md).
 
 **Parse Error:**
 ```python
@@ -511,8 +500,9 @@ def process(data):
         local.expr = jsonatapy.compile("items[price > 100].name")
     return local.expr.evaluate(data)
 
-with ThreadPoolExecutor(max_workers=10) as executor:
-    results = executor.map(process, data_list)
+data_list = [{"items": [{"price": 150, "name": "Laptop"}]}]
+with ThreadPoolExecutor(max_workers=2) as executor:
+    results = list(executor.map(process, data_list))
 ```
 
 An evaluation keeps no state on the expression, so a host function may evaluate the same
@@ -520,25 +510,8 @@ expression again while it runs, on the same thread.
 
 ## Performance Tips
 
-**Compile once, evaluate many times:**
-```python
-# Slow
-for data in dataset:
-    result = jsonatapy.evaluate("items[price > 100]", data)
-
-# Fast
-expr = jsonatapy.compile("items[price > 100]")
-for data in dataset:
-    result = expr.evaluate(data)
-```
-
-**Use JSON string API for large data:**
-```python
-expr = jsonatapy.compile("items[price > 100]")
-json_str = json.dumps(large_data)
-result_str = expr.evaluate_json(json_str)
-result = json.loads(result_str)
-```
+[Choose an evaluation method](optimization-tips.md) based on your data format
+and what you reuse between calls.
 
 ## Complete Example
 
