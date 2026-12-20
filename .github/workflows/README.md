@@ -105,10 +105,10 @@ ready for review; drafts skipped), the `benchmark-mac` label, Manual
 **Purpose:** Comprehensive security scanning
 
 **Features:**
-- ✅ Rust dependency audit (`cargo audit`)
+- ✅ Rust dependency audit for the core, WASM and Rust benchmark lockfiles (`cargo audit`)
 - ✅ Rust license/security check (`cargo deny`)
 - ✅ Python dependency audit (`pip-audit`, installed environment and `uv.lock`)
-- ✅ Dependency review on PRs
+- ✅ Dependency review required by Security Summary on PRs
 - ✅ Secret scanning (gitleaks)
 - ✅ Automatic security advisories
 

@@ -36,71 +36,53 @@ jobs:
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
 
-      - name: Run cargo audit
-        id: audit
-        continue-on-error: true
+      - name: Audit Rust lockfiles
+        shell: bash
         run: |
-          # Run audit and save output. Steps run under `bash -e`, so capture
-          # the findings exit instead of letting it end the step early.
-          AUDIT_EXIT=0
-          cargo audit --json > audit-results.json || AUDIT_EXIT=$?
-
-          # Also generate human-readable output
-          cargo audit > audit-report.txt 2>&1 || true
-
-          echo "exit_code=$AUDIT_EXIT" >> $GITHUB_OUTPUT
-
-      - name: Parse audit results
-        if: always()
-        run: |
-          if [ -f audit-results.json ]; then
-            # Check for vulnerabilities. In cargo-audit's JSON report
-            # `.vulnerabilities.found` is a boolean and `.count` the number;
-            # `.found | length` was a jq error that the fallback read as 0, so
-            # this job passed even when advisories matched. A report jq can't
-            # read now fails the job instead of passing it.
-            if ! VULN_COUNT=$(jq -e '.vulnerabilities.count' audit-results.json); then
-              echo "Could not read the vulnerability count from audit-results.json"
-              cat audit-report.txt
-              exit 1
-            fi
-            echo "Found $VULN_COUNT vulnerabilities"
-
-            if [ "$VULN_COUNT" -gt "0" ]; then
-              echo "## 🔴 Rust Security Vulnerabilities Found" >> $GITHUB_STEP_SUMMARY
-              echo "" >> $GITHUB_STEP_SUMMARY
-              echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
-              cat audit-report.txt >> $GITHUB_STEP_SUMMARY
-              echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
-
-              # Fail the job
-              exit 1
-            else
-              echo "## ✅ No Rust Security Vulnerabilities Found" >> $GITHUB_STEP_SUMMARY
+          set -euo pipefail
+          failed=0
+          # Keep independent reports even when an earlier audit fails.
+          for lock in Cargo.lock bindings/wasm/Cargo.lock benchmarks/rust/Cargo.lock; do
+            dir="audit-results/$(dirname "$lock")"
+            mkdir -p "$dir"
+            json="$dir/audit-results.json"
+            report="$dir/audit-report.txt"
+            echo "### $lock" >> "$GITHUB_STEP_SUMMARY"
+            if ! cargo audit --file "$lock" --json > "$json"; then
+              echo "::error file=$lock::cargo audit failed"
+              failed=1
             fi
 
-            # Warnings (yanked crates, unmaintained advisories) are not
-            # vulnerabilities and must not fail the build, but they are worth
-            # seeing - a yanked crate in Cargo.lock is a pending upgrade.
-            WARN_COUNT=$(jq '[.warnings[]?[]] | length' audit-results.json 2>/dev/null || echo "0")
-            if [ "$WARN_COUNT" -gt "0" ]; then
-              echo "" >> $GITHUB_STEP_SUMMARY
-              echo "### ⚠️ $WARN_COUNT cargo-audit warning(s)" >> $GITHUB_STEP_SUMMARY
-              echo "" >> $GITHUB_STEP_SUMMARY
-              echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
-              jq -r '.warnings | to_entries[] | .key as $kind | .value[] | "\($kind): \(.package.name) \(.package.version)"' audit-results.json >> $GITHUB_STEP_SUMMARY 2>/dev/null || true
-              echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+            # Warnings are informational. Reject missing or malformed reports.
+            if ! jq -er '
+              .vulnerabilities.count as $count |
+              if ($count | type) != "number" then error("missing count") else
+                "Vulnerabilities: \($count)",
+                (.vulnerabilities.list[] | "\(.advisory.id)  \(.package.name) \(.package.version)"),
+                ((.warnings // {}) | to_entries[] | .key as $kind | .value[] |
+                  "Warning (\($kind)): \(.package.name) \(.package.version)")
+              end
+            ' "$json" > "$report"; then
+              echo "::error file=$lock::Invalid cargo audit report"
+              echo "Invalid cargo audit report" >> "$report"
+              failed=1
+            elif ! jq -e '.vulnerabilities.count == 0' "$json" > /dev/null; then
+              failed=1
             fi
-          fi
+            {
+              echo '```'
+              cat "$report"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$failed"
 
       - name: Upload audit results
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: cargo-audit-results
-          path: |
-            audit-results.json
-            audit-report.txt
+          path: audit-results/
           retention-days: 90
 
   cargo-deny:
@@ -361,7 +343,7 @@ jobs:
   security-summary:
     name: Security Summary
     runs-on: ubuntu-latest
-    needs: [cargo-audit, cargo-deny, python-audit, secret-scanning]
+    needs: [cargo-audit, cargo-deny, python-audit, secret-scanning, dependency-review]
     if: always()
     timeout-minutes: 5
 
@@ -378,6 +360,7 @@ jobs:
           | Rust Dependency Audit | ${{ needs.cargo-audit.result == 'success' && '✅ Passed' || '❌ Failed' }} |
           | Rust License Check | ${{ needs.cargo-deny.result == 'success' && '✅ Passed' || '❌ Failed' }} |
           | Python Dependency Audit | ${{ needs.python-audit.result == 'success' && '✅ Passed' || '❌ Failed' }} |
+          | Dependency Review | ${{ github.event_name != 'pull_request' && 'PR only' || needs.dependency-review.result == 'success' && '✅ Passed' || '❌ Failed' }} |
           | Secret Scanning | ${{ needs.secret-scanning.result == 'success' && '✅ Passed' || '❌ Failed' }} |
 
           ## Next Steps
@@ -396,7 +379,8 @@ jobs:
           if [ "${{ needs.cargo-audit.result }}" != "success" ] || \
              [ "${{ needs.cargo-deny.result }}" != "success" ] || \
              [ "${{ needs.python-audit.result }}" != "success" ] || \
-             [ "${{ needs.secret-scanning.result }}" != "success" ]; then
+             [ "${{ needs.secret-scanning.result }}" != "success" ] || \
+             [[ "$GITHUB_EVENT_NAME" == pull_request && "${{ needs.dependency-review.result }}" != success ]]; then
             echo "::error::One or more security checks failed"
             exit 1
           fi
