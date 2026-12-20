@@ -1,68 +1,32 @@
-# Installation
+# Install jsonatapy
 
-## Quick Install
+Use Python 3.11 through 3.15. The project publishes wheels for Linux
+(x86_64 and aarch64), macOS (ARM64) and Windows (x64).
 
 ```bash
-pip install jsonatapy
+python -m pip install jsonatapy
 ```
 
-Pre-built wheels available for:
-- **Python**: 3.11, 3.12, 3.13, 3.14, 3.15
-- **Platforms**: Windows (x64), Linux (x86_64, aarch64), macOS (ARM64)
-
-## Verify Installation
+Run this check with the same Python interpreter.
 
 ```python
 import jsonatapy
 
+assert jsonatapy.evaluate('"Hello, " & name', {"name": "World"}) == "Hello, World"
 print(jsonatapy.__version__)
-
-# Test
-data = {"name": "World"}
-result = jsonatapy.evaluate('"Hello, " & name', data)
-print(result)  # "Hello, World"
 ```
 
-## Building from Source
+The printed version identifies the Python package. Use
+`jsonatapy.__jsonata_version__` to see the upstream language version it targets.
 
-Follow the [build guide](development/building.md#quick-build) to initialize
-the reference submodule, install test dependencies and build the extension.
-
-## Platform-Specific Notes
-
-### Windows
-
-Requires Visual C++ Redistributable:
-https://aka.ms/vs/17/release/vc_redist.x64.exe
-
-### macOS
-
-Requires Xcode Command Line Tools:
-```bash
-xcode-select --install
-```
-
-### Linux
-
-For building from source:
-```bash
-# Ubuntu/Debian
-sudo apt-get install python3-dev build-essential
-
-# Fedora/RHEL
-sudo dnf install python3-devel gcc
-```
+Continue with the [Python quick start](usage.md) or use the
+[installed command-line tool](cli.md).
 
 ## Troubleshooting
 
-### ImportError: DLL load failed (Windows)
-Install Visual C++ Redistributable (link above).
-
-### ModuleNotFoundError: No module named '_jsonatapy'
-```bash
-pip uninstall jsonatapy
-pip install jsonatapy
-```
-
-### Wheel not found for your platform
-Build from source or file an issue on GitHub.
+- **Import fails.** Run `python -m pip show jsonatapy` in the environment
+  running your application. Check the installation location and interpreter.
+- **Windows reports a missing DLL.** Check the
+  [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+- **No compatible wheel.** Follow the [source build instructions](development/building.md#quick-build)
+  for compiler prerequisites and a local build.

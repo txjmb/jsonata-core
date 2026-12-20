@@ -69,7 +69,7 @@ All dependencies use permissive licenses compatible with MIT.
 
 ## Full License Text
 
-For the complete license text, see [LICENSE](../LICENSE) in the repository root.
+For the complete license text, see [LICENSE](https://github.com/txjmb/jsonata-core/blob/main/LICENSE) in the repository root.
 
 ## Questions?
 

@@ -1,6 +1,6 @@
 # Contributing
 
-Contributions to jsonatapy are welcome!
+Contributions to jsonata-core and jsonatapy are welcome!
 
 ## Getting Started
 
@@ -24,28 +24,16 @@ git checkout -b feature/your-feature-name
 
 ### 3. Test Your Changes
 
-```bash
-# Format code
-cargo fmt
-
-# Lint
-cargo clippy
-
-# Run Rust tests
-cargo test
-
-# Build extension
-maturin develop --release
-
-# Run Python tests
-pytest tests/python/ -v
-```
+Follow the [testing guide](testing.md). Run `cargo fmt` and `cargo clippy`
+for Rust changes. Preview documentation with `uv sync --only-group docs`
+and `uv run --no-sync mkdocs serve` in a separate environment from the
+Python extension build.
 
 ### 4. Commit
 
 ```bash
-git add .
-git commit -m "Brief description of changes"
+git add docs/usage.md
+git commit -m "docs: clarify how filter results are returned"
 ```
 
 Use conventional commit messages:
@@ -97,15 +85,9 @@ Then create a pull request on GitHub.
 
 ## Architecture
 
-jsonatapy mirrors the JavaScript reference implementation structure for easier synchronization:
-
-- `src/parser.rs` - Expression parser
-- `src/evaluator.rs` - Expression evaluator
-- `src/functions.rs` - Built-in functions
-- `src/datetime.rs` - Date/time functions
-- `src/signature.rs` - Function signature validation
-
-See [AGENTS.md](../../AGENTS.md) for detailed architecture notes.
+See the [architecture guide](architecture.md) and
+[repository conventions](https://github.com/txjmb/jsonata-core/blob/main/AGENTS.md)
+for the relationship between the bytecode VM, tree-walker and jsonata-js.
 
 ## Reporting Issues
 
@@ -118,5 +100,5 @@ When reporting bugs:
 ## Questions?
 
 - Check existing documentation
-- Review [AGENTS.md](../../AGENTS.md) for design guidelines
+- Review [AGENTS.md](https://github.com/txjmb/jsonata-core/blob/main/AGENTS.md) for design guidelines
 - Open an issue for discussion

@@ -60,31 +60,8 @@ maturin build --release --interpreter python3.11 python3.12 python3.13 python3.1
 
 ## Testing
 
-**Python tests**:
-```bash
-# All tests
-pytest tests/python/ -v
-
-# Reference suite only
-pytest tests/python/test_reference_suite.py -v
-
-# Parallel execution
-pytest tests/python/ -n auto
-```
-
-**Rust tests**:
-```bash
-cargo test
-cargo test --release
-```
-
-## Development Workflow
-
-1. Make changes to Rust code
-2. Rebuild: `maturin develop --release`
-3. Test: `pytest tests/python/ -v`
-4. Format: `cargo fmt`
-5. Lint: `cargo clippy`
+Rebuild with `maturin develop --release` after Rust changes. See the
+[testing guide](testing.md) for the Rust, Python and reference suites.
 
 ## Platform-Specific Notes
 
@@ -121,34 +98,13 @@ maturin build --release
 
 ## Benchmarks
 
-```bash
-# Python benchmarks
-python benchmarks/benchmark.py
-
-# Update performance docs
-python benchmarks/update_docs.py
-```
+Use `cargo bench` for Rust. See the
+[benchmark harness](https://github.com/txjmb/jsonata-core/tree/main/benchmarks)
+for cross-language comparisons and [performance results](../performance.md)
+for the measurement conditions.
 
 ## Troubleshooting
 
-**maturin not found**:
-```bash
-pip install --user maturin
-# Add ~/.local/bin to PATH
-```
-
-**Rust compiler errors**:
-```bash
-rustup update
-cargo clean
-maturin develop --release
-```
-
-**Test failures**:
-```bash
-# Clean build
-cargo clean
-rm -rf target/
-maturin develop --release
-pytest tests/python/ -v
-```
+If `maturin` is missing, activate the virtual environment from the quick
+build and run `python -m pip install maturin`. Check `rustc --version` against
+the prerequisites before rebuilding.

@@ -139,32 +139,7 @@ CLAIMS: list[Claim] = [
     ),
     Claim(
         "docs/migration-from-jsonata-python.md",
-        r"Passes (?P<passing>\d+)/(?P<total>\d+) reference test suite tests",
-        {"passing": "passing", "total": "total"},
-    ),
-    Claim(
-        "docs/migration-from-jsonata-python.md",
-        r"implements the JSONata (?P<version>[\d.]+) specification \((?P<passing>\d+)/(?P<total>\d+)",
-        {"version": "version", "passing": "passing", "total": "total"},
-    ),
-    Claim(
-        "docs/migration-from-jsonata-python.md",
         r"passes \*\*(?P<passing>\d+)/(?P<total>\d+)\*\*(?: \([\d.]+%\))? of the official JSONata reference test suite",
-        {"passing": "passing", "total": "total"},
-    ),
-    Claim(
-        "docs/development/testing.md",
-        r"test_reference_suite\.py  # Reference suite runner \((?P<total>\d+) tests\)",
-        {"total": "total"},
-    ),
-    Claim(
-        "docs/development/testing.md",
-        r"\*\*Reference Test Suite\*\* \((?P<total>\d+) tests\)",
-        {"total": "total"},
-    ),
-    Claim(
-        "docs/development/testing.md",
-        r"(?P<passing>\d+)/(?P<total>\d+) passing \(each known divergence is listed",
         {"passing": "passing", "total": "total"},
     ),
     Claim(
@@ -172,11 +147,6 @@ CLAIMS: list[Claim] = [
         r"contains (?P<total>\d+) tests from the official jsonata-js repository \(v(?P<version>[\d.]+)\)\. "
         r"(?:All )?(?P<passing>\d+) pass",
         {"total": "total", "version": "version", "passing": "passing"},
-    ),
-    Claim(
-        "docs/development/testing.md",
-        r"# All reference tests \((?P<total>\d+) tests\)",
-        {"total": "total"},
     ),
     Claim(
         "docs/development/architecture.md",
@@ -196,14 +166,6 @@ CLAIMS: list[Claim] = [
     Claim(
         "docs/jsonata-language.md",
         r"\*\*(?P<passing>\d+)/(?P<total>\d+) tests passing\*\*",
-        {"passing": "passing", "total": "total"},
-    ),
-    Claim(
-        "docs/README.md", r"Full JSONata (?P<version>[\d.]+) support", {"version": "implemented"}
-    ),
-    Claim(
-        "docs/README.md",
-        r"(?P<passing>\d+)/(?P<total>\d+) test suite compatibility",
         {"passing": "passing", "total": "total"},
     ),
     Claim(

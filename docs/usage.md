@@ -1,253 +1,69 @@
-# Usage Guide
+# Python quick start
 
-Common patterns and examples for jsonatapy.
+[Install jsonatapy](installation.md) and run these examples in order.
 
-## Basic Queries
-
-### Simple Path Access
+## Query a document
 
 ```python
 import jsonatapy
 
-data = {
-    "user": {
-        "name": "Alice",
-        "email": "alice@example.com"
-    }
-}
+data = {"products": [
+    {"name": "Laptop", "price": 1200},
+    {"name": "Mouse", "price": 25},
+    {"name": "Keyboard", "price": 75},
+]}
 
-# Single field
-result = jsonatapy.evaluate("user.name", data)
-# "Alice"
-
-# Nested field
-result = jsonatapy.evaluate("user.email", data)
-# "alice@example.com"
+assert jsonatapy.evaluate("products[0].name", data) == "Laptop"
+assert jsonatapy.evaluate("products[[1..2]].name", data) == ["Mouse", "Keyboard"]
+assert jsonatapy.evaluate("$sum(products.price)", data) == 1300
 ```
 
-### Array Access
+Indexes start at zero. In `[[1..2]]`, the inner brackets build a list of
+indexes, including both endpoints. The outer brackets select those positions.
+
+## Filter and reuse a query
+
+Compile a query once when only the input or threshold changes. Bind
+`$minimum` with the Python key `"minimum"`. JSONata returns a list for
+multiple matches, the value itself for one, and undefined for none.
+Python receives `None` for undefined and for JSON null.
 
 ```python
-data = {
-    "items": ["apple", "banana", "orange"]
-}
-
-# Single element
-result = jsonatapy.evaluate("items[0]", data)
-# "apple"
-
-# Array slicing
-result = jsonatapy.evaluate("items[[1..2]]", data)
-# ["banana", "orange"]
+names = jsonatapy.compile("products[price > $minimum].name")
+assert names.evaluate(data, {"minimum": 50}) == ["Laptop", "Keyboard"]
+assert names.evaluate(data, {"minimum": 100}) == "Laptop"
+assert names.evaluate(data, {"minimum": 1500}) is None
 ```
 
-## Filtering and Mapping
-
-### Array Filtering
+Wrap the whole path in brackets when the caller always expects a list.
 
 ```python
-data = {
-    "products": [
-        {"name": "Laptop", "price": 1200},
-        {"name": "Mouse", "price": 25},
-        {"name": "Keyboard", "price": 75}
-    ]
-}
-
-# Filter by condition
-result = jsonatapy.evaluate("products[price > 50]", data)
-# [{"name": "Laptop", "price": 1200}, {"name": "Keyboard", "price": 75}]
-
-# Extract specific field
-result = jsonatapy.evaluate("products[price > 50].name", data)
-# ["Laptop", "Keyboard"]
+as_list = jsonatapy.compile("[products[price > $minimum].name]")
+assert as_list.evaluate(data, {"minimum": 100}) == ["Laptop"]
+assert as_list.evaluate(data, {"minimum": 1500}) == []
 ```
 
-### Array Mapping
+## Transform each match
+
+The dot before the object constructor evaluates it once per matching product.
+The outer brackets preserve the array shape.
 
 ```python
-# Transform array elements
-result = jsonatapy.evaluate(
-    'products.{"item": name, "cost": price}',
-    data
-)
-# [{"item": "Laptop", "cost": 1200}, ...]
+query = '[products[price > 50].{"item": name, "cost": price}]'
+assert jsonatapy.evaluate(query, data) == [
+    {"item": "Laptop", "cost": 1200},
+    {"item": "Keyboard", "cost": 75},
+]
 ```
 
-## Aggregation
+See [worked examples](examples.md) for grouping, string operations and
+higher-order functions. For missing results in JSON text, see
+`evaluate_json_or_none` in the [Python API](api.md#jsonataexpression-class).
 
-```python
-data = {
-    "orders": [
-        {"quantity": 2, "price": 10},
-        {"quantity": 3, "price": 15},
-        {"quantity": 1, "price": 20}
-    ]
-}
+## Error handling
 
-# Sum
-total = jsonatapy.evaluate("$sum(orders.(quantity * price))", data)
-# 85
-
-# Count
-count = jsonatapy.evaluate("$count(orders)", data)
-# 3
-
-# Average
-avg = jsonatapy.evaluate("$average(orders.price)", data)
-# 15
-
-# Min/Max
-min_price = jsonatapy.evaluate("$min(orders.price)", data)
-max_price = jsonatapy.evaluate("$max(orders.price)", data)
-```
-
-## String Operations
-
-```python
-data = {"name": "alice"}
-
-# Uppercase
-result = jsonatapy.evaluate("$uppercase(name)", data)
-# "ALICE"
-
-# Lowercase
-result = jsonatapy.evaluate("$lowercase(name)", data)
-# "alice"
-
-# Concatenation
-result = jsonatapy.evaluate('"Hello, " & name', data)
-# "Hello, alice"
-
-# Substring
-result = jsonatapy.evaluate('$substring("hello", 1, 4)', {})
-# "ell"
-
-# Contains
-result = jsonatapy.evaluate('$contains("hello", "ell")', {})
-# true
-```
-
-## Conditional Expressions
-
-```python
-data = {"price": 150}
-
-# Ternary operator
-result = jsonatapy.evaluate(
-    'price > 100 ? "expensive" : "affordable"',
-    data
-)
-# "expensive"
-
-# Conditional field
-result = jsonatapy.evaluate(
-    '{"price": price, "category": price > 100 ? "premium" : "standard"}',
-    data
-)
-# {"price": 150, "category": "premium"}
-```
-
-## Object Construction
-
-```python
-data = {
-    "firstName": "Alice",
-    "lastName": "Smith",
-    "age": 30
-}
-
-# Build new object
-result = jsonatapy.evaluate(
-    '{"fullName": firstName & " " & lastName, "age": age}',
-    data
-)
-# {"fullName": "Alice Smith", "age": 30}
-```
-
-## Using Bindings
-
-```python
-# Define variables
-expr = jsonatapy.compile("items[price > $threshold].name")
-
-result = expr.evaluate(
-    {"items": [{"name": "A", "price": 100}, {"name": "B", "price": 50}]},
-    {"threshold": 75}
-)
-# ["A"]
-```
-
-## Compiled Expressions
-
-For repeated evaluations, compile once:
-
-```python
-expr = jsonatapy.compile("products[category=$cat].name")
-
-# Evaluate with different data
-data1 = {
-    "products": [
-        {"name": "Item1", "category": "electronics"},
-        {"name": "Item2", "category": "books"}
-    ]
-}
-
-result1 = expr.evaluate(data1, {"cat": "electronics"})
-# ["Item1"]
-
-result2 = expr.evaluate(data1, {"cat": "books"})
-# ["Item2"]
-```
-
-## Higher-Order Functions
-
-### Map
-
-```python
-data = {"numbers": [1, 2, 3, 4, 5]}
-
-result = jsonatapy.evaluate(
-    "$map(numbers, function($n) { $n * 2 })",
-    data
-)
-# [2, 4, 6, 8, 10]
-```
-
-### Filter
-
-```python
-result = jsonatapy.evaluate(
-    "$filter(numbers, function($n) { $n > 3 })",
-    data
-)
-# [4, 5]
-```
-
-### Reduce
-
-```python
-result = jsonatapy.evaluate(
-    "$reduce(numbers, function($acc, $n) { $acc + $n }, 0)",
-    data
-)
-# 15
-```
-
-## Error Handling
-
-```python
-def safe_evaluate(expression, data):
-    try:
-        return jsonatapy.evaluate(expression, data)
-    except ValueError as e:
-        print(f"Error: {e}")
-        return None
-
-result = safe_evaluate("invalid[[syntax", {})
-# Prints: Error: Parse error...
-# Returns: None
-```
+Catch `ValueError` for parse or evaluation errors. A valid query with no
+matches succeeds. See [error codes and examples](error-handling.md).
 
 ## Guardrails
 
@@ -277,7 +93,7 @@ import jsonatapy
 expr = jsonatapy.compile("$sum(items.price)", timeout=1000, max_sequence_length=100_000)
 
 # ...or override per call
-result = expr.evaluate(data, timeout=5000)
+result = expr.evaluate({"items": [{"price": 5}]}, timeout=5000)
 
 # A non-terminating expression is stopped instead of hanging forever
 try:
@@ -293,119 +109,11 @@ except ValueError as e:
 
 See [Error Handling](error-handling.md#guardrail-errors) for the full list of guardrail error codes.
 
-## Performance Optimization
+## Reuse inputs
 
-### Lazy Conversion by Default (2.2.4+)
+`evaluate(dict)` converts data lazily. An unmodified subtree in the result
+can refer to an original Python object. Use `copy.deepcopy(result)` before
+mutating it if you need an independent copy.
 
-`evaluate(dict)` converts Python data lazily: only the fields your expression actually touches
-are converted, so simple filters and aggregations over large arrays are several times faster with
-no code changes. `JsonataData` remains the fastest option when you evaluate the *same* data
-repeatedly — its conversion happens once and is reused across every query, while a plain
-`evaluate(dict)` call still converts touched fields on each call.
-
-**Result aliasing:** parts of a result that come from untouched input subtrees now reference the
-*original* Python objects (matches jsonata-js) rather than copies — mutating the result can
-mutate the input. Use `copy.deepcopy(result)` first if you need an independent copy.
-
-### Compile Once
-
-```python
-# Slow - compiles every time
-for data in dataset:
-    result = jsonatapy.evaluate("items[price > 100]", data)
-
-# Fast - compile once
-expr = jsonatapy.compile("items[price > 100]")
-for data in dataset:
-    result = expr.evaluate(data)
-```
-
-### JSON String API
-
-For large datasets:
-
-```python
-import json
-
-expr = jsonatapy.compile("items[price > 100]")
-
-# Large data
-data = {"items": [...]}  # 1000+ items
-
-# Fast path
-json_str = json.dumps(data)
-result_str = expr.evaluate_json(json_str)
-result = json.loads(result_str)
-```
-
-## Real-World Examples
-
-### API Response Transformation
-
-```python
-api_response = {
-    "data": {
-        "user": {
-            "id": 123,
-            "firstName": "Alice",
-            "lastName": "Smith",
-            "orders": [
-                {"id": 1, "total": 100},
-                {"id": 2, "total": 200}
-            ]
-        }
-    }
-}
-
-expr = jsonatapy.compile('''
-{
-    "userId": data.user.id,
-    "fullName": data.user.firstName & " " & data.user.lastName,
-    "totalSpent": $sum(data.user.orders.total)
-}
-''')
-
-result = expr.evaluate(api_response)
-# {"userId": 123, "fullName": "Alice Smith", "totalSpent": 300}
-```
-
-### Data Filtering and Grouping
-
-```python
-transactions = {
-    "transactions": [
-        {"region": "North", "amount": 100},
-        {"region": "South", "amount": 150},
-        {"region": "North", "amount": 200}
-    ]
-}
-
-# Sum by region
-result = jsonatapy.evaluate(
-    "$sum(transactions[region='North'].amount)",
-    transactions
-)
-# 300
-```
-
-### ETL Pipeline
-
-```python
-raw_data = {
-    "records": [
-        {"name": "alice", "status": "active", "amount": 100},
-        {"name": "bob", "status": "inactive", "amount": 200},
-        {"name": "charlie", "status": "active", "amount": 150}
-    ]
-}
-
-transform = jsonatapy.compile('''
-records[status="active"].{
-    "name": $uppercase(name),
-    "value": amount * 1.1
-}
-''')
-
-result = transform.evaluate(raw_data)
-# [{"name": "ALICE", "value": 110}, {"name": "CHARLIE", "value": 165}]
-```
+See [optimization tips](optimization-tips.md) to choose between Python
+objects, JSON text and reusable data handles.

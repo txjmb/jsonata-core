@@ -20,7 +20,7 @@ How to cut a new jsonatapy/jsonata-core release.
 
 ## Rehearse and publish
 
-Use [Release](../../.github/workflows/release.yml) in Actions or run the following
+Use [Release](https://github.com/txjmb/jsonata-core/blob/main/.github/workflows/release.yml) in Actions or run the following
 commands from the repository. Replace `X.Y.Z` with the intended version.
 
 ```bash
