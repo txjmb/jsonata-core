@@ -17,32 +17,17 @@ in the README markup around it).
 Source data: the "Realistic Workload" category - the five e-commerce dataset
 queries, the closest thing the suite has to what a caller actually runs.
 
-Design notes (these are deliberate, not defaults):
-
-- Form is emphasis, not three competing categoricals: jsonatapy and
-  jsonata-core carry hues, the jsonata-js reference is de-emphasis gray. It
-  is context, not a fourth competitor.
-- jsonata-python and jsonata-rs are deliberately NOT plotted. At 5-9 s and
-  130-320 ms against jsonatapy's 2-15 ms they would flatten every bar that
-  matters into a sliver. The footer says so and links the full table rather
-  than quietly dropping them.
-- Values are labelled at every bar tip and there are no gridlines: direct
-  labels come before gridlines, and a benchmark chart whose numbers are the
-  point should show them.
-- Presentation attributes only - no <style>, no script, no external font.
-  GitHub sanitizes SVG and renders it as an image, so anything else is
-  silently dropped. The font is a system stack resolved on the reader's
-  machine.
-- Palettes are the validated categorical slots 1-2 plus a de-emphasis gray,
-  stepped per mode (checked with the data-viz validator: all gates pass in
-  both modes; the grays clear 3:1 on their surface).
+Use microseconds per evaluation for both labels and bar lengths. The
+third-party harnesses appear in the full report. The SVGs use system
+fonts and presentation attributes to work with GitHub sanitization.
 """
 
 import json
-import re
 import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
+
+from performance_metrics import category_ratio, js_ratio, microseconds
 
 CATEGORY = "Realistic Workload"
 DOCS_URL = "https://txjmb.github.io/jsonata-core/stable/performance/"
@@ -60,7 +45,6 @@ END = "<!-- END generated performance chart -->"
 # Spelled as escapes so ruff's RUF001 (ambiguous-unicode) stays quiet on
 # typography we actually want in the rendered SVG.
 TIMES = "\u00d7"
-EN_DASH = "\u2013"
 
 FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif"
 
@@ -99,31 +83,20 @@ HEADER_H = 132
 FOOTER_H = 34
 
 
-def fmt_ms(v):
-    return f"{v:.1f} ms" if v < 100 else f"{v:.0f} ms"
-
-
-def geometric_mean(values):
-    prod = 1.0
-    for v in values:
-        prod *= v
-    return prod ** (1.0 / len(values))
-
-
 def load_rows(results_path):
-    with open(results_path) as f:
+    with open(results_path, encoding="utf-8") as f:
         data = json.load(f)
     rows = []
     for r in data.get("results", []):
         if r.get("category") != CATEGORY:
             continue
-        if not r.get("jsonatapy_ms") or not r.get("js_ms"):
+        if js_ratio(r) is None:
             continue
         rows.append(r)
     return rows, data
 
 
-def build_svg(rows, meta, theme_name, version):
+def build_svg(rows, meta, theme_name, speedup):
     t = THEMES[theme_name]
     surface, ink, ink2 = t["surface"], t["text_primary"], t["text_secondary"]
 
@@ -139,10 +112,8 @@ def build_svg(rows, meta, theme_name, version):
     plot_w = WIDTH - plot_x - VALUE_W - PAD_X
     height = HEADER_H + len(rows) * (group_h + GROUP_GAP) - GROUP_GAP + FOOTER_H
 
-    vmax = max(r[s[2]] for r in rows for s in active if r.get(s[2]))
+    vmax = max(microseconds(r, s[2]) for r in rows for s in active if r.get(s[2]))
     scale = plot_w / vmax
-
-    speedup = geometric_mean([r["js_ms"] / r["jsonatapy_ms"] for r in rows])
 
     o = []
     add = o.append
@@ -150,23 +121,23 @@ def build_svg(rows, meta, theme_name, version):
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" '
         f'height="{height:.0f}" viewBox="0 0 {WIDTH} {height:.0f}" '
         f'font-family="{FONT}" role="img" '
-        f'aria-label="JSONata realistic-workload benchmark: jsonatapy is '
-        f'{speedup:.1f} times faster than jsonata-js on average, lower is better">'
+        f'aria-label="JSONata realistic-workload benchmark: JS / Python ratio '
+        f'{speedup:.1f} across measured queries">'
     )
     add(f'<rect width="{WIDTH}" height="{height:.0f}" fill="{surface}"/>')
 
     # ── Header ──────────────────────────────────────────────────────────
     add(
         f'<text x="{PAD_X}" y="30" font-size="15" font-weight="600" '
-        f'fill="{ink}">Realistic workloads — 100-product dataset, lower is better</text>'
+        f'fill="{ink}">100 products — microseconds per evaluation, lower is better</text>'
     )
     add(
         f'<text x="{PAD_X}" y="72" font-size="34" font-weight="700" '
-        f'fill="{ink}">{speedup:.1f}{TIMES} faster</text>'
+        f'fill="{ink}">{speedup:.1f}{TIMES} JS / Python</text>'
     )
     add(
         f'<text x="{PAD_X}" y="92" font-size="11.5" fill="{ink2}">'
-        f"than the jsonata-js reference — geometric mean across the "
+        "Geometric mean of jsonata-js time divided by jsonatapy time across "
         f"{len(rows)} workloads below</text>"
     )
 
@@ -193,7 +164,7 @@ def build_svg(rows, meta, theme_name, version):
         )
         by = y
         for key, _, field in active:
-            v = r.get(field)
+            v = microseconds(r, field)
             if v:
                 w = max(v * scale, 3.0)
                 # 4px rounded data-end, square at the baseline
@@ -207,7 +178,7 @@ def build_svg(rows, meta, theme_name, version):
                 )
                 add(
                     f'<text x="{plot_x + w + 7:.1f}" y="{by + BAR_H - 3.5}" '
-                    f'font-size="10.5" fill="{ink2}">{fmt_ms(v)}</text>'
+                    f'font-size="10.5" fill="{ink2}">{v:.2f}</text>'
                 )
             by += BAR_H + BAR_GAP
         y += group_h + GROUP_GAP
@@ -215,9 +186,8 @@ def build_svg(rows, meta, theme_name, version):
     # ── Footer ──────────────────────────────────────────────────────────
     date = str(meta.get("timestamp", ""))[:10]
     foot = (
-        f"jsonatapy {version} · min of {meta.get('repeat_trials', 5)} trials on "
-        f"dedicated Apple Silicon · {date} · "
-        f"jsonata-python and jsonata-rs omitted for scale — full results in the docs"
+        f"jsonatapy {meta.get('jsonatapy_version', '-')} · {date} · "
+        f"{meta.get('platform', '')} · full results in the docs"
     )
     add(
         f'<text x="{PAD_X}" y="{height - 12:.0f}" font-size="10" '
@@ -241,23 +211,9 @@ README_BLOCK = """{begin}
   </picture>
 </a>
 
-*Click the chart for the full category-by-category tables, including jsonata-python
-and jsonata-rs, which are left off the chart because at {omitted_range} they would
-flatten everything else into a sliver.*
+*Open the chart for iteration counts, measurement conditions and the
+jsonata-python and jsonata-rs comparisons.*
 {end}"""
-
-
-def omitted_range(rows):
-    """Human range for the two implementations the chart leaves out."""
-    vals = [r[f] for r in rows for f in ("jsonata_python_ms", "jsonata_rs_ms") if r.get(f)]
-    if not vals:
-        return "their far larger times"
-    lo, hi = min(vals), max(vals)
-
-    def one(v):
-        return f"{v / 1000:.0f} s" if v >= 1000 else f"{v:.0f} ms"
-
-    return f"{one(lo)}{EN_DASH}{one(hi)}"
 
 
 def update_readme(readme_path, rows, speedup):
@@ -269,15 +225,14 @@ def update_readme(readme_path, rows, speedup):
     """
     if not readme_path.exists():
         raise SystemExit(f"::error::{readme_path} does not exist")
-    text = readme_path.read_text()
+    text = readme_path.read_text(encoding="utf-8")
     start, stop = text.find(BEGIN), text.find(END)
     if start == -1 or stop == -1:
         raise SystemExit(f"::error::{readme_path} is missing the {BEGIN} / {END} markers")
     alt = (
-        f"Realistic-workload benchmark on a 100-product dataset, lower is "
-        f"better: jsonatapy is {speedup:.1f}x faster than the jsonata-js "
-        f"reference on the geometric mean of {len(rows)} e-commerce queries, "
-        f"and the pure-Rust jsonata-core engine is faster still."
+        f"Microseconds per evaluation on 100 products. The geometric mean of "
+        f"jsonata-js time divided by jsonatapy time is {speedup:.1f} across "
+        f"{len(rows)} queries."
     )
     block = README_BLOCK.format(
         begin=BEGIN,
@@ -286,43 +241,12 @@ def update_readme(readme_path, rows, speedup):
         raw_base=RAW_BASE,
         width=WIDTH,
         alt=escape(alt, {'"': "&quot;"}),
-        omitted_range=omitted_range(rows),
     )
     new = text[:start] + block + text[stop + len(END) :]
     if new == text:
         return False
-    readme_path.write_text(new)
+    readme_path.write_text(new, encoding="utf-8")
     return True
-
-
-def resolve_version():
-    """Version to stamp in the footer.
-
-    Prefers the installed extension (the generator's real home is a
-    benchmark job, where the wheel it just measured is importable); falls
-    back to the crate manifest so a local run still stamps something true.
-    """
-    try:
-        import jsonatapy
-
-        return f"v{jsonatapy.__version__}"
-    except ImportError:
-        # Not installed - a local run against a checked-out results file.
-        # Fall through to the manifest below rather than failing: the
-        # version is a footer stamp, not something worth aborting over.
-        pass
-    manifest = Path(__file__).resolve().parents[2] / "Cargo.toml"
-    try:
-        for line in manifest.read_text().splitlines():
-            m = re.match(r'^version\s*=\s*"([^"]+)"', line)
-            if m:
-                return f"v{m.group(1)}"
-    except OSError:
-        # No readable Cargo.toml either (the script was copied out of the
-        # tree, or the checkout is partial). "dev" below is the honest
-        # answer at that point.
-        pass
-    return "dev"
 
 
 def main():
@@ -345,15 +269,14 @@ def main():
         )
         return 1
 
-    version = resolve_version()
+    speedup = category_ratio(rows)
 
     for theme in ("light", "dark"):
         path = out_dir / f"realistic-workload-{theme}.svg"
-        path.write_text(build_svg(rows, meta, theme, version))
+        path.write_text(build_svg(rows, meta, theme, speedup), encoding="utf-8")
         print(f"Wrote {path}")
 
     readme = repo_root / "README.md"
-    speedup = geometric_mean([r["js_ms"] / r["jsonatapy_ms"] for r in rows])
     changed = update_readme(readme, rows, speedup)
     print(f"{'Updated' if changed else 'Unchanged'} {readme}")
     return 0

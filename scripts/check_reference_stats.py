@@ -270,22 +270,8 @@ CLAIMS: list[Claim] = [
         {"version": "version", "passing": "passing", "total": "total"},
     ),
     Claim(".serena/memories/core.md", r"source of the (?P<total>\d+) cases", {"total": "total"}),
-    # docs/performance.md names the jsonata-js the published numbers were measured
-    # against. Each release's benchmark run regenerates it from
-    # benchmarks/python/generate_performance_doc.py (checked below), so it matches the
-    # implemented version once that version is released. During a sync that raises
-    # the implemented version, it lags until the release: comment this out for that
-    # cycle, as for 2.3.0, and restore it after the release.
-    Claim(
-        "docs/performance.md",
-        r"\*\*jsonata-js\*\* \| JavaScript \| (?P<version>[\d.]+) \|",
-        {"version": "implemented"},
-    ),
-    Claim(
-        "benchmarks/python/generate_performance_doc.py",
-        r"\*\*jsonata-js\*\* \| JavaScript \| (?P<version>[\d.]+) \|",
-        {"version": "implemented"},
-    ),
+    # The benchmark report records the npm version used for the measurement.
+    # It is independent of both the conformance pin and the implementation.
     Claim(
         "docs/api.md",
         r'print\(jsonatapy\.__jsonata_version__\)\s*#\s*"(?P<version>[\d.]+)"',
