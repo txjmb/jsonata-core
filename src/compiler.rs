@@ -171,6 +171,12 @@ impl BytecodeCompiler {
                 let iidx = self.intern_str(inner)?;
                 self.emit(Instr::GetField(iidx));
             }
+            CompiledExpr::VarFieldLookup(..) | CompiledExpr::VarFieldPath { .. } => {
+                // Variable-rooted paths only compile inside HOF callbacks where
+                // parameters live in CompiledVars; delegate to eval_compiled.
+                let idx = self.add_fallback(expr.clone())?;
+                self.emit(Instr::EvalFallback(idx));
+            }
             CompiledExpr::FieldPath { steps, from_dollar } => {
                 if steps.is_empty() {
                     self.emit(Instr::PushData);
