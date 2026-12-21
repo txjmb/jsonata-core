@@ -1024,6 +1024,18 @@ fn evaluate_cancelled_on_call(
             Ok(JValue::string("x"))
         })
         .unwrap();
+    // `$tick` with a falsy result, for a callback whose truthy result
+    // would end the loop on its own (`$single` raises at a second match).
+    let (untick_token, untick_calls) = (token.clone(), calls.clone());
+    evaluator
+        .register_fn("untick", move |_args: &[JValue]| {
+            untick_calls.set(untick_calls.get() + 1);
+            if untick_calls.get() == cancel_on {
+                untick_token.cancel();
+            }
+            Ok(JValue::Bool(false))
+        })
+        .unwrap();
     let err = evaluator
         .evaluate(&ast, &JValue::Null)
         .expect_err("expected a U1003 cancellation");
@@ -1094,7 +1106,7 @@ fn test_cancel_stops_higher_order_builtins_between_elements() {
         "$map([1..2000], $tick)",
         "$filter([1..2000], $tick)",
         "$reduce([1..2000], $tick)",
-        "$single([1..2000], $tick)",
+        "$single([1..2000], $untick)",
         "$sift($merge([1..2000].{$string($): $}), $tick)",
         "$each($merge([1..2000].{$string($): $}), $tick)",
         "$sort([1..2000], $tick)",
@@ -2920,6 +2932,54 @@ fn test_specialized_sort_still_sorts_valid_keys() {
         Evaluator::new().evaluate(&ast, &data).unwrap(),
         JValue::from(json!([3, 1]))
     );
+}
+
+// A comparator that subtracts is truthy on every unequal pair, and
+// jsonata-js's merge swaps whenever the comparator is truthy, so it does not
+// sort. The specialized fast path used to read it as an ascending (or, when
+// flipped, descending) key sort. Expected values are from jsonata-js 2.3.
+#[test]
+fn test_subtraction_sort_comparator_matches_jsonata_js() {
+    let data: JValue = json!({"arr": [{"p": 3}, {"p": 1}, {"p": 2}, {"p": 5}, {"p": 4}]}).into();
+    for expr in [
+        "$sort(arr, function($l, $r) { $l.p - $r.p }).p",
+        "$sort(arr, function($l, $r) { $r.p - $l.p }).p",
+    ] {
+        let expected = "Ok([4,5,2,1,3])".to_string();
+        assert_eq!(
+            eval_both_engines_with(expr, EvaluatorOptions::default(), &data),
+            (expected.clone(), expected),
+            "{expr}"
+        );
+    }
+}
+
+// `$single` throws D3138 at the second match, as jsonata-js does, before the
+// predicate runs on later items. It used to test every item, so an error in
+// a later item won over D3138.
+#[test]
+fn test_single_stops_at_second_match() {
+    let d3138 =
+        "Err(Evaluation error: D3138: The $single() function expected exactly 1 matching result.  \
+                 Instead it matched more.)"
+            .to_string();
+    for expr in [
+        r#"$single([1, 1, "a"], function($v) { $v + 0 = 1 })"#,
+        "$single([1, 2, 3])",
+    ] {
+        assert_eq!(
+            eval_both_engines(expr, EvaluatorOptions::default()),
+            (d3138.clone(), d3138.clone()),
+            "{expr}"
+        );
+    }
+    // An error before the second match still wins.
+    let (tree_walker, default) = eval_both_engines(
+        r#"$single([1, "a"], function($v) { $v + 0 = 1 })"#,
+        EvaluatorOptions::default(),
+    );
+    assert!(tree_walker.contains("T2001"), "{tree_walker}");
+    assert!(default.contains("T2001"), "{default}");
 }
 
 // ── Field access on a lambda parameter (issue #102, clusters B/D) ────────────
