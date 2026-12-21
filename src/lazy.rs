@@ -15,19 +15,213 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyFloat, PyInt, PyString};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::rc::Rc;
+
+/// Maximum number of Python `str` lookup keys kept in the per-evaluation cache.
+const MAX_CACHED_KEYS: usize = 32;
+
+/// Number of heap-typed cached fields kept in a linear `Vec` on a `LazyPyDict`
+/// before upgrading to a `HashMap`. Small dicts avoid `HashMap::new()`'s RNG
+/// seed and table allocation entirely.
+const SMALL_FIELD_CACHE_LIMIT: usize = 16;
+
+struct KeyCache {
+    depth: usize,
+    /// Lightweight 2-hit admission filter: `(str_ptr, str_len)` of the last 4
+    /// distinct lookup keys seen in this evaluation. Single-use paths like
+    /// `a.b.c.d.e` never promote keys into `entries`, avoiding `String` allocs
+    /// and `Py<PyString>` retention/teardown overhead.
+    seen: [(usize, usize); 4],
+    seen_next: usize,
+    entries: Vec<(String, Py<PyString>)>,
+}
+
+thread_local! {
+    static KEY_CACHE: RefCell<KeyCache> = const {
+        RefCell::new(KeyCache {
+            depth: 0,
+            seen: [(0, 0); 4],
+            seen_next: 0,
+            entries: Vec::new(),
+        })
+    };
+}
+
+/// RAII guard activating the thread-local Python field-key cache for the
+/// duration of a Python `evaluate()` call.
+///
+/// The `'py` lifetime ties the guard to the caller's GIL token so cached
+/// `Py<PyString>` handles are guaranteed to be dropped before `evaluate()`
+/// returns (never left in thread-local storage across interpreter shutdown or
+/// thread exit). Nested calls (e.g., via Python host functions) increment
+/// `depth` and clear the cache when the outermost guard drops.
+pub(crate) struct ScopedKeyCache<'py>(PhantomData<Python<'py>>);
+
+impl<'py> ScopedKeyCache<'py> {
+    #[inline]
+    pub(crate) fn enter(_py: Python<'py>) -> Self {
+        KEY_CACHE.with(|c| {
+            let mut cache = c.borrow_mut();
+            if cache.depth == 0 {
+                cache.seen = [(0, 0); 4];
+                cache.seen_next = 0;
+            }
+            cache.depth += 1;
+        });
+        ScopedKeyCache(PhantomData)
+    }
+}
+
+impl Drop for ScopedKeyCache<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        KEY_CACHE.with(|c| {
+            let mut cache = c.borrow_mut();
+            cache.depth -= 1;
+            if cache.depth == 0 && !cache.entries.is_empty() {
+                cache.entries.clear();
+            }
+        });
+    }
+}
+
+/// Return a `Bound<'py, PyString>` for `field`, reusing a cached `Py<PyString>`
+/// once the key has been looked up more than once in the active
+/// [`ScopedKeyCache`]. Releases the `RefCell` borrow before returning so
+/// re-entrant Python callbacks cannot conflict.
+#[inline]
+fn get_or_intern_key<'py>(py: Python<'py>, field: &str) -> Bound<'py, PyString> {
+    KEY_CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        if cache.depth == 0 {
+            return PyString::new(py, field);
+        }
+        if let Some(idx) = cache.entries.iter().position(|(k, _)| k == field) {
+            if idx > 0 {
+                cache.entries.swap(0, idx);
+            }
+            return cache.entries[0].1.bind(py).clone();
+        }
+        let py_key = PyString::new(py, field);
+        let sig = (field.as_ptr() as usize, field.len());
+        if cache.seen.contains(&sig) {
+            if cache.entries.len() < MAX_CACHED_KEYS {
+                let idx = cache.entries.len();
+                cache
+                    .entries
+                    .push((field.to_owned(), py_key.clone().unbind()));
+                if idx > 0 {
+                    cache.entries.swap(0, idx);
+                }
+            }
+        } else {
+            let slot = cache.seen_next;
+            cache.seen[slot] = sig;
+            cache.seen_next = (slot + 1) & 3;
+        }
+        py_key
+    })
+}
 
 /// Conversion failure while lazily reading Python data mid-evaluation.
 /// Carries the message of the underlying Python TypeError.
 #[derive(Debug, Clone)]
 pub struct LazyConvertError(pub String);
 
+/// Inline-empty per-dict cache for heap-typed field conversions.
+///
+/// - `Empty`: zero allocations and no `HashMap` RNG seed (the common case for
+///   dicts whose accessed fields are scalars or absent).
+/// - `Small`: linear scan over a tiny `Vec` (1 allocation, no RNG seed) for
+///   dicts caching a handful of nested objects/strings.
+/// - `Map`: boxed `HashMap` once more than `SMALL_FIELD_CACHE_LIMIT` heap
+///   fields are cached on a single dict.
+enum FieldCache {
+    Empty,
+    Small(Vec<(String, JValue)>),
+    #[allow(clippy::box_collection)]
+    Map(Box<HashMap<String, JValue>>),
+}
+
+impl FieldCache {
+    #[inline]
+    fn get(&self, field: &str) -> Option<&JValue> {
+        match self {
+            Self::Empty => None,
+            Self::Small(entries) => entries.iter().find(|(k, _)| k == field).map(|(_, v)| v),
+            Self::Map(map) => map.get(field),
+        }
+    }
+
+    fn insert(&mut self, field: String, value: JValue) {
+        match self {
+            Self::Empty => {
+                *self = Self::Small(vec![(field, value)]);
+            }
+            Self::Small(entries) => {
+                if let Some((_, existing)) = entries.iter_mut().find(|(k, _)| *k == field) {
+                    *existing = value;
+                    return;
+                }
+                if entries.len() < SMALL_FIELD_CACHE_LIMIT {
+                    entries.push((field, value));
+                } else {
+                    let mut map = HashMap::with_capacity(entries.len() + 1);
+                    for (k, v) in entries.drain(..) {
+                        map.insert(k, v);
+                    }
+                    map.insert(field, value);
+                    *self = Self::Map(Box::new(map));
+                }
+            }
+            Self::Map(map) => {
+                map.insert(field, value);
+            }
+        }
+    }
+
+    fn any_value(&self, mut f: impl FnMut(&JValue) -> bool) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::Small(entries) => entries.iter().any(|(_, v)| f(v)),
+            Self::Map(map) => map.values().any(f),
+        }
+    }
+
+    fn into_values(self) -> FieldCacheValues {
+        match self {
+            Self::Empty => FieldCacheValues::Empty,
+            Self::Small(entries) => FieldCacheValues::Small(entries.into_iter()),
+            Self::Map(map) => FieldCacheValues::Map(map.into_values()),
+        }
+    }
+}
+
+enum FieldCacheValues {
+    Empty,
+    Small(std::vec::IntoIter<(String, JValue)>),
+    Map(std::collections::hash_map::IntoValues<String, JValue>),
+}
+
+impl Iterator for FieldCacheValues {
+    type Item = JValue;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Empty => None,
+            Self::Small(it) => it.next().map(|(_, v)| v),
+            Self::Map(it) => it.next(),
+        }
+    }
+}
+
 pub struct LazyPyDict {
     obj: Py<PyDict>,
     /// Converted-on-first-access fields, heap-typed values only (String,
-    /// Array, Object, LazyPyDict). Scalars and absent-key `Undefined` are
-    /// deliberately not cached — see `get_field`.
-    field_cache: RefCell<HashMap<String, JValue>>,
+    /// Array, Object, LazyPyDict). Starts `Empty` with zero allocation and no
+    /// `HashMap` RNG seed.
+    field_cache: RefCell<FieldCache>,
     /// Memoized full materialization (for consumers that need a real object).
     materialized: OnceCell<Rc<crate::value::JMap>>,
     /// Set when `field_cache` or `materialized` takes an array, object or
@@ -52,10 +246,11 @@ impl std::fmt::Debug for LazyPyDict {
 }
 
 impl LazyPyDict {
+    #[inline]
     pub fn new(obj: Py<PyDict>) -> Self {
         LazyPyDict {
             obj,
-            field_cache: RefCell::new(HashMap::new()),
+            field_cache: RefCell::new(FieldCache::Empty),
             materialized: OnceCell::new(),
             holds_containers: Cell::new(false),
             depth: Cell::new(0),
@@ -89,18 +284,38 @@ impl LazyPyDict {
             return Ok(v.clone());
         }
         Python::attach(|py| {
-            let dict = self.obj.bind(py);
-            let val = match dict
-                .get_item(field)
-                .map_err(|e| lazy_convert_error(py, e))?
-            {
-                Some(v) => convert(&v, true).map_err(|e| lazy_convert_error(py, e))?,
-                None => JValue::Undefined,
+            let dict_ptr = self.obj.as_ptr();
+            let py_key = get_or_intern_key(py, field);
+            let val = if unsafe { pyo3::ffi::PyDict_CheckExact(dict_ptr) != 0 } {
+                // SAFETY: `dict_ptr` is a live exact `PyDict` and `py_key` is a
+                // live exact `PyUnicode` with the GIL held. `PyDict_GetItemWithError`
+                // returns a borrowed reference (or NULL); `convert_ptr` binds the
+                // object before running any Python user code.
+                let item_ptr =
+                    unsafe { pyo3::ffi::PyDict_GetItemWithError(dict_ptr, py_key.as_ptr()) };
+                if item_ptr.is_null() {
+                    if unsafe { !pyo3::ffi::PyErr_Occurred().is_null() } {
+                        return Err(lazy_convert_error(py, PyErr::fetch(py)));
+                    }
+                    JValue::Undefined
+                } else {
+                    unsafe { convert_ptr(py, item_ptr, true) }
+                        .map_err(|e| lazy_convert_error(py, e))?
+                }
+            } else {
+                let dict = self.obj.bind(py);
+                match dict
+                    .get_item(&py_key)
+                    .map_err(|e| lazy_convert_error(py, e))?
+                {
+                    Some(v) => convert(&v, true).map_err(|e| lazy_convert_error(py, e))?,
+                    None => JValue::Undefined,
+                }
             };
             // Cache only heap-typed conversions. Scalars (Number/Bool/Null) are
             // cheaper to reconvert (~one C-API call) than to cache (String key
-            // alloc + HashMap insert), and Undefined (missing key) repeats are
-            // rare. Heap values keep conversion reuse, and nested dicts MUST stay
+            // alloc + insert), and Undefined (missing key) repeats are rare.
+            // Heap values keep conversion reuse, and nested dicts MUST stay
             // cached so repeated access yields the same Rc-wrapped wrapper
             // (identity for PartialEq's Rc::ptr_eq fast path and transform target
             // detection).
@@ -131,7 +346,24 @@ impl LazyPyDict {
         if let Some(v) = self.field_cache.borrow().get(field) {
             return !v.is_undefined();
         }
-        Python::attach(|py| self.obj.bind(py).contains(field).unwrap_or(false))
+        Python::attach(|py| {
+            let dict_ptr = self.obj.as_ptr();
+            let py_key = get_or_intern_key(py, field);
+            if unsafe { pyo3::ffi::PyDict_CheckExact(dict_ptr) != 0 } {
+                let item_ptr =
+                    unsafe { pyo3::ffi::PyDict_GetItemWithError(dict_ptr, py_key.as_ptr()) };
+                if item_ptr.is_null() {
+                    if unsafe { !pyo3::ffi::PyErr_Occurred().is_null() } {
+                        unsafe { pyo3::ffi::PyErr_Clear() };
+                    }
+                    false
+                } else {
+                    true
+                }
+            } else {
+                self.obj.bind(py).contains(&py_key).unwrap_or(false)
+            }
+        })
     }
 
     /// Emptiness check without converting anything (used for truthiness).
@@ -203,7 +435,7 @@ impl LazyPyDict {
         value: impl FnMut(&JValue) -> bool,
         map: impl FnOnce(&Rc<crate::value::JMap>) -> bool,
     ) -> bool {
-        self.materialized.get().is_some_and(map) || self.field_cache.borrow().values().any(value)
+        self.materialized.get().is_some_and(map) || self.field_cache.borrow().any_value(value)
     }
 
     /// Move out every converted value this wrapper holds (the materialized
@@ -211,10 +443,7 @@ impl LazyPyDict {
     pub(crate) fn take_held(&mut self) -> impl Iterator<Item = JValue> {
         self.holds_containers.set(false);
         let materialized = self.materialized.take().map(JValue::Object);
-        let cache = self.field_cache.get_mut();
-        // Same hasher: no allocation, and no new random seed.
-        let empty = HashMap::with_hasher(cache.hasher().clone());
-        let cache = std::mem::replace(cache, empty);
+        let cache = std::mem::replace(self.field_cache.get_mut(), FieldCache::Empty);
         materialized.into_iter().chain(cache.into_values())
     }
 }
@@ -353,11 +582,61 @@ unsafe fn convert_ptr(
             // to `convert_ptr` runs no user code, and everything that does run
             // user code holds its own reference first.
             let _keep_alive = Bound::from_borrowed_ptr(py, ptr);
-            let mut result = Vec::with_capacity(ffi::PyList_GET_SIZE(ptr) as usize);
+            let initial_len = ffi::PyList_GET_SIZE(ptr);
+            let mut result = Vec::with_capacity(initial_len as usize);
             // A converted list is never `cons`: the list is flat for a `$`
             // step when it holds no list (#196).
             let mut flat = true;
-            let mut i = 0;
+            let mut i: ffi::Py_ssize_t = 0;
+
+            if initial_len > 0 {
+                let first_tp = ffi::Py_TYPE(ffi::PyList_GET_ITEM(ptr, 0));
+                if first_tp == addr_of_mut!(ffi::PyLong_Type) {
+                    // Pure C fast path for homogeneous `list[int]`: exact
+                    // `PyLong` cannot run Python user code, so the list cannot
+                    // mutate while inside this loop.
+                    while i < initial_len {
+                        let item = ffi::PyList_GET_ITEM(ptr, i);
+                        if ffi::Py_TYPE(item) != addr_of_mut!(ffi::PyLong_Type) {
+                            break;
+                        }
+                        let v = ffi::PyLong_AsLongLong(item);
+                        if v == -1 && !ffi::PyErr_Occurred().is_null() {
+                            return Err(PyErr::fetch(py));
+                        }
+                        result.push(JValue::Number(v as f64));
+                        i += 1;
+                    }
+                } else if first_tp == addr_of_mut!(ffi::PyFloat_Type) {
+                    while i < initial_len {
+                        let item = ffi::PyList_GET_ITEM(ptr, i);
+                        if ffi::Py_TYPE(item) != addr_of_mut!(ffi::PyFloat_Type) {
+                            break;
+                        }
+                        result.push(JValue::Number(ffi::PyFloat_AS_DOUBLE(item)));
+                        i += 1;
+                    }
+                } else if lazy && first_tp == addr_of_mut!(ffi::PyDict_Type) {
+                    // Pure C fast path for homogeneous `list[dict]` in lazy
+                    // mode: skips scalar checks and recursive `convert_ptr`
+                    // frames for every dict element.
+                    while i < initial_len {
+                        let item = ffi::PyList_GET_ITEM(ptr, i);
+                        if ffi::Py_TYPE(item) != addr_of_mut!(ffi::PyDict_Type) {
+                            break;
+                        }
+                        let dict = Borrowed::from_ptr(py, item)
+                            .cast_unchecked::<PyDict>()
+                            .to_owned()
+                            .unbind();
+                        result.push(JValue::LazyPyDict(Rc::new_cyclic(|_| {
+                            LazyPyDict::new(dict)
+                        })));
+                        i += 1;
+                    }
+                }
+            }
+
             while i < ffi::PyList_GET_SIZE(ptr) {
                 // Borrowed reference, in bounds and alive: the list is held
                 // and the length was just re-read.
