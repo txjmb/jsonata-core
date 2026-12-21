@@ -152,6 +152,35 @@ mod tests {
     }
 
     #[test]
+    fn constant_pool_limit_applies_to_new_entries_in_each_program() {
+        let block = |range: std::ops::Range<usize>| {
+            range.map(|i| i.to_string()).collect::<Vec<_>>().join(";")
+        };
+        let left = block(0..32_767);
+        let right = block(32_767..65_534);
+
+        // Two keys and 65,534 numbers fill the object body's pool. Index
+        // 65,535 is valid, and an existing entry can still be reused.
+        for (tail, expected, compiled) in [
+            ("", r#"{"a":32766,"b":65533}"#, true),
+            (";0", r#"{"a":32766,"b":0}"#, true),
+            (";65534", r#"{"a":32766,"b":65534}"#, false),
+        ] {
+            let source = format!(r#"{{"a":({left}),"b":({right}{tail})}}"#);
+            let expr = Expression::compile(&source).unwrap();
+            assert_eq!(expr.evaluate(&JValue::Null).unwrap(), jv(expected));
+            assert_eq!(expr.cache.bytecode.get().unwrap().is_some(), compiled);
+        }
+
+        // The same overflowing numbers fit in two independent object bodies.
+        let source = format!(r#"[{{"a":({left})}},{{"b":({right};65534)}}]"#);
+        let expr = Expression::compile(&source).unwrap();
+        let expected = jv(r#"[{"a":32766},{"b":65534}]"#);
+        assert_eq!(expr.evaluate(&JValue::Null).unwrap(), expected);
+        assert!(expr.cache.bytecode.get().unwrap().is_some());
+    }
+
+    #[test]
     fn depth_bound_is_lazy_and_each_call_uses_its_own_limit() {
         let expr = Expression::compile("1+2*3").unwrap();
         let data = JValue::Null;
