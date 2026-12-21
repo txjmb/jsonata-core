@@ -876,8 +876,14 @@ fn builtin_append(args: &[JValue], options: &EvaluatorOptions) -> Result<JValue,
     Ok(crate::functions::array::append(first_slice, second)?)
 }
 
+/// `$zip` as jsonata-js's `zip` runs it: an argument that is not an array
+/// counts as length 0, so the result is `[]`. A direct call never passes one,
+/// because its `<a+>` signature first wraps a non-array, `null` included, in a
+/// one-item array (`$zip([1, 2], null)` is `[[1, null]]`). A partial
+/// application passes its argument unvalidated, as jsonata-js does
+/// (`$zip(?)(null)` and `$zip(?)(1)` are `[]`).
 #[inline(never)]
-fn builtin_zip(
+pub(crate) fn builtin_zip(
     args: &[JValue],
     options: &EvaluatorOptions,
     start_time: Option<std::time::Instant>,
@@ -888,23 +894,13 @@ fn builtin_zip(
         ));
     }
 
-    // Determine min_len without cloning inputs up front; if any
-    // argument is null/undefined or an empty array, return [].
+    // Determine min_len without cloning inputs up front; any argument that
+    // is not an array, or is an empty one, makes the result [].
     let mut min_len = usize::MAX;
     for arg in args {
         match arg {
-            JValue::Array(arr) => {
-                if arr.is_empty() {
-                    return Ok(JValue::array(vec![]));
-                }
-                min_len = min_len.min(arr.len());
-            }
-            JValue::Null | JValue::Undefined => {
-                return Ok(JValue::array(vec![]));
-            }
-            _ => {
-                min_len = min_len.min(1);
-            }
+            JValue::Array(arr) if !arr.is_empty() => min_len = min_len.min(arr.len()),
+            _ => return Ok(JValue::array(vec![])),
         }
     }
 
@@ -919,9 +915,8 @@ fn builtin_zip(
         crate::evaluator::check_loop_timeout(options, start_time)?;
         let mut tuple = Vec::with_capacity(args.len());
         for arg in args {
-            match arg {
-                JValue::Array(arr) => tuple.push(arr[i].clone()),
-                other => tuple.push(other.clone()),
+            if let JValue::Array(arr) = arg {
+                tuple.push(arr[i].clone());
             }
         }
         result.push(JValue::array(tuple));
