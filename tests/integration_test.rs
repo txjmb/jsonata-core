@@ -5941,3 +5941,47 @@ fn test_zip_null_and_non_array_arguments() {
         assert_eq!(default, expected, "default: {expr}");
     }
 }
+
+// A `$var.field` path in a compiled callback or stored lambda applies the
+// last-step rule, as the tree-walker does: a stored `[]` result that holds
+// one item unwraps. And an undefined `$var` ends a filtered path before its
+// predicate runs. Expected values are from jsonata-js 2.3.
+#[test]
+fn test_compiled_var_field_paths_match_jsonata_js() {
+    let data: JValue = json!({"p": [{"n": "a", "v": 3}]}).into();
+    for (expr, expected) in [
+        (
+            r#"$map([{"a": p[n="a"].v[]}], function($o){ $o.a })"#,
+            "Ok(3)",
+        ),
+        (
+            r#"$map([{"x": {"a": p[n="a"].v[]}}], function($o){ $o.x.a })"#,
+            "Ok(3)",
+        ),
+        (
+            r#"($f := function($o){ $o.a }; $f({"a": p[n="a"].v[]}))"#,
+            "Ok(3)",
+        ),
+        (
+            r#"$single([{"a": p[n="a"].v[]}], function($o){ $o.a = 3 })"#,
+            r#"Ok({"a":[3]})"#,
+        ),
+        (
+            r#"$sort([{"a": p[n="a"].v[]}, {"a": [1]}], function($l, $r){ $l.a = 3 })"#,
+            r#"Ok([{"a":[1]},{"a":[3]}])"#,
+        ),
+        (
+            r#"($f := function($x){ $x.a["s" * 1] }; $exists($f()))"#,
+            "Ok(false)",
+        ),
+        (
+            r#"($f := function($x){ $x.a["s" * 1] }; $exists($f($nothing)))"#,
+            "Ok(false)",
+        ),
+    ] {
+        let (tree_walker, default) =
+            eval_both_engines_with(expr, EvaluatorOptions::default(), &data);
+        assert_eq!(tree_walker, expected, "tree-walker: {expr}");
+        assert_eq!(default, expected, "default: {expr}");
+    }
+}
