@@ -1170,24 +1170,23 @@ impl CompiledCallback<'_> {
         Ok(acc)
     }
 
+    /// Like `builtin_single`, stops at the second match with D3138, as
+    /// jsonata-js does.
     fn single(&self, items: &[JValue]) -> Result<JValue, EvaluatorError> {
         let raw = self.returns_raw_sequence();
         let mut matched: Option<&JValue> = None;
-        let mut count = 0usize;
         for (i, item) in items.iter().enumerate() {
             let predicate = self.call(item, &JValue::Number(i as f64), raw)?;
             if compiled_boolean(&predicate)? {
-                count += 1;
-                if count == 1 {
-                    matched = Some(item);
+                if matched.is_some() {
+                    return Err(Evaluator::single_count_error(true));
                 }
+                matched = Some(item);
             }
         }
-        if count == 1 {
-            Ok(matched.unwrap().clone())
-        } else {
-            Err(Evaluator::single_count_error(count))
-        }
+        matched
+            .cloned()
+            .ok_or_else(|| Evaluator::single_count_error(false))
     }
 
     fn each(&self, obj: &JMap) -> Result<JValue, EvaluatorError> {
