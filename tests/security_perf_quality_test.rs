@@ -581,3 +581,216 @@ fn test_group_expression_fast_paths_and_cancellation() {
         eval_both_err(expr, &data, opts.clone(), "U1003");
     }
 }
+
+#[test]
+fn test_compiled_hof_var_field_paths() {
+    // Single-field VarFieldLookup: objects, missing fields, explicit null, primitives, and arrays.
+    let mixed: JValue = json!([{"price": 10}, {"other": 1}, {"price": null}, 42]).into();
+    assert_eq!(
+        eval_both("$map($, function($p) { $p.price })", &mixed),
+        JValue::from(json!([10, null]))
+    );
+
+    let tagged: JValue = json!([{"tags": ["a"]}, {"tags": ["b", "c"]}]).into();
+    assert_eq!(
+        eval_both("$map($, function($p) { $p.tags })", &tagged),
+        JValue::from(json!([["a"], ["b", "c"]]))
+    );
+
+    // Top-level outer_wrapper array passed as `$x` must still map over items.
+    let top_arr: JValue = json!([{"a": 1}, {"a": 2}]).into();
+    assert_eq!(
+        eval_both("$map([$$], function($x) { $x.a })", &top_arr),
+        JValue::from(json!([1, 2]))
+    );
+    let top_one: JValue = json!([{"a": 1}]).into();
+    assert_eq!(
+        eval_both("$map([$$], function($x) { $x.a })", &top_one),
+        JValue::Number(1.0)
+    );
+
+    // Multi-step & filtered VarFieldPath (reading both item fields, `$`, and outer `$p.field`).
+    let nested: JValue = json!([
+        {"a": {"b": [1]}},
+        {"a": [{"b": 2}, {"b": 3}]}
+    ])
+    .into();
+    assert_eq!(
+        eval_both("$map($, function($p) { $p.a.b })", &nested),
+        JValue::from(json!([[1], [2, 3]]))
+    );
+
+    let filtered: JValue = json!([
+        {"x": 10, "items": [{"v": 5}, {"v": 15}, {"v": 20}]}
+    ])
+    .into();
+    assert_eq!(
+        eval_both("$map($, function($p) { $p.items[v > $p.x].v })", &filtered),
+        JValue::from(json!([15, 20]))
+    );
+
+    let dollar_pred: JValue = json!([{"items": [1, 6, 3, 9]}]).into();
+    assert_eq!(
+        eval_both("$map($, function($p) { $p.items[$ > 5] })", &dollar_pred),
+        JValue::from(json!([6, 9]))
+    );
+
+    // Nested HOF capture with `$var.field` in both outer and inner callbacks.
+    let orders: JValue = json!({
+        "orders": [
+            {"tax": 2, "items": [{"price": 3}, {"price": 4}]},
+            {"tax": 5, "items": [{"price": 2}]}
+        ]
+    })
+    .into();
+    assert_eq!(
+        eval_both(
+            "$map(orders, function($o) { $map($o.items, function($it) { $it.price * $o.tax }) })",
+            &orders
+        ),
+        JValue::from(json!([[6, 8], [10]]))
+    );
+    assert_eq!(
+        eval_both(
+            "$map(orders, function($o) { $reduce($o.items, function($acc, $it) { $acc + $it.price * $o.tax }, 0) })",
+            &orders
+        ),
+        JValue::from(json!([14, 10]))
+    );
+
+    // Builtin shadowing inside a VarFieldPath filter must disable the compiled fast path.
+    let shadow_data: JValue = json!({"a": [{"items": [{"v": 1}, {"v": 2}]}]}).into();
+    assert_eq!(
+        eval_both(
+            r#"($string := function($x) { "custom" }; $map(a, function($p) { $p.items[$string(v) = "custom"].v }))"#,
+            &shadow_data
+        ),
+        JValue::from(json!([1, 2]))
+    );
+
+    // Stored lambda using `$p.field`.
+    let prods: JValue = json!({"a": [{"price": 3}, {"price": 7}]}).into();
+    assert_eq!(
+        eval_both("($f := function($p) { $p.price * 2 }; $map(a, $f))", &prods),
+        JValue::from(json!([6, 14]))
+    );
+}
+
+#[test]
+fn test_compiled_callbacks_for_sort_single_each_sift() {
+    use jsonata_core::evaluator::CancelToken;
+
+    let items: JValue = json!({
+        "a": [
+            {"id": 1, "p": 10, "q": 3, "ok": true},
+            {"id": 2, "p": 5, "q": 2, "ok": false},
+            {"id": 3, "p": 4, "q": 5, "ok": true}
+        ]
+    })
+    .into();
+
+    // $sort with custom inline and stored comparators + js_truthy semantics.
+    assert_eq!(
+        eval_both(
+            "$sort(a, function($l, $r) { $l.p * $l.q > $r.p * $r.q }).id",
+            &items
+        ),
+        JValue::from(json!([2, 3, 1]))
+    );
+    assert_eq!(
+        eval_both(
+            "($cmp := function($l, $r) { $l.p * $l.q > $r.p * $r.q }; $sort(a, $cmp).id)",
+            &items
+        ),
+        JValue::from(json!([2, 3, 1]))
+    );
+    assert_eq!(
+        eval_both("$sort([1, 2, 3], function($l, $r) { [] })", &JValue::Null),
+        JValue::from(json!([3, 2, 1]))
+    );
+    assert_eq!(
+        eval_both("$sort([1, 2, 3], function($l, $r) { {} })", &JValue::Null),
+        JValue::from(json!([3, 2, 1]))
+    );
+
+    // $single: 1 match, 2-param predicate, 0 matches (D3139), >1 matches (D3138 with count).
+    assert_eq!(
+        eval_both("$single(a, function($p) { $p.id = 2 }).p", &items),
+        JValue::Number(5.0)
+    );
+    assert_eq!(
+        eval_both(
+            "$single(a, function($v, $i) { $v.ok and $i > 0 }).id",
+            &items
+        ),
+        JValue::Number(3.0)
+    );
+    eval_both_err(
+        "$single(a, function($p) { $p.id = 99 })",
+        &items,
+        EvaluatorOptions::default(),
+        "D3139",
+    );
+    eval_both_err(
+        "$single(a, function($p) { $p.ok })",
+        &items,
+        EvaluatorOptions::default(),
+        "D3138",
+    );
+
+    // $each: 1-param and 2-param, preserving explicit null and skipping undefined.
+    assert_eq!(
+        eval_both(
+            r#"$each({"a": {"v": null}, "b": {"v": 2}, "c": {}}, function($v) { $v.v })"#,
+            &JValue::Null
+        ),
+        JValue::from(json!([null, 2]))
+    );
+    assert_eq!(
+        eval_both(
+            r#"$each({"a": {"v": 1}, "b": {"v": 2}}, function($v, $k) { $k & ":" & $v.v })"#,
+            &JValue::Null
+        ),
+        JValue::from(json!(["a:1", "b:2"]))
+    );
+
+    // $sift: 1-arg form, 2-arg form (with key), and empty-result undefined.
+    let obj_data: JValue = json!({"a": {"ok": false, "v": 1}, "b": {"ok": true, "v": 10}}).into();
+    assert_eq!(
+        eval_both("$sift(function($v) { $v.ok })", &obj_data),
+        JValue::from(json!({"b": {"ok": true, "v": 10}}))
+    );
+    assert_eq!(
+        eval_both(
+            r#"$sift($, function($v, $k) { $v.v > 5 or $k = "a" })"#,
+            &obj_data
+        ),
+        obj_data
+    );
+    assert_eq!(
+        eval_both("$sift($, function($v) { $v.v > 100 })", &obj_data),
+        JValue::Undefined
+    );
+
+    // Pre-cancelled token triggers U1003 across all compiled HOF callback paths.
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let opts = EvaluatorOptions {
+        cancel: Some(cancel),
+        ..Default::default()
+    };
+    for (expr, input) in [
+        ("$map(a, function($p) { $p.p })", &items),
+        ("$filter(a, function($p) { $p.ok })", &items),
+        ("$reduce(a, function($acc, $p) { $acc + $p.p }, 0)", &items),
+        (
+            "$sort(a, function($l, $r) { $l.p * $l.q > $r.p * $r.q })",
+            &items,
+        ),
+        ("$single(a, function($p) { $p.id = 2 })", &items),
+        ("$each($, function($v) { $v.v })", &obj_data),
+        ("$sift($, function($v) { $v.ok })", &obj_data),
+    ] {
+        eval_both_err(expr, input, opts.clone(), "U1003");
+    }
+}

@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Adaptive fallback in Python object-array conversion (`json_to_python`) avoids extra dict probes on heterogeneous object arrays.
   - Eliminated O(N²) loops in `$keys`, `$formatNumber`, `$formatBase`, `$formatInteger`, and fractional-second formatting, and avoided intermediate allocations in `$join`, `$zip`, and compact Python CLI output.
   - Eliminated per-row `Vec` and redundant tuple/scope allocations in sort (`^`), tuple-stream creation/projection (`#`, `@`, `%`), and grouping (`{}`), using contiguous sort keys, positional field caching, single-column tuple reduction, and direct final-step projection.
+  - Compile `$var.field`, `$var.a.b`, and filtered `$var.a[pred].b` paths inside higher-order function callbacks and reuse compiled callbacks in `$sort`, `$single`, `$each`, and `$sift` in addition to `$map`, `$filter`, and `$reduce`.
 
 ### Deprecated
 

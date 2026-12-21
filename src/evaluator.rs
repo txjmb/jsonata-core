@@ -214,6 +214,15 @@ pub(crate) enum CompiledExpr {
     /// Variable lookup from enclosing scope (e.g. `$var`).
     /// Resolved against the innermost matching parameter at evaluation time.
     VariableLookup(String),
+    /// Single-level field lookup rooted at a compiled lambda parameter: `$var.field`.
+    /// Falls back to general path rules when `$var` evaluates to an array.
+    VarFieldLookup(String, String),
+    /// Multi-step or filtered field path rooted at a compiled lambda parameter:
+    /// `$var.a.b` or `$var.a[pred].b`.
+    VarFieldPath {
+        var: String,
+        steps: Vec<CompiledStep>,
+    },
 
     // ── Comparison ──────────────────────────────────────────────────────
     Compare {
@@ -350,7 +359,8 @@ fn compiled_builtin_names(expr: &CompiledExpr, out: &mut Vec<&'static str>) {
         CompiledExpr::Literal(_)
         | CompiledExpr::FieldLookup(_)
         | CompiledExpr::NestedFieldLookup(..)
-        | CompiledExpr::VariableLookup(_) => {}
+        | CompiledExpr::VariableLookup(_)
+        | CompiledExpr::VarFieldLookup(..) => {}
         CompiledExpr::Compare { lhs, rhs, .. }
         | CompiledExpr::Arithmetic { lhs, rhs, .. }
         | CompiledExpr::Concat(lhs, rhs)
@@ -387,7 +397,7 @@ fn compiled_builtin_names(expr: &CompiledExpr, out: &mut Vec<&'static str>) {
                 compiled_builtin_names(e, out);
             }
         }
-        CompiledExpr::FieldPath { steps, .. } => {
+        CompiledExpr::FieldPath { steps, .. } | CompiledExpr::VarFieldPath { steps, .. } => {
             for step in steps {
                 if let Some(filter) = &step.filter {
                     compiled_builtin_names(filter, out);
@@ -1159,6 +1169,66 @@ impl CompiledCallback<'_> {
         }
         Ok(acc)
     }
+
+    fn single(&self, items: &[JValue]) -> Result<JValue, EvaluatorError> {
+        let raw = self.returns_raw_sequence();
+        let mut matched: Option<&JValue> = None;
+        let mut count = 0usize;
+        for (i, item) in items.iter().enumerate() {
+            let predicate = self.call(item, &JValue::Number(i as f64), raw)?;
+            if compiled_boolean(&predicate)? {
+                count += 1;
+                if count == 1 {
+                    matched = Some(item);
+                }
+            }
+        }
+        if count == 1 {
+            Ok(matched.unwrap().clone())
+        } else {
+            Err(Evaluator::single_count_error(count))
+        }
+    }
+
+    fn each(&self, obj: &JMap) -> Result<JValue, EvaluatorError> {
+        let mut result = Vec::with_capacity(obj.len());
+        let raw = self.returns_raw_sequence();
+        let wants_key = self.params.len() >= 2;
+        for (key, value) in obj.iter() {
+            let key_val = if wants_key {
+                JValue::string(key.as_str())
+            } else {
+                JValue::Undefined
+            };
+            let mapped = self.call(value, &key_val, raw)?;
+            if !mapped.is_undefined() {
+                result.push(mapped);
+            }
+        }
+        hof_result_sequence(result, self.options)
+    }
+
+    fn sift(&self, obj: &JMap) -> Result<JValue, EvaluatorError> {
+        let mut result = IndexMap::new();
+        let raw = self.returns_raw_sequence();
+        let wants_key = self.params.len() >= 2;
+        for (key, value) in obj.iter() {
+            let key_val = if wants_key {
+                JValue::string(key.as_str())
+            } else {
+                JValue::Undefined
+            };
+            let predicate = self.call(value, &key_val, raw)?;
+            if compiled_boolean(&predicate)? {
+                result.insert(key.clone(), value.clone());
+            }
+        }
+        if result.is_empty() {
+            Ok(JValue::Undefined)
+        } else {
+            Ok(JValue::object(result))
+        }
+    }
 }
 
 /// Evaluate one compiled node, applying jsonata-js's generic unwrap to its
@@ -1259,6 +1329,44 @@ fn eval_compiled_node(
                 return Ok(data.bare());
             }
             Ok(JValue::Undefined)
+        }
+
+        CompiledExpr::VarFieldLookup(var, field) => {
+            let Some(root) = vars.and_then(|scope| scope.get(var)) else {
+                return Ok(JValue::Undefined);
+            };
+            match root {
+                JValue::Object(obj) if !obj.is_tuple() => Ok(obj
+                    .get(field.as_str())
+                    .cloned()
+                    .unwrap_or(JValue::Undefined)),
+                #[cfg(feature = "python")]
+                JValue::LazyPyDict(lazy) => Ok(lazy.get_field(field.as_str())?),
+                JValue::Array(_) | JValue::Object(_) => {
+                    let step = CompiledStep {
+                        field: field.clone(),
+                        filter: None,
+                        run_on_nothing: false,
+                    };
+                    compiled_eval_field_path(
+                        std::slice::from_ref(&step),
+                        true,
+                        root,
+                        vars,
+                        ctx,
+                        options,
+                        start_time,
+                    )
+                }
+                _ => Ok(JValue::Undefined),
+            }
+        }
+
+        CompiledExpr::VarFieldPath { var, steps } => {
+            let Some(root) = vars.and_then(|scope| scope.get(var)) else {
+                return Ok(JValue::Undefined);
+            };
+            compiled_eval_field_path(steps, true, root, vars, ctx, options, start_time)
         }
 
         // ── Comparison ──────────────────────────────────────────────────
@@ -1866,17 +1974,30 @@ fn try_compile_path(
     }
 
     // Determine the start of the path:
-    //   `$.field...`  → starts from current data (drop the leading `$` step)
-    //   `$var.field`  → variable-prefixed paths: not compiled yet, fall back to tree-walker
-    //   `field...`    → starts from current data
-    let (field_steps, from_dollar): (&[crate::ast::PathStep], bool) = match &steps[0].node {
-        AstNode::Variable(var) if var.is_empty() && steps[0].stages.is_empty() => {
-            (&steps[1..], true)
-        }
-        AstNode::Variable(_) => return None,
-        AstNode::Name(_) => (steps, false),
-        _ => return None,
-    };
+    //   `$.field...`    → starts from current data (drop the leading `$` step)
+    //   `$var.field...` → starts from a compiled lambda parameter in `allowed_vars`
+    //   `field...`      → starts from current data
+    let (start_var, field_steps, from_dollar): (Option<String>, &[crate::ast::PathStep], bool) =
+        match &steps[0].node {
+            AstNode::Variable(var)
+                if steps[0].stages.is_empty()
+                    && steps[0].focus.is_none()
+                    && steps[0].index_var.is_none()
+                    && steps[0].ancestor_label.is_none()
+                    && !steps[0].is_tuple
+                    && !steps[0].inner_tuple =>
+            {
+                if var.is_empty() {
+                    (None, &steps[1..], true)
+                } else if allowed_vars.is_some_and(|allowed| allowed.contains(&var.as_str())) {
+                    (Some(var.clone()), &steps[1..], true)
+                } else {
+                    return None;
+                }
+            }
+            AstNode::Name(_) => (None, steps, false),
+            _ => return None,
+        };
 
     // Compile a filter predicate. A numeric literal (`[0]`, `[-1]`) selects a
     // single item by position, which the tree-walker's `evaluate_filter`
@@ -1918,6 +2039,22 @@ fn try_compile_path(
             }
             _ => return None,
         }
+    }
+
+    if let Some(var) = start_var {
+        if compiled_steps.is_empty() {
+            return Some(CompiledExpr::VariableLookup(var));
+        }
+        if compiled_steps.len() == 1 && compiled_steps[0].filter.is_none() {
+            return Some(CompiledExpr::VarFieldLookup(
+                var,
+                compiled_steps.remove(0).field,
+            ));
+        }
+        return Some(CompiledExpr::VarFieldPath {
+            var,
+            steps: compiled_steps,
+        });
     }
 
     if compiled_steps.is_empty() {
@@ -5424,7 +5561,7 @@ impl Evaluator {
         }
 
         // Try specialized fast path for simple field comparisons like
-        // function($l, $r) { $l.price > $r.price }
+        // function($l, $r) { $l.price > $r.price } or $r.rating - $l.rating.
         if let AstNode::Lambda { params, body, .. } = comparator {
             if params.len() >= 2 {
                 if let Some(spec) = try_specialize_sort_comparator(body, &params[0], &params[1]) {
@@ -5437,13 +5574,68 @@ impl Evaluator {
             }
         }
 
+        // Compiled fast path for inline or stored lambda comparators
+        // (e.g. `$l.price * $l.qty > $r.price * $r.qty`).
+        if let Some(callback) = self.compiled_callback(comparator, data, 0..=2) {
+            let mut buffer = Vec::with_capacity(arr.len());
+            let raw = callback.returns_raw_sequence();
+            return Self::merge_sort_compiled(arr, &mut buffer, &callback, raw);
+        }
+
+        self.merge_sort_tree_walk(arr, comparator, data)
+    }
+
+    fn merge_sort_compiled(
+        arr: &mut [JValue],
+        buffer: &mut Vec<JValue>,
+        callback: &CompiledCallback<'_>,
+        raw: bool,
+    ) -> Result<(), EvaluatorError> {
+        if arr.len() <= 1 {
+            return Ok(());
+        }
+        let mid = arr.len() / 2;
+        Self::merge_sort_compiled(&mut arr[..mid], buffer, callback, raw)?;
+        Self::merge_sort_compiled(&mut arr[mid..], buffer, callback, raw)?;
+
+        buffer.clear();
+        let (left, right) = arr.split_at(mid);
+        let (mut i, mut j) = (0, 0);
+        while i < left.len() && j < right.len() {
+            let cmp_result = callback.call(&left[i], &right[j], raw)?;
+            if js_truthy(&cmp_result) {
+                buffer.push(right[j].clone());
+                j += 1;
+            } else {
+                buffer.push(left[i].clone());
+                i += 1;
+            }
+        }
+        buffer.extend_from_slice(&left[i..]);
+        buffer.extend_from_slice(&right[j..]);
+        for (dst, src) in arr.iter_mut().zip(buffer.drain(..)) {
+            *dst = src;
+        }
+        Ok(())
+    }
+
+    fn merge_sort_tree_walk(
+        &mut self,
+        arr: &mut [JValue],
+        comparator: &AstNode,
+        data: &JValue,
+    ) -> Result<(), EvaluatorError> {
+        if arr.len() <= 1 {
+            return Ok(());
+        }
+
         let mid = arr.len() / 2;
 
         // Sort left half
-        self.merge_sort_with_comparator(&mut arr[..mid], comparator, data)?;
+        self.merge_sort_tree_walk(&mut arr[..mid], comparator, data)?;
 
         // Sort right half
-        self.merge_sort_with_comparator(&mut arr[mid..], comparator, data)?;
+        self.merge_sort_tree_walk(&mut arr[mid..], comparator, data)?;
 
         // Merge the sorted halves
         let mut temp = Vec::with_capacity(arr.len());
@@ -5469,23 +5661,33 @@ impl Evaluator {
                 let param0 = params[0].clone();
                 let param1 = params[1].clone();
                 self.context.push_scope();
+                let mut err = None;
                 while i < left.len() && j < right.len() {
                     // Reuse scope: clear and rebind instead of push/pop
                     self.context.clear_current_scope();
                     self.context.bind(param0.clone(), left[i].clone());
                     self.context.bind(param1.clone(), right[j].clone());
 
-                    let cmp_result = self.evaluate_internal(body, data)?;
-
-                    if js_truthy(&cmp_result) {
-                        temp.push(right[j].clone());
-                        j += 1;
-                    } else {
-                        temp.push(left[i].clone());
-                        i += 1;
+                    match self.evaluate_internal(body, data) {
+                        Ok(cmp_result) => {
+                            if js_truthy(&cmp_result) {
+                                temp.push(right[j].clone());
+                                j += 1;
+                            } else {
+                                temp.push(left[i].clone());
+                                i += 1;
+                            }
+                        }
+                        Err(e) => {
+                            err = Some(e);
+                            break;
+                        }
                     }
                 }
                 self.context.pop_scope();
+                if let Some(e) = err {
+                    return Err(e);
+                }
             } else {
                 // Unexpected param count - fall back to generic path
                 while i < left.len() && j < right.len() {
@@ -9326,6 +9528,10 @@ impl Evaluator {
         context_data: &JValue,
         param_count: usize,
     ) -> Result<JValue, EvaluatorError> {
+        if let Some(callback) = self.compiled_callback(func_node, context_data, 0..=2) {
+            return callback.sift(obj);
+        }
+
         // Only construct the third argument handle if callback uses 3 parameters
         let obj_value = (param_count >= 3).then(|| JValue::Object(Rc::clone(obj)));
 
@@ -9641,6 +9847,10 @@ impl Evaluator {
         }
 
         // With predicate - find exactly 1 matching element.
+        if let Some(callback) = self.compiled_callback(&args[1], data, 0..=2) {
+            return callback.single(arr);
+        }
+
         // Detect how many parameters the callback expects so a
         // by-reference builtin (e.g. `$single(arr, $exists)`)
         // isn't handed arguments it never declared -- mirrors
@@ -9687,13 +9897,16 @@ impl Evaluator {
             (self.evaluate_internal(&args[0], data)?, &args[1])
         };
 
-        // Detect how many parameters the callback expects
-        let param_count = self.get_callback_param_count(func_arg);
-
         let obj_value = normalize_lazy(&obj_value)?;
 
         match obj_value {
             JValue::Object(obj) => {
+                if let Some(callback) = self.compiled_callback(func_arg, data, 0..=2) {
+                    return callback.each(&obj);
+                }
+
+                // Detect how many parameters the callback expects
+                let param_count = self.get_callback_param_count(func_arg);
                 let obj_whole = (param_count >= 3).then(|| JValue::Object(Rc::clone(&obj)));
                 let mut result = Vec::with_capacity(obj.len());
                 for (key, value) in obj.iter() {
