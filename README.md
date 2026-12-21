@@ -5,6 +5,7 @@ the terminal or a C application. The Rust engine runs without a JavaScript runti
 
 [![Test Suite](https://github.com/txjmb/jsonata-core/actions/workflows/test.yml/badge.svg)](https://github.com/txjmb/jsonata-core/actions/workflows/test.yml)
 [![Code Quality](https://github.com/txjmb/jsonata-core/actions/workflows/lint.yml/badge.svg)](https://github.com/txjmb/jsonata-core/actions/workflows/lint.yml)
+[![Docs](https://img.shields.io/badge/docs-online-blue.svg)](https://txjmb.github.io/jsonata-core/)
 [![Crates.io](https://img.shields.io/crates/v/jsonata-core.svg)](https://crates.io/crates/jsonata-core)
 [![PyPI version](https://badge.fury.io/py/jsonatapy.svg)](https://pypi.org/project/jsonatapy/)
 [![JSONata conformance](https://img.shields.io/badge/JSONata%20conformance-2020%2F2020-brightgreen.svg)](https://github.com/jsonata-js/jsonata/tree/master/test/test-suite)
