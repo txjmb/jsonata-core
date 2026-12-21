@@ -363,12 +363,52 @@ fn order_keys(map: &mut IndexMap<String, JValue>) {
 impl JMap {
     /// Start a path tuple with its focus. Cloning the map keeps the tag.
     pub(crate) fn tuple(focus: JValue) -> Self {
-        let mut fields = IndexMap::new();
+        Self::tuple_with_capacity(focus, 1)
+    }
+
+    /// Start a path tuple with its focus and pre-allocated room for `capacity`
+    /// total entries (including `"@"`).
+    pub(crate) fn tuple_with_capacity(focus: JValue, capacity: usize) -> Self {
+        let mut fields = IndexMap::with_capacity(capacity.max(1));
         fields.insert("@".to_owned(), focus);
         Self {
             fields,
             tuple: true,
         }
+    }
+
+    /// Clone a tuple's bindings with room for `extra` additional entries,
+    /// optionally replacing `"@"` in place so the old focus is not cloned.
+    pub(crate) fn clone_tuple_with_extra(
+        &self,
+        extra: usize,
+        mut new_focus: Option<JValue>,
+    ) -> Self {
+        let mut fields = IndexMap::with_capacity(self.fields.len() + extra);
+        for (key, value) in &self.fields {
+            if key == "@" {
+                if let Some(replacement) = new_focus.take() {
+                    fields.insert("@".to_owned(), replacement);
+                    continue;
+                }
+            }
+            fields.insert(key.clone(), value.clone());
+        }
+        if let Some(replacement) = new_focus {
+            fields.insert("@".to_owned(), replacement);
+        }
+        Self {
+            fields,
+            tuple: true,
+        }
+    }
+
+    /// Insert a tuple binding key (`@`, `$var`, `!label`), which is never an
+    /// array index and needs only a single map probe.
+    #[inline]
+    pub(crate) fn insert_tuple_key(&mut self, key: String, value: JValue) {
+        debug_assert!(array_index(&key).is_none());
+        self.fields.insert(key, value);
     }
 
     #[inline]

@@ -3378,16 +3378,48 @@ impl Context {
     /// it, for `restore_top`.
     fn bind_top(&mut self, name: &str, value: JValue) -> Option<JValue> {
         let top = self.scope_stack.last_mut().unwrap();
-        top.bindings.insert(name.to_string(), value)
+        if let Some(slot) = top.bindings.get_mut(name) {
+            Some(std::mem::replace(slot, value))
+        } else {
+            top.bindings.insert(name.to_string(), value)
+        }
+    }
+
+    /// Take the current top-scope binding for `name`, if any, without touching
+    /// outer scopes.
+    fn take_top(&mut self, name: &str) -> Option<JValue> {
+        self.scope_stack.last_mut().unwrap().bindings.remove(name)
     }
 
     /// Put back what `bind_top` replaced in the top scope.
     fn restore_top(&mut self, name: &str, previous: Option<JValue>) {
         let top = self.scope_stack.last_mut().unwrap();
         match previous {
-            Some(value) => top.bindings.insert(name.to_string(), value),
-            None => top.bindings.remove(name),
-        };
+            Some(value) => {
+                if let Some(slot) = top.bindings.get_mut(name) {
+                    *slot = value;
+                } else {
+                    top.bindings.insert(name.to_string(), value);
+                }
+            }
+            None => {
+                top.bindings.remove(name);
+            }
+        }
+    }
+
+    /// Put back a previously saved top-scope binding, moving the owned key so
+    /// restoring does not allocate a new `String`.
+    fn restore_top_owned(&mut self, name: String, previous: Option<JValue>) {
+        let top = self.scope_stack.last_mut().unwrap();
+        match previous {
+            Some(value) => {
+                top.bindings.insert(name, value);
+            }
+            None => {
+                top.bindings.remove(&name);
+            }
+        }
     }
 
     pub fn unbind(&mut self, name: &str) {
@@ -3449,6 +3481,93 @@ impl Default for Context {
     }
 }
 
+/// If `expr` is a plain single-step field lookup (`foo`) with no stages or
+/// tuple bindings, return its field name. Such an expression never reads `$`,
+/// tuple variables, or ancestor labels.
+#[inline]
+fn simple_field_path(expr: &AstNode) -> Option<&str> {
+    match expr {
+        AstNode::Path { steps }
+            if steps.len() == 1
+                && steps[0].stages.is_empty()
+                && steps[0].focus.is_none()
+                && steps[0].index_var.is_none()
+                && steps[0].ancestor_label.is_none()
+                && !steps[0].is_tuple
+                && !steps[0].inner_tuple =>
+        {
+            match &steps[0].node {
+                AstNode::Name(field) => Some(field.as_str()),
+                _ => None,
+            }
+        }
+        AstNode::Name(field) => Some(field.as_str()),
+        _ => None,
+    }
+}
+
+/// If `expr` is a plain named variable reference (`$var`, not bare `$`) with
+/// no stages or tuple bindings, return the variable name.
+#[inline]
+fn simple_variable_path(expr: &AstNode) -> Option<&str> {
+    match expr {
+        AstNode::Variable(name) if !name.is_empty() => Some(name.as_str()),
+        AstNode::Path { steps }
+            if steps.len() == 1
+                && steps[0].stages.is_empty()
+                && steps[0].focus.is_none()
+                && steps[0].index_var.is_none()
+                && steps[0].ancestor_label.is_none()
+                && !steps[0].is_tuple
+                && !steps[0].inner_tuple =>
+        {
+            match &steps[0].node {
+                AstNode::Variable(name) if !name.is_empty() => Some(name.as_str()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Look up `field` in `obj`, probing the last seen key position first so
+/// uniform objects resolve in O(1) without hashing.
+#[inline]
+fn object_field_ref_cached<'a>(
+    obj: &'a JMap,
+    field: &str,
+    position: &mut Option<usize>,
+) -> Option<&'a JValue> {
+    match (*position).and_then(|p| obj.get_index(p)) {
+        Some((key, value)) if key == field => Some(value),
+        _ => match obj.get_full(field) {
+            Some((index, _, value)) => {
+                *position = Some(index);
+                Some(value)
+            }
+            None => None,
+        },
+    }
+}
+
+/// View over evaluated sort keys for `merge_sort_keyed` without per-row `Vec`
+/// allocations.
+#[derive(Clone, Copy)]
+enum SortKeys<'a> {
+    Single(&'a [(usize, JValue)]),
+    Flat { keys: &'a [JValue], stride: usize },
+}
+
+impl<'a> SortKeys<'a> {
+    #[inline]
+    fn row(self, idx: usize) -> &'a [JValue] {
+        match self {
+            Self::Single(items) => std::slice::from_ref(&items[idx].1),
+            Self::Flat { keys, stride } => &keys[idx * stride..(idx + 1) * stride],
+        }
+    }
+}
+
 /// Mirror jsonata-js `reduceTupleStream`. Keep a single binding intact,
 /// including any array flags. Only repeated bindings need an append buffer.
 fn reduce_tuple_stream(group: &[JValue]) -> IndexMap<String, JValue> {
@@ -3470,7 +3589,11 @@ fn reduce_tuple_stream(group: &[JValue]) -> IndexMap<String, JValue> {
         }
     }
 
-    let mut columns = IndexMap::new();
+    let initial_cols = match group.first() {
+        Some(JValue::Object(obj)) => obj.len(),
+        _ => 0,
+    };
+    let mut columns = IndexMap::with_capacity(initial_cols);
     for tuple in group {
         let JValue::Object(obj) = tuple else {
             continue;
@@ -3484,7 +3607,7 @@ fn reduce_tuple_stream(group: &[JValue]) -> IndexMap<String, JValue> {
                     let column = entry.into_mut();
                     match column {
                         Column::Single(first) => {
-                            let mut items = Vec::new();
+                            let mut items = Vec::with_capacity(group.len());
                             append(&mut items, first);
                             append(&mut items, value);
                             *column = Column::Multiple(items);
@@ -3506,6 +3629,56 @@ fn reduce_tuple_stream(group: &[JValue]) -> IndexMap<String, JValue> {
             (key.to_owned(), value)
         })
         .collect()
+}
+
+/// Reduce a single binding key across a grouped tuple stream without building
+/// columns for unused keys (such as `"@"` when a group value only reads `$i`).
+/// Returns `None` if no tuple in `group` carries `key`.
+fn reduce_single_tuple_column(group: &[JValue], key: &str) -> Option<JValue> {
+    if let [JValue::Object(tuple)] = group {
+        return tuple.get(key).cloned();
+    }
+
+    enum Column<'a> {
+        Empty,
+        Single(&'a JValue),
+        Multiple(Vec<JValue>),
+    }
+
+    fn append(items: &mut Vec<JValue>, value: &JValue) {
+        match value {
+            JValue::Array(arr) => items.extend(arr.iter().cloned()),
+            other => items.push(other.clone()),
+        }
+    }
+
+    let mut pos: Option<usize> = None;
+    let mut column = Column::Empty;
+    for tuple in group {
+        let JValue::Object(obj) = tuple else {
+            continue;
+        };
+        let Some(value) = object_field_ref_cached(obj, key, &mut pos) else {
+            continue;
+        };
+        match &mut column {
+            Column::Empty => column = Column::Single(value),
+            Column::Single(first) => {
+                let first = *first;
+                let mut items = Vec::with_capacity(group.len());
+                append(&mut items, first);
+                append(&mut items, value);
+                column = Column::Multiple(items);
+            }
+            Column::Multiple(items) => append(items, value),
+        }
+    }
+
+    match column {
+        Column::Empty => None,
+        Column::Single(value) => Some(value.clone()),
+        Column::Multiple(items) => Some(JValue::array(items)),
+    }
 }
 
 /// Return the focus of each internal tuple, including those inside an
@@ -3543,14 +3716,22 @@ fn unwrap_tuple_output_level(value: JValue) -> JValue {
 /// happens to share a name with a live outer `:=` binding in the same
 /// scope frame doesn't get permanently deleted once the tuple-row
 /// evaluation finishes.
-struct TupleKeyBindings {
-    saved: Vec<(String, Option<JValue>)>,
+enum TupleKeyBindings {
+    Empty,
+    One(String, Option<JValue>),
+    Many(Vec<(String, Option<JValue>)>),
 }
 
 impl TupleKeyBindings {
     fn restore(self, evaluator: &mut Evaluator) {
-        for (name, prior) in self.saved.into_iter().rev() {
-            evaluator.context.restore_top(&name, prior);
+        match self {
+            Self::Empty => {}
+            Self::One(name, prior) => evaluator.context.restore_top_owned(name, prior),
+            Self::Many(saved) => {
+                for (name, prior) in saved.into_iter().rev() {
+                    evaluator.context.restore_top_owned(name, prior);
+                }
+            }
         }
     }
 }
@@ -6368,28 +6549,123 @@ impl Evaluator {
         let mut result = JValue::Undefined;
         for (index, step) in steps.iter().enumerate() {
             if tuples.is_some() || step.is_tuple || Self::step_creates_tuple(step) {
-                // A final plain field step over a stream that is about to be
-                // projected can't use the tuples' bindings: its projected
-                // values are the field of each tuple's `@`, an array value
-                // giving one tuple per item (jsonata-js `evaluateTupleStep`).
-                if let (Some(stream), AstNode::Name(field)) = (&tuples, &step.node) {
+                // A final plain field or variable step over a stream that is
+                // about to be projected does not need to construct a new layer
+                // of tuple wrappers only to strip `@` right after.
+                if let Some(stream) = &tuples {
                     if index + 1 == steps.len()
                         && !keep_tuple_stream
                         && step.stages.is_empty()
                         && !Self::step_creates_tuple(step)
+                        && !step.inner_tuple
                     {
-                        let focus: Vec<JValue> = stream.iter().map(tuple_focus_value).collect();
-                        let mut projected = Vec::with_capacity(focus.len());
-                        for value in field_values(field, &focus, &self.options)? {
-                            match value {
-                                JValue::Array(items) => projected.extend(items.iter().cloned()),
-                                other => projected.push(other),
+                        match &step.node {
+                            AstNode::Name(field) => {
+                                let mut position: Option<usize> = None;
+                                let mut projected = Vec::with_capacity(stream.len());
+                                for (i, item) in stream.iter().enumerate() {
+                                    if (i & 0xFF) == 0 {
+                                        check_loop_timeout(&self.options, self.start_time)?;
+                                    }
+                                    let focus = match item {
+                                        JValue::Object(obj) if obj.is_tuple() => {
+                                            obj.get("@").unwrap_or(&JValue::Undefined)
+                                        }
+                                        other => other,
+                                    };
+                                    let value = match focus {
+                                        JValue::Object(obj) if !obj.is_tuple() => {
+                                            object_field_ref_cached(obj, field, &mut position)
+                                                .cloned()
+                                                .unwrap_or(JValue::Undefined)
+                                        }
+                                        _ => compiled_field_step(field, focus, &self.options)?,
+                                    };
+                                    match value {
+                                        JValue::Undefined => {}
+                                        JValue::Array(items) => {
+                                            projected.extend(items.iter().cloned())
+                                        }
+                                        other => projected.push(other),
+                                    }
+                                }
+                                check_sequence_length(projected.len(), &self.options)?;
+                                result = JValue::sequence(projected);
+                                tuples = None;
+                                break;
                             }
+                            AstNode::Variable(var)
+                                if !var.is_empty() && !self.options.tracks_depth() =>
+                            {
+                                let tuple_key = format!("${var}");
+                                let fallback = self.context.lookup(var).cloned().or_else(|| {
+                                    self.is_function_name(var)
+                                        .then(|| JValue::builtin(var.as_str()))
+                                });
+                                let mut key_pos: Option<usize> = None;
+                                let mut projected = Vec::with_capacity(stream.len());
+                                for (i, item) in stream.iter().enumerate() {
+                                    if (i & 0xFF) == 0 {
+                                        check_loop_timeout(&self.options, self.start_time)?;
+                                    }
+                                    let JValue::Object(obj) = item else {
+                                        continue;
+                                    };
+                                    let val = if let Some(v) =
+                                        object_field_ref_cached(obj, &tuple_key, &mut key_pos)
+                                    {
+                                        Some(v.clone())
+                                    } else if fallback.is_some() {
+                                        fallback.clone()
+                                    } else if let Some(JValue::Object(inner)) = obj.get("@") {
+                                        if inner.is_tuple() {
+                                            inner.get(&tuple_key).cloned()
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    };
+                                    let Some(val) = val else {
+                                        continue;
+                                    };
+                                    match val {
+                                        JValue::Undefined => {}
+                                        JValue::Array(arr) if arr.cons => {
+                                            projected.push(JValue::Array(arr));
+                                        }
+                                        JValue::Array(arr) => {
+                                            for elem in arr.iter() {
+                                                if !elem.is_undefined() {
+                                                    projected.push(match elem {
+                                                        JValue::Object(o) if o.is_tuple() => o
+                                                            .get("@")
+                                                            .or_else(|| obj.get("@"))
+                                                            .cloned()
+                                                            .unwrap_or(JValue::Undefined),
+                                                        _ => elem.clone(),
+                                                    });
+                                                }
+                                            }
+                                        }
+                                        JValue::Object(o) if o.is_tuple() => {
+                                            projected.push(
+                                                o.get("@")
+                                                    .or_else(|| obj.get("@"))
+                                                    .cloned()
+                                                    .unwrap_or(JValue::Undefined),
+                                            );
+                                        }
+                                        other => projected.push(other),
+                                    }
+                                }
+                                check_sequence_length(projected.len(), &self.options)?;
+                                result = JValue::sequence(projected);
+                                tuples = None;
+                                break;
+                            }
+                            _ => {}
                         }
-                        check_sequence_length(projected.len(), &self.options)?;
-                        result = JValue::sequence(projected);
-                        tuples = None;
-                        break;
                     }
                 }
                 // A leading array constructor is evaluated once against the
@@ -7051,39 +7327,125 @@ impl Evaluator {
         } else {
             items
         };
+        fn push_group_item(
+            groups: &mut IndexMap<String, (Vec<JValue>, usize)>,
+            key: &str,
+            index: usize,
+            item: &JValue,
+        ) -> Result<(), EvaluatorError> {
+            if let Some((values, owner)) = groups.get_mut(key) {
+                if *owner != index {
+                    return Err(duplicate_key_error(key));
+                }
+                values.push(item.clone());
+            } else {
+                groups.insert(key.to_owned(), (vec![item.clone()], index));
+            }
+            Ok(())
+        }
+
         let reduce = starts_with_tuple(items);
         let mut groups: IndexMap<String, (Vec<JValue>, usize)> = IndexMap::new();
-        for item in items {
-            let mut add_keys = |ev: &mut Self, focus: &JValue| {
-                for (index, (key_node, _)) in pattern.iter().enumerate() {
-                    let key = match ev.evaluate_internal(key_node, focus)? {
-                        JValue::Undefined => continue,
-                        JValue::String(key) => key,
-                        other => return Err(key_type_error(&other)),
-                    };
-                    if let Some((values, owner)) = groups.get_mut(&*key) {
-                        if *owner != index {
-                            return Err(duplicate_key_error(&key));
+        let simple_key_fields: Option<Vec<&str>> = if self.options.tracks_depth() {
+            None
+        } else {
+            pattern
+                .iter()
+                .map(|(key_node, _)| simple_field_path(key_node))
+                .collect()
+        };
+
+        if let Some(fields) = simple_key_fields {
+            let mut positions = vec![None; fields.len()];
+            for (row_idx, item) in items.iter().enumerate() {
+                if (row_idx & 0xFF) == 0 {
+                    check_loop_timeout(&self.options, self.start_time)?;
+                }
+                let focus = match item {
+                    JValue::Object(tuple) if reduce => tuple.get("@").unwrap_or(&JValue::Undefined),
+                    other => other,
+                };
+                for (index, &field) in fields.iter().enumerate() {
+                    match focus {
+                        JValue::Object(obj) if !obj.is_tuple() => {
+                            match object_field_ref_cached(obj, field, &mut positions[index]) {
+                                None | Some(JValue::Undefined) => continue,
+                                Some(JValue::String(key)) => {
+                                    push_group_item(&mut groups, key, index, item)?;
+                                }
+                                Some(other) => return Err(key_type_error(other)),
+                            }
                         }
-                        values.push(item.clone());
-                    } else {
-                        groups.insert(key.to_string(), (vec![item.clone()], index));
+                        #[cfg(feature = "python")]
+                        JValue::LazyPyDict(lazy) => match lazy.get_field(field)? {
+                            JValue::Undefined => continue,
+                            JValue::String(key) => {
+                                push_group_item(&mut groups, &key, index, item)?;
+                            }
+                            other => return Err(key_type_error(&other)),
+                        },
+                        JValue::Array(_) | JValue::Object(_) => {
+                            match self.evaluate_internal(&pattern[index].0, focus)? {
+                                JValue::Undefined => continue,
+                                JValue::String(key) => {
+                                    push_group_item(&mut groups, &key, index, item)?;
+                                }
+                                other => return Err(key_type_error(&other)),
+                            }
+                        }
+                        _ => continue,
                     }
                 }
-                Ok(())
-            };
-            match item {
-                JValue::Object(tuple) if reduce => self.with_tuple_focus(tuple, add_keys)?,
-                _ => self.with_dollar(item, |ev| add_keys(ev, item))?,
+            }
+        } else {
+            for item in items {
+                let mut add_keys = |ev: &mut Self, focus: &JValue| {
+                    for (index, (key_node, _)) in pattern.iter().enumerate() {
+                        let key = match ev.evaluate_internal(key_node, focus)? {
+                            JValue::Undefined => continue,
+                            JValue::String(key) => key,
+                            other => return Err(key_type_error(&other)),
+                        };
+                        push_group_item(&mut groups, &key, index, item)?;
+                    }
+                    Ok(())
+                };
+                match item {
+                    JValue::Object(tuple) if reduce => self.with_tuple_focus(tuple, add_keys)?,
+                    _ => self.with_dollar(item, |ev| add_keys(ev, item))?,
+                }
             }
         }
 
-        let mut result = IndexMap::new();
-        for (key, (values, index)) in groups {
+        let simple_value_keys: Option<Vec<Option<String>>> =
+            (reduce && !self.options.tracks_depth()).then(|| {
+                pattern
+                    .iter()
+                    .map(|(_, value_node)| {
+                        simple_variable_path(value_node).map(|var| format!("${var}"))
+                    })
+                    .collect()
+            });
+
+        let mut result = IndexMap::with_capacity(groups.len());
+        for (group_idx, (key, (values, index))) in groups.into_iter().enumerate() {
+            if (group_idx & 0xFF) == 0 {
+                check_loop_timeout(&self.options, self.start_time)?;
+            }
             let value_node = &pattern[index].1;
             let value = if reduce {
-                let merged = reduce_tuple_stream(&values);
-                self.with_tuple_focus(&merged, |ev, focus| ev.evaluate_internal(value_node, focus))?
+                if let Some(reduced) = simple_value_keys
+                    .as_ref()
+                    .and_then(|keys| keys[index].as_deref())
+                    .and_then(|tuple_key| reduce_single_tuple_column(&values, tuple_key))
+                {
+                    reduced
+                } else {
+                    let merged = reduce_tuple_stream(&values);
+                    self.with_tuple_focus(&merged, |ev, focus| {
+                        ev.evaluate_internal(value_node, focus)
+                    })?
+                }
             } else {
                 let focus = group_context(&values);
                 self.with_dollar(&focus, |ev| ev.evaluate_internal(value_node, &focus))?
@@ -7802,7 +8164,7 @@ impl Evaluator {
     /// live in the same scope frame; see issue: chained `@`/`#`/sort-term
     /// binding silently clobbering an outer variable of the same name).
     fn bind_tuple_keys(&mut self, tuple_obj: &IndexMap<String, JValue>) -> TupleKeyBindings {
-        let mut saved = Vec::new();
+        let mut saved = TupleKeyBindings::Empty;
         for (key, value) in tuple_obj.iter() {
             let name = if let Some(n) = key.strip_prefix('$') {
                 if n.is_empty() {
@@ -7815,9 +8177,21 @@ impl Evaluator {
                 continue;
             };
             let previous = self.context.bind_top(&name, value.clone());
-            saved.push((name, previous));
+            saved = match saved {
+                TupleKeyBindings::Empty => TupleKeyBindings::One(name, previous),
+                TupleKeyBindings::One(first_name, first_prev) => {
+                    let mut list = Vec::with_capacity(tuple_obj.len().saturating_sub(1));
+                    list.push((first_name, first_prev));
+                    list.push((name, previous));
+                    TupleKeyBindings::Many(list)
+                }
+                TupleKeyBindings::Many(mut list) => {
+                    list.push((name, previous));
+                    TupleKeyBindings::Many(list)
+                }
+            };
         }
-        TupleKeyBindings { saved }
+        saved
     }
 
     /// Create or extend a tuple stream for a tuple-binding path step, mirroring
@@ -7842,65 +8216,10 @@ impl Evaluator {
             self.mark_tuple_probe(step);
         }
 
-        // Gather the incoming tuple bindings.
         let is_tuple_input = matches!(
             input,
             JValue::Array(arr) if starts_with_tuple(arr)
         );
-        let incoming: Vec<Rc<JMap>> = if is_tuple_input {
-            match input {
-                JValue::Array(arr) => arr
-                    .iter()
-                    .filter_map(|t| match t {
-                        JValue::Object(o) => Some(o.clone()),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => unreachable!(),
-            }
-        } else {
-            let items: Vec<JValue> = match input {
-                // The top-level array's wrapper holds one item, the bare
-                // array, which a first step that is not a variable maps over
-                // as a whole (jsonata-js `outerWrapper`). An empty one keeps
-                // giving no items: a literal step, which jsonata-js reads as
-                // a field name, must not yield itself.
-                JValue::Array(arr)
-                    if arr.outer_wrapper
-                        && !arr.is_empty()
-                        && is_first_path_step
-                        && !matches!(&step.node, AstNode::Variable(_)) =>
-                {
-                    vec![input.bare()]
-                }
-                // Mirrors jsonata-js evaluatePath's inputSequence rule
-                // (`if (Array.isArray(input) && expr.steps[0].type !== 'variable')`):
-                // when the path's FIRST step is a variable reference (`$`/`$$`) the
-                // input array is taken as a SINGLE sequence value
-                // (`createSequence(input)`) rather than iterated per-element. We
-                // only need this for a leading INDEX bind (`$#$pos`): the whole
-                // array becomes one incoming tuple whose `@` is the array, then
-                // the inner position counter walks its elements so `$pos` runs
-                // 0..n-1 (not 0 for every singleton). A leading FOCUS bind
-                // (`$@$i`) must instead iterate per-element -- focus keeps `@` as
-                // the step input, so a single binding would yield one copy of the
-                // whole array per element (`$@$i` on [1,2,3] must give [1,2,3],
-                // not [[1,2,3],[1,2,3],[1,2,3]]). The rule is scoped to step 0 so
-                // `$.$#$pos` (a later step) still iterates per-element.
-                JValue::Array(arr)
-                    if !(is_first_path_step
-                        && matches!(&step.node, AstNode::Variable(_))
-                        && step.index_var.is_some()) =>
-                {
-                    arr.iter().cloned().collect()
-                }
-                single => vec![single.clone()],
-            };
-            items
-                .into_iter()
-                .map(|item| Rc::new(JMap::tuple(item)))
-                .collect()
-        };
 
         // A sort step in a tuple stream orders the WHOLE stream (not per element)
         // and re-tuples with the index = sorted position, mirroring jsonata-js
@@ -7917,11 +8236,22 @@ impl Evaluator {
                 || matches!(&**sort_input, AstNode::Path { steps } if Self::is_tuple_path(steps))
                 || Self::sorts_tuples(sort_input);
             let sorted = if is_tuple_input {
-                let stream = JValue::array(incoming.into_iter().map(JValue::Object).collect());
                 // evaluate_sort is tuple-aware (orders by each wrapper's `@`,
                 // with the carried keys bound), returning the wrappers in
-                // sorted order.
-                self.evaluate_sort(&stream, terms, true)?
+                // sorted order. Pass `input` directly when every item is a
+                // tuple object (the normal case) to avoid cloning the stream.
+                let filtered = match input {
+                    JValue::Array(arr) if !arr.iter().all(|t| matches!(t, JValue::Object(_))) => {
+                        Some(JValue::array(
+                            arr.iter()
+                                .filter(|t| matches!(t, JValue::Object(_)))
+                                .cloned()
+                                .collect(),
+                        ))
+                    }
+                    _ => None,
+                };
+                self.evaluate_sort(filtered.as_ref().unwrap_or(input), terms, true)?
             } else {
                 // The sort's own input path (`arr` in `arr^($)#$i`) gives what
                 // it orders. Over a tuple path the sort returns the tuples,
@@ -7953,22 +8283,132 @@ impl Evaluator {
                 JValue::Null | JValue::Undefined => Vec::new(),
                 other => vec![other],
             };
+            let index_key = step.index_var.as_deref().map(|var| format!("${var}"));
+            let capacity = 1 + usize::from(index_key.is_some());
             let mut result = Vec::with_capacity(sorted_arr.len());
             for (position, elem) in sorted_arr.into_iter().enumerate() {
                 if keeps_tuples && matches!(&elem, JValue::Object(obj) if obj.is_tuple()) {
                     result.push(elem);
                     continue;
                 }
-                let mut tuple = JMap::tuple(tuple_focus_value(&elem));
-                if let Some(var) = &step.index_var {
-                    tuple.insert(format!("${var}"), JValue::from(position as i64));
+                let mut tuple = JMap::tuple_with_capacity(tuple_focus_value(&elem), capacity);
+                if let Some(key) = &index_key {
+                    tuple.insert_tuple_key(key.clone(), JValue::from(position as i64));
                 }
                 result.push(JValue::Object(Rc::new(tuple)));
             }
             return self.apply_tuple_stages(result, &step.stages);
         }
 
-        let mut result = Vec::new();
+        // Gather the incoming tuple bindings.
+        let incoming: Vec<Rc<JMap>> = if is_tuple_input {
+            match input {
+                JValue::Array(arr) => arr
+                    .iter()
+                    .filter_map(|t| match t {
+                        JValue::Object(o) => Some(o.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => unreachable!(),
+            }
+        } else {
+            match input {
+                // The top-level array's wrapper holds one item, the bare
+                // array, which a first step that is not a variable maps over
+                // as a whole (jsonata-js `outerWrapper`). An empty one keeps
+                // giving no items: a literal step, which jsonata-js reads as
+                // a field name, must not yield itself.
+                JValue::Array(arr)
+                    if arr.outer_wrapper
+                        && !arr.is_empty()
+                        && is_first_path_step
+                        && !matches!(&step.node, AstNode::Variable(_)) =>
+                {
+                    vec![Rc::new(JMap::tuple(input.bare()))]
+                }
+                // Mirrors jsonata-js evaluatePath's inputSequence rule
+                // (`if (Array.isArray(input) && expr.steps[0].type !== 'variable')`):
+                // when the path's FIRST step is a variable reference (`$`/`$$`) the
+                // input array is taken as a SINGLE sequence value
+                // (`createSequence(input)`) rather than iterated per-element. We
+                // only need this for a leading INDEX bind (`$#$pos`): the whole
+                // array becomes one incoming tuple whose `@` is the array, then
+                // the inner position counter walks its elements so `$pos` runs
+                // 0..n-1 (not 0 for every singleton). A leading FOCUS bind
+                // (`$@$i`) must instead iterate per-element -- focus keeps `@` as
+                // the step input, so a single binding would yield one copy of the
+                // whole array per element (`$@$i` on [1,2,3] must give [1,2,3],
+                // not [[1,2,3],[1,2,3],[1,2,3]]). The rule is scoped to step 0 so
+                // `$.$#$pos` (a later step) still iterates per-element.
+                JValue::Array(arr)
+                    if !(is_first_path_step
+                        && matches!(&step.node, AstNode::Variable(_))
+                        && step.index_var.is_some()) =>
+                {
+                    arr.iter()
+                        .map(|item| Rc::new(JMap::tuple(item.clone())))
+                        .collect()
+                }
+                single => vec![Rc::new(JMap::tuple(single.clone()))],
+            }
+        };
+
+        let focus_key = step.focus.as_deref().map(|v| format!("${v}"));
+        let index_key = step.index_var.as_deref().map(|v| format!("${v}"));
+        let extra_keys = usize::from(focus_key.is_some())
+            + usize::from(index_key.is_some())
+            + usize::from(step.ancestor_label.is_some());
+
+        let mut result = Vec::with_capacity(incoming.len());
+        let push_tuple_row = |result: &mut Vec<JValue>,
+                              tuple_obj: &JMap,
+                              actual_data: &JValue,
+                              simple_replace: bool,
+                              position: usize,
+                              value: JValue| {
+            if value.is_undefined() {
+                return;
+            }
+            if let JValue::Object(inner) = &value {
+                if inner.is_tuple() {
+                    // A tuple from an inner tuple stream: its bindings,
+                    // `@` included, extend this tuple (`Object.assign`).
+                    let mut new_tuple = tuple_obj.clone_tuple_with_extra(inner.len(), None);
+                    for (key, binding) in inner.iter() {
+                        new_tuple.insert_tuple_key(key.clone(), binding.clone());
+                    }
+                    result.push(JValue::Object(Rc::new(new_tuple)));
+                    return;
+                }
+            }
+            let mut new_tuple = if simple_replace {
+                JMap::tuple_with_capacity(value, 1 + extra_keys)
+            } else if let Some(key) = &focus_key {
+                // Focus binding keeps `@` as this step's INPUT (already carried
+                // in the cloned tuple) and binds the result to `$focus`,
+                // matching jsonata-js: `tuple[expr.focus] = res[bb];
+                // tuple['@'] = tupleBindings[ee]['@'];`.
+                let mut t = tuple_obj.clone_tuple_with_extra(extra_keys, None);
+                t.insert_tuple_key(key.clone(), value);
+                t
+            } else {
+                tuple_obj.clone_tuple_with_extra(extra_keys, Some(value))
+            };
+            if let Some(key) = &index_key {
+                // Index binding records the position of this value WITHIN the
+                // per-binding result row (jsonata-js evaluateTupleStep: the
+                // inner `bb` counter, `tuple[expr.index] = bb`), which resets
+                // for each incoming tuple.
+                new_tuple.insert_tuple_key(key.clone(), JValue::from(position as i64));
+            }
+            if let Some(ancestor_label) = &step.ancestor_label {
+                // `%` ancestor: preserve this step's INPUT under the label.
+                new_tuple.insert_tuple_key(ancestor_label.clone(), actual_data.clone());
+            }
+            result.push(JValue::Object(Rc::new(new_tuple)));
+        };
+
         for tuple_obj in incoming {
             // Bind every carried tuple key into a real scope frame so the step
             // expression can see prior focus/index/ancestor bindings, mirroring
@@ -7981,7 +8421,7 @@ impl Evaluator {
             let tuple_bindings =
                 (!matches!(step.node, AstNode::Name(_))).then(|| self.bind_tuple_keys(&tuple_obj));
 
-            let actual_data = tuple_obj.get("@").cloned().unwrap_or(JValue::Undefined);
+            let actual_data = tuple_obj.get("@").unwrap_or(&JValue::Undefined);
             // A block step whose inner path a `%` resolves through keeps that
             // path's tuples, so their bindings merge into this stream, as
             // jsonata-js does for a `tuple` path.
@@ -7989,7 +8429,7 @@ impl Evaluator {
             if step.inner_tuple {
                 self.keep_tuple_stream = true;
             }
-            let step_value = self.evaluate_step_node(&step.node, &actual_data);
+            let step_value = self.evaluate_step_node(&step.node, actual_data);
             self.keep_tuple_stream = saved_keep;
 
             if let Some(bindings) = tuple_bindings {
@@ -7997,7 +8437,10 @@ impl Evaluator {
             }
             let step_value = step_value?;
 
-            let row: Vec<JValue> = match step_value {
+            let simple_replace =
+                focus_key.is_none() && tuple_obj.len() == 1 && tuple_obj.contains_key("@");
+
+            match step_value {
                 JValue::Undefined => continue,
                 // A constructed array (`.[...]`) is one value of the stream,
                 // unless stages follow and filter its items (jsonata-js
@@ -8007,58 +8450,47 @@ impl Evaluator {
                 // jsonata-js flags it `consarray` all the same. A leading one
                 // (`[3,1]#$k`) is evaluated once on the input and its items
                 // make the stream, as before.
-                JValue::Array(arr)
+                JValue::Array(mut arr)
                     if (arr.cons
                         || (!is_first_path_step && matches!(step.node, AstNode::Array(_))))
                         && step.stages.iter().all(|s| matches!(s, Stage::KeepArray)) =>
                 {
                     // The flag travels with the value, as on jsonata-js's
                     // array, so a later `.$` keeps it whole too.
-                    let mut arr = arr;
                     arr.cons = true;
-                    vec![JValue::Array(arr)]
+                    push_tuple_row(
+                        &mut result,
+                        &tuple_obj,
+                        actual_data,
+                        simple_replace,
+                        0,
+                        JValue::Array(arr),
+                    );
                 }
-                JValue::Array(arr) => arr.iter().cloned().collect(),
-                other => vec![other],
-            };
-
-            for (position, value) in row.into_iter().enumerate() {
-                if value.is_undefined() {
-                    continue;
-                }
-                let mut new_tuple = (*tuple_obj).clone();
-                if let JValue::Object(inner) = &value {
-                    if inner.is_tuple() {
-                        // A tuple from an inner tuple stream: its bindings,
-                        // `@` included, extend this tuple (`Object.assign`).
-                        for (key, binding) in inner.iter() {
-                            new_tuple.insert(key.clone(), binding.clone());
-                        }
-                        result.push(JValue::Object(Rc::new(new_tuple)));
-                        continue;
+                JValue::Array(arr) => {
+                    let row = arr.into_vec();
+                    result.reserve(row.len());
+                    for (position, value) in row.into_iter().enumerate() {
+                        push_tuple_row(
+                            &mut result,
+                            &tuple_obj,
+                            actual_data,
+                            simple_replace,
+                            position,
+                            value,
+                        );
                     }
                 }
-                if let Some(focus_var) = &step.focus {
-                    // Focus binding keeps `@` as this step's INPUT (already carried
-                    // in the cloned tuple) and binds the result to `$focus`,
-                    // matching jsonata-js: `tuple[expr.focus] = res[bb];
-                    // tuple['@'] = tupleBindings[ee]['@'];`.
-                    new_tuple.insert(format!("${}", focus_var), value);
-                } else {
-                    new_tuple.insert("@".to_string(), value);
+                other => {
+                    push_tuple_row(
+                        &mut result,
+                        &tuple_obj,
+                        actual_data,
+                        simple_replace,
+                        0,
+                        other,
+                    );
                 }
-                if let Some(index_var) = &step.index_var {
-                    // Index binding records the position of this value WITHIN the
-                    // per-binding result row (jsonata-js evaluateTupleStep: the
-                    // inner `bb` counter, `tuple[expr.index] = bb`), which resets
-                    // for each incoming tuple.
-                    new_tuple.insert(format!("${}", index_var), JValue::from(position as i64));
-                }
-                if let Some(ancestor_label) = &step.ancestor_label {
-                    // `%` ancestor: preserve this step's INPUT under the label.
-                    new_tuple.insert(ancestor_label.clone(), actual_data.clone());
-                }
-                result.push(JValue::Object(Rc::new(new_tuple)));
             }
         }
 
@@ -8097,9 +8529,9 @@ impl Evaluator {
                         // the predicate can reference them (save/restore rather
                         // than blind unbind -- see bind_tuple_keys).
                         let tuple_bindings = self.bind_tuple_keys(obj);
-                        let at = obj.get("@").cloned().unwrap_or(JValue::Undefined);
+                        let at = obj.get("@").unwrap_or(&JValue::Undefined);
                         let selector =
-                            self.with_dollar_bound(&at, |ev| ev.evaluate_internal(pred, &at));
+                            self.with_dollar_bound(at, |ev| ev.evaluate_internal(pred, at));
                         tuple_bindings.restore(self);
                         let selector = selector?;
                         let repeats =
@@ -8107,18 +8539,25 @@ impl Evaluator {
                                 Some(n) => n,
                                 None => usize::from(self.is_truthy(&selector)),
                             };
-                        for _ in 0..repeats {
-                            kept.push(tup.clone());
+                        match repeats {
+                            0 => {}
+                            1 => kept.push(tup),
+                            n => {
+                                for _ in 1..n {
+                                    kept.push(tup.clone());
+                                }
+                                kept.push(tup);
+                            }
                         }
                     }
                     tuples = kept;
                 }
                 Stage::Index(var) => {
+                    let key = format!("${var}");
                     for (pos, tup) in tuples.iter_mut().enumerate() {
                         if let JValue::Object(obj) = tup {
-                            let mut m = (**obj).clone();
-                            m.insert(format!("${}", var), JValue::from(pos as i64));
-                            *tup = JValue::Object(Rc::new(m));
+                            Rc::make_mut(obj)
+                                .insert_tuple_key(key.clone(), JValue::from(pos as i64));
                         }
                     }
                 }
@@ -11399,61 +11838,29 @@ impl Evaluator {
         Ok(descendants)
     }
 
-    /// Evaluate a sort term expression, distinguishing missing fields from explicit null
-    /// Returns JValue::Undefined for missing fields, JValue::Null for explicit null
-    fn evaluate_sort_term(
+    /// Extract a simple single-field sort key directly from `actual_element`,
+    /// distinguishing missing fields (`Undefined`) from explicit `null` and
+    /// caching the field's index for uniform object arrays.
+    #[inline]
+    fn extract_sort_field(
         &mut self,
         term_expr: &AstNode,
-        element: &JValue,
-        tuples: bool,
+        field: &str,
+        actual_element: &JValue,
+        position: &mut Option<usize>,
     ) -> Result<JValue, EvaluatorError> {
-        // For tuples (from index binding), extract the actual value from @ field
-        let actual_element = if let JValue::Object(obj) = element {
-            if tuples && obj.is_tuple() {
-                obj.get("@").cloned().unwrap_or(JValue::Null)
-            } else {
-                element.clone()
-            }
-        } else {
-            element.clone()
-        };
-
-        // For simple field access (Path with single Name step), check if field exists
-        if let AstNode::Path { steps } = term_expr {
-            if steps.len() == 1 && steps[0].stages.is_empty() {
-                if let AstNode::Name(field_name) = &steps[0].node {
-                    // Check if the field exists in the element
-                    match &actual_element {
-                        JValue::Object(obj) => {
-                            return match obj.get(field_name) {
-                                Some(val) => Ok(val.clone()),  // Field exists (may be null)
-                                None => Ok(JValue::Undefined), // Field is missing
-                            };
-                        }
-                        #[cfg(feature = "python")]
-                        JValue::LazyPyDict(lazy) => {
-                            return Ok(lazy.get_field(field_name)?);
-                        }
-                        // A field of an array is its items' fields, gathered
-                        // as for any path; an explicit null among them stays
-                        // null, which raises T2008 as in jsonata-js.
-                        JValue::Array(_) => {
-                            return self.evaluate_internal(term_expr, &actual_element);
-                        }
-                        _ => return Ok(JValue::Undefined),
-                    }
-                }
-            }
+        match actual_element {
+            JValue::Object(obj) => Ok(object_field_ref_cached(obj, field, position)
+                .cloned()
+                .unwrap_or(JValue::Undefined)),
+            #[cfg(feature = "python")]
+            JValue::LazyPyDict(lazy) => Ok(lazy.get_field(field)?),
+            // A field of an array is its items' fields, gathered as for any
+            // path; an explicit null among them stays null, which raises T2008
+            // as in jsonata-js.
+            JValue::Array(_) => self.evaluate_internal(term_expr, actual_element),
+            _ => Ok(JValue::Undefined),
         }
-
-        // For complex expressions, evaluate against the tuple's `@` value (the
-        // real element), not the wrapper. The tuple's carried focus/index/ancestor
-        // bindings are reachable via context (bound by evaluate_sort), so a term
-        // like `$`, `%.Price`, or `$pos` still resolves correctly.
-        // A null result is a value, as for a simple field: jsonata-js's
-        // comparator raises T2008 when it compares it with another defined
-        // term, and only an undefined term sorts last.
-        self.evaluate_internal(term_expr, &actual_element)
     }
 
     /// Evaluate sort operator. `tuples` is set when `data` is a tuple stream,
@@ -11470,109 +11877,246 @@ impl Evaluator {
             return Ok(JValue::Null);
         }
 
-        // If data is not an array, return it as-is (can't sort a single value)
-        let array = match data {
-            JValue::Array(arr) => arr.clone(),
-            other => return Ok(other.clone()),
-        };
+        // If data is not an array, return it as-is (can't sort a single value).
         // jsonata-js `fn.sort` returns an input of length 0 or 1 as is (still a
         // sequence, if it was one), and builds a new plain array otherwise.
-        if array.len() <= 1 {
-            return Ok(JValue::Array(array));
-        }
-
-        // Evaluate sort keys for each element
-        let mut indexed_array: Vec<(usize, Vec<JValue>)> = Vec::new();
-
-        for (idx, element) in array.iter().enumerate() {
-            let mut sort_keys = Vec::new();
-
-            // When sorting a tuple stream (the input path had a `%`/`@`/`#`
-            // step, so each element is a `{@, !label, $var}`
-            // wrapper), bind its carried ancestor/focus/index keys into scope
-            // so a `%` (or `$focus`) inside a sort term resolves -- mirroring
-            // create_tuple_stream's per-tuple frame binding. Sort terms attach
-            // to a synthetic step after the last input step, so `%` refers to
-            // the last input step's ancestry, carried under `!label` here.
-            // Saves/restores rather than blindly unbinding, so a tuple key
-            // that collides with a live outer `:=` binding doesn't get
-            // deleted once this row's sort terms are evaluated.
-            let tuple_bindings = match element {
-                JValue::Object(obj) if tuples && obj.is_tuple() => Some(self.bind_tuple_keys(obj)),
-                _ => None,
-            };
-
-            // When sorting a tuple stream, `$` and the term's data context are the
-            // tuple's `@` value, not the `{@, $var, !label}` wrapper --
-            // otherwise a term like `^($)` would try to order by the wrapper
-            // object and raise T2008. The carried focus/index/ancestor keys stay
-            // reachable via the context bindings established just above.
-            let term_data = match element {
-                JValue::Object(obj) if tuples && obj.is_tuple() => {
-                    obj.get("@").cloned().unwrap_or(JValue::Null)
-                }
-                other => other.clone(),
-            };
-
-            // Evaluate each sort term with $ bound to the element
-            for (term_expr, _ascending) in terms {
-                // Save current $ binding
-                let saved_dollar = self.context.lookup("$").cloned();
-
-                // Bind $ to current element
-                self.context.bind("$".to_string(), term_data.clone());
-
-                // Evaluate the sort expression, distinguishing missing fields from explicit null
-                let sort_value = self.evaluate_sort_term(term_expr, element, tuples)?;
-
-                // Restore $ binding
-                if let Some(val) = saved_dollar {
-                    self.context.bind("$".to_string(), val);
-                } else {
-                    self.context.unbind("$");
-                }
-
-                sort_keys.push(sort_value);
+        let array = match data {
+            JValue::Array(arr) if arr.len() <= 1 || terms.is_empty() => {
+                return Ok(JValue::Array(arr.clone()));
             }
-
-            if let Some(tuple_bindings) = tuple_bindings {
-                tuple_bindings.restore(self);
-            }
-
-            indexed_array.push((idx, sort_keys));
-        }
-
-        // When each term's defined values are all numbers or all strings, no
-        // comparison can fail and any stable sort gives jsonata-js's order.
-        // Otherwise the keyed items go through jsonata-js's merge sort and
-        // comparator, so the type checks (T2008, T2007) apply only to the
-        // pairs it compares, after its check for undefined terms.
-        let homogeneous = (0..terms.len()).all(|term| {
-            let mut kind = None;
-            indexed_array.iter().all(|(_, keys)| {
-                let this = match &keys[term] {
-                    JValue::Undefined => return true,
-                    JValue::Number(_) => 0,
-                    JValue::String(_) => 1,
-                    _ => return false,
-                };
-                *kind.get_or_insert(this) == this
-            })
-        });
-        let sorted: Vec<JValue> = if homogeneous {
-            indexed_array.sort_by(|(_, a), (_, b)| Self::compare_sort_keys(a, b, terms));
-            indexed_array
-                .iter()
-                .map(|(idx, _)| array[*idx].clone())
-                .collect()
-        } else {
-            let mut order: Vec<usize> = (0..indexed_array.len()).collect();
-            let mut buffer = Vec::with_capacity(order.len());
-            Self::merge_sort_keyed(&mut order, &mut buffer, &indexed_array, terms)?;
-            order.iter().map(|&idx| array[idx].clone()).collect()
+            JValue::Array(arr) => arr.as_slice(),
+            other => return Ok(other.clone()),
         };
 
+        #[inline]
+        fn track_sort_kind(val: &JValue, kind: &mut Option<u8>, homogeneous: &mut bool) {
+            if !*homogeneous {
+                return;
+            }
+            let this = match val {
+                JValue::Undefined => return,
+                JValue::Number(_) => 0,
+                JValue::String(_) => 1,
+                _ => {
+                    *homogeneous = false;
+                    return;
+                }
+            };
+            if *kind.get_or_insert(this) != this {
+                *homogeneous = false;
+            }
+        }
+
+        // Specialize single-term sort (the common case): store `(index, key)`
+        // contiguously with zero per-row Vec allocations.
+        if terms.len() == 1 {
+            let (term_expr, ascending) = &terms[0];
+            let mut indexed: Vec<(usize, JValue)> = Vec::with_capacity(array.len());
+            let mut kind: Option<u8> = None;
+            let mut homogeneous = true;
+
+            if let Some(field) = simple_field_path(term_expr) {
+                let mut pos: Option<usize> = None;
+                for (idx, element) in array.iter().enumerate() {
+                    if (idx & 0xFF) == 0 {
+                        check_loop_timeout(&self.options, self.start_time)?;
+                    }
+                    let actual_element = match element {
+                        JValue::Object(obj) if tuples && obj.is_tuple() => {
+                            obj.get("@").unwrap_or(&JValue::Null)
+                        }
+                        other => other,
+                    };
+                    let sort_value =
+                        self.extract_sort_field(term_expr, field, actual_element, &mut pos)?;
+                    track_sort_kind(&sort_value, &mut kind, &mut homogeneous);
+                    indexed.push((idx, sort_value));
+                }
+            } else {
+                let saved_dollar = self.context.take_top("$");
+                for (idx, element) in array.iter().enumerate() {
+                    // When sorting a tuple stream, bind its carried
+                    // ancestor/focus/index keys into scope so a `%` or `$var`
+                    // inside a sort term resolves, and bind `$` to `@` rather
+                    // than the wrapper.
+                    let tuple_bindings = match element {
+                        JValue::Object(obj) if tuples && obj.is_tuple() => {
+                            Some(self.bind_tuple_keys(obj))
+                        }
+                        _ => None,
+                    };
+                    let actual_element = match element {
+                        JValue::Object(obj) if tuples && obj.is_tuple() => {
+                            obj.get("@").unwrap_or(&JValue::Null)
+                        }
+                        other => other,
+                    };
+                    self.context.bind_top("$", actual_element.clone());
+                    let res = self.evaluate_internal(term_expr, actual_element);
+                    if let Some(tuple_bindings) = tuple_bindings {
+                        tuple_bindings.restore(self);
+                    }
+                    let sort_value = match res {
+                        Ok(value) => value,
+                        Err(err) => {
+                            self.context.restore_top("$", saved_dollar);
+                            return Err(err);
+                        }
+                    };
+                    track_sort_kind(&sort_value, &mut kind, &mut homogeneous);
+                    indexed.push((idx, sort_value));
+                }
+                self.context.restore_top("$", saved_dollar);
+            }
+
+            // When the term's defined values are all numbers or all strings, no
+            // comparison can fail and any stable sort gives jsonata-js's order.
+            // Otherwise go through jsonata-js's merge sort and comparator, so
+            // T2008/T2007 apply only to the pairs it compares.
+            let sorted: Vec<JValue> = if homogeneous {
+                let asc = *ascending;
+                indexed.sort_by(|(_, a), (_, b)| Self::compare_single_sort_key(a, b, asc));
+                indexed.iter().map(|(idx, _)| array[*idx].clone()).collect()
+            } else {
+                let mut order: Vec<usize> = (0..indexed.len()).collect();
+                let mut buffer = Vec::with_capacity(order.len());
+                Self::merge_sort_keyed(&mut order, &mut buffer, SortKeys::Single(&indexed), terms)?;
+                order.iter().map(|&idx| array[idx].clone()).collect()
+            };
+            return Ok(JValue::array(sorted));
+        }
+
+        // Multi-term sort: store all keys in a single flat buffer
+        // (`row * num_terms + term`) to avoid per-row Vec allocations.
+        let num_terms = terms.len();
+        let simple_fields: Vec<Option<&str>> =
+            terms.iter().map(|(e, _)| simple_field_path(e)).collect();
+        let all_simple = simple_fields.iter().all(Option::is_some);
+        let mut positions: Vec<Option<usize>> = vec![None; num_terms];
+        let mut flat_keys: Vec<JValue> = Vec::with_capacity(array.len() * num_terms);
+        let mut term_kinds: Vec<Option<u8>> = vec![None; num_terms];
+        let mut homogeneous = true;
+
+        if all_simple {
+            for (idx, element) in array.iter().enumerate() {
+                if (idx & 0xFF) == 0 {
+                    check_loop_timeout(&self.options, self.start_time)?;
+                }
+                let actual_element = match element {
+                    JValue::Object(obj) if tuples && obj.is_tuple() => {
+                        obj.get("@").unwrap_or(&JValue::Null)
+                    }
+                    other => other,
+                };
+                for (term_idx, (term_expr, _)) in terms.iter().enumerate() {
+                    let field = simple_fields[term_idx].unwrap();
+                    let sort_value = self.extract_sort_field(
+                        term_expr,
+                        field,
+                        actual_element,
+                        &mut positions[term_idx],
+                    )?;
+                    track_sort_kind(&sort_value, &mut term_kinds[term_idx], &mut homogeneous);
+                    flat_keys.push(sort_value);
+                }
+            }
+        } else {
+            let saved_dollar = self.context.take_top("$");
+            for element in array {
+                let tuple_bindings = match element {
+                    JValue::Object(obj) if tuples && obj.is_tuple() => {
+                        Some(self.bind_tuple_keys(obj))
+                    }
+                    _ => None,
+                };
+                let actual_element = match element {
+                    JValue::Object(obj) if tuples && obj.is_tuple() => {
+                        obj.get("@").unwrap_or(&JValue::Null)
+                    }
+                    other => other,
+                };
+                self.context.bind_top("$", actual_element.clone());
+                let mut row_err: Option<EvaluatorError> = None;
+                for (term_idx, (term_expr, _)) in terms.iter().enumerate() {
+                    let res = if let Some(field) = simple_fields[term_idx] {
+                        self.extract_sort_field(
+                            term_expr,
+                            field,
+                            actual_element,
+                            &mut positions[term_idx],
+                        )
+                    } else {
+                        self.evaluate_internal(term_expr, actual_element)
+                    };
+                    match res {
+                        Ok(sort_value) => {
+                            track_sort_kind(
+                                &sort_value,
+                                &mut term_kinds[term_idx],
+                                &mut homogeneous,
+                            );
+                            flat_keys.push(sort_value);
+                        }
+                        Err(err) => {
+                            row_err = Some(err);
+                            break;
+                        }
+                    }
+                }
+                if let Some(tuple_bindings) = tuple_bindings {
+                    tuple_bindings.restore(self);
+                }
+                if let Some(err) = row_err {
+                    self.context.restore_top("$", saved_dollar);
+                    return Err(err);
+                }
+            }
+            self.context.restore_top("$", saved_dollar);
+        }
+
+        let mut order: Vec<usize> = (0..array.len()).collect();
+        if homogeneous {
+            order.sort_by(|&a, &b| {
+                Self::compare_sort_keys(
+                    &flat_keys[a * num_terms..(a + 1) * num_terms],
+                    &flat_keys[b * num_terms..(b + 1) * num_terms],
+                    terms,
+                )
+            });
+        } else {
+            let mut buffer = Vec::with_capacity(order.len());
+            Self::merge_sort_keyed(
+                &mut order,
+                &mut buffer,
+                SortKeys::Flat {
+                    keys: &flat_keys,
+                    stride: num_terms,
+                },
+                terms,
+            )?;
+        }
+        let sorted: Vec<JValue> = order.iter().map(|&idx| array[idx].clone()).collect();
+
         Ok(JValue::array(sorted))
+    }
+
+    /// jsonata-js's order-by comparison of a single homogeneous sort key: an
+    /// undefined term sorts last in either direction.
+    #[inline]
+    fn compare_single_sort_key(a: &JValue, b: &JValue, ascending: bool) -> Ordering {
+        let comp = match (a, b) {
+            (JValue::Undefined, JValue::Undefined) => return Ordering::Equal,
+            (JValue::Undefined, _) => return Ordering::Greater,
+            (_, JValue::Undefined) => return Ordering::Less,
+            (JValue::Number(x), JValue::Number(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
+            (JValue::String(x), JValue::String(y)) => x.cmp(y),
+            _ => Ordering::Equal,
+        };
+        if ascending {
+            comp
+        } else {
+            comp.reverse()
+        }
     }
 
     /// jsonata-js's order-by comparison of two items' keys whose terms are
@@ -11603,7 +12147,7 @@ impl Evaluator {
     fn merge_sort_keyed(
         order: &mut [usize],
         buffer: &mut Vec<usize>,
-        keys: &[(usize, Vec<JValue>)],
+        keys: SortKeys<'_>,
         terms: &[(AstNode, bool)],
     ) -> Result<(), EvaluatorError> {
         if order.len() <= 1 {
@@ -11615,7 +12159,7 @@ impl Evaluator {
         buffer.clear();
         let (mut i, mut j) = (0, middle);
         while i < middle && j < order.len() {
-            if Self::sort_keys_after(&keys[order[i]].1, &keys[order[j]].1, terms)? {
+            if Self::sort_keys_after(keys.row(order[i]), keys.row(order[j]), terms)? {
                 buffer.push(order[j]);
                 j += 1;
             } else {
