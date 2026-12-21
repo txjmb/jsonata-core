@@ -7,8 +7,7 @@
 //! Python dict object.
 //!
 //! Invariant: lazy dicts wrap *caller data only* — the engine never wraps
-//! its own constructed objects, so a `LazyPyDict` is never a tuple wrapper
-//! (`__tuple__`) and never contains engine-internal keys.
+//! its own constructed objects, so a `LazyPyDict` is never a tuple wrapper.
 
 use crate::value::JValue;
 use indexmap::IndexMap;

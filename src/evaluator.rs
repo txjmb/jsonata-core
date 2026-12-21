@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use crate::ast::{AstNode, BinaryOp, PathStep, Stage};
 use crate::parser;
-use crate::value::{flattens_in_step, with_stack, JArray, JValue};
+use crate::value::{flattens_in_step, with_stack, JArray, JMap, JValue};
 use indexmap::IndexMap;
 use std::rc::Rc;
 use thiserror::Error;
@@ -2089,7 +2089,7 @@ fn walk_single_values<'a>(
             break;
         }
         value = match &value {
-            JValue::Object(obj) if !is_tuple_object(obj) => {
+            JValue::Object(obj) if !obj.is_tuple() => {
                 obj.get(field).cloned().unwrap_or(JValue::Undefined)
             }
             #[cfg(feature = "python")]
@@ -2129,7 +2129,7 @@ fn field_values_of<const KEEP_UNDEFINED: bool>(
     let mut values = Vec::with_capacity(items.len());
     for item in items {
         let value = match item {
-            JValue::Object(obj) if !is_tuple_object(obj) => {
+            JValue::Object(obj) if !obj.is_tuple() => {
                 match position.and_then(|p| obj.get_index(p)) {
                     Some((key, value)) if key == field => value.clone(),
                     _ => match obj.get_full(field) {
@@ -2156,7 +2156,7 @@ fn field_values_of<const KEEP_UNDEFINED: bool>(
 /// - Array: map field extraction over each element, flatten nested arrays, skip Undefined
 ///   (this is a query-result sequence, so D2015 applies — mirrors `evaluate_path`'s
 ///   array-mapping check and `vm.rs`'s `get_field_cached`)
-/// - Tuple objects (`__tuple__: true`): look up in the `@` inner object
+/// - Internal tuples: look up in the `@` inner object
 /// - Other: Undefined
 pub(crate) fn compiled_field_step(
     field: &str,
@@ -2166,7 +2166,7 @@ pub(crate) fn compiled_field_step(
     match value {
         JValue::Object(obj) => {
             // Check for tuple: extract from "@" inner object
-            if is_tuple_object(obj) {
+            if obj.is_tuple() {
                 match obj.get("@") {
                     Some(JValue::Object(inner)) => {
                         return Ok(inner.get(field).cloned().unwrap_or(JValue::Undefined));
@@ -2807,7 +2807,7 @@ enum Owned<'a> {
     Lambda(&'a Rc<StoredLambda>),
     Partial(&'a Rc<PartialApplication>),
     Items(&'a Rc<crate::value::JItems>),
-    Map(&'a Rc<crate::value::JMap>),
+    Map(&'a Rc<JMap>),
     Token(&'a Rc<FrameToken>),
 }
 
@@ -3480,9 +3480,6 @@ fn reduce_tuple_stream(group: &[JValue]) -> IndexMap<String, JValue> {
                 Entry::Vacant(entry) => {
                     entry.insert(Column::Single(value));
                 }
-                Entry::Occupied(mut entry) if key == "__tuple__" => {
-                    entry.insert(Column::Single(value));
-                }
                 Entry::Occupied(entry) => {
                     let column = entry.into_mut();
                     match column {
@@ -3511,28 +3508,15 @@ fn reduce_tuple_stream(group: &[JValue]) -> IndexMap<String, JValue> {
         .collect()
 }
 
-/// Strip any lingering tuple-stream wrapper objects (`{"@":.., "__tuple__":true,
-/// ...}`) from a value about to leave the evaluator.
-///
-/// `%`/`@`/`#` are implemented internally by wrapping each element of a path
-/// step's result in a tuple object (see `create_tuple_stream`) so downstream
-/// steps can resolve ancestor/focus/index bindings. Ordinarily an intermediate
-/// path step consumes and re-wraps these as evaluation proceeds, but the
-/// *final* result of an `evaluate()` call can still be tuple-wrapped — either
-/// because the tuple-producing expression itself is the whole result (a bare
-/// `#`/`@`/`%` path), or because it's nested inside object/array construction
-/// (e.g. `{"skus": Product[%.OrderID=...].SKU}` or `[items#$i]`) where the
-/// wrapper ends up embedded in a field value or array element rather than at
-/// the top level. This recurses through both array elements and (non-tuple)
-/// object field values so both shapes are cleaned up, not just a bare
-/// top-level tuple array.
+/// Return the focus of each internal tuple, including those inside an
+/// object or array constructor such as `{"skus": Product[%.OrderID].SKU}`.
 fn unwrap_tuple_output(value: JValue) -> JValue {
     with_stack(|| unwrap_tuple_output_level(value))
 }
 
 fn unwrap_tuple_output_level(value: JValue) -> JValue {
     match value {
-        JValue::Object(obj) if is_tuple_object(&obj) => obj
+        JValue::Object(obj) if obj.is_tuple() => obj
             .get("@")
             .cloned()
             .map(unwrap_tuple_output)
@@ -4023,26 +4007,17 @@ fn js_substring(units: &[u16], start: f64, end: Option<f64>) -> &[u16] {
     &units[start.min(end)..start.max(end)]
 }
 
-/// True for a tuple-stream wrapper object (see `create_tuple_stream`). Every
-/// wrapper is built with `@` as its first key, which rules out most plain
-/// objects without hashing.
-#[inline]
-fn is_tuple_object(obj: &IndexMap<String, JValue>) -> bool {
-    matches!(obj.get_index(0), Some((key, _)) if key == "@")
-        && obj.get("__tuple__") == Some(&JValue::Bool(true))
-}
-
 /// True when an array's first item is a tuple wrapper, which is how a tuple
 /// stream is recognised: every item of one is a wrapper.
 #[inline]
 fn starts_with_tuple(items: &[JValue]) -> bool {
-    matches!(items.first(), Some(JValue::Object(obj)) if is_tuple_object(obj))
+    matches!(items.first(), Some(JValue::Object(obj)) if obj.is_tuple())
 }
 
 /// The value a tuple-stream wrapper carries for its step (`@`).
 fn tuple_focus_value(tuple: &JValue) -> JValue {
     match tuple {
-        JValue::Object(obj) => obj.get("@").cloned().unwrap_or(JValue::Undefined),
+        JValue::Object(obj) if obj.is_tuple() => obj.get("@").cloned().unwrap_or(JValue::Undefined),
         other => other.clone(),
     }
 }
@@ -4633,12 +4608,8 @@ const EVAL_STACK_SEGMENT: usize = 8 * 1024 * 1024;
 pub struct Evaluator {
     context: Context,
     recursion_depth: usize,
-    /// Set whenever `create_tuple_stream` builds a `{"@":.., "__tuple__":true}`
-    /// wrapper during this top-level `evaluate()` call. Reset at the start of
-    /// `evaluate()` and checked at the end to decide whether the (recursive,
-    /// O(result size)) tuple-unwrap pass is needed before returning to the
-    /// caller — keeps the vast majority of evaluations, which never touch
-    /// `%`/`@`/`#`, at zero added cost.
+    /// Set by both tuple constructors so only evaluations that produced
+    /// tuples need the final recursive walk over the result.
     tuple_stream_created: bool,
     /// For each group-by being evaluated whose input may stop before it is
     /// a tuple stream (a block standing alone, or a path or sort with steps
@@ -4647,7 +4618,7 @@ pub struct Evaluator {
     /// compared, never dereferenced.
     tuple_probes: Vec<(usize, bool)>,
     /// When true, `evaluate_path` skips its end-of-path `@`-projection and returns
-    /// the raw `{@, $var, !label, __tuple__}` tuple wrappers. Set (saved/restored)
+    /// the raw `{@, $var, !label}` tuple wrappers. Set (saved/restored)
     /// by the two consumers that read those carried bindings directly from the
     /// wrappers: a `Sort` node evaluating its tuple-carrying input path (sort
     /// terms reference `%`/`$focus`), and an `ObjectTransform` (group-by)
@@ -5392,13 +5363,8 @@ impl Evaluator {
     /// This is the main entry point for evaluation. It sets up the parent context
     /// to be the root data if not already set.
     ///
-    /// Also the single choke point for stripping any lingering tuple-stream
-    /// wrapper objects (`{"@":.., "__tuple__":true, ...}`) from the result before
-    /// it reaches the caller — `%`/`@`/`#` are implemented internally via a
-    /// tuple-stream representation (see `create_tuple_stream`), and without this
-    /// a bare (or object/array-nested) tuple-producing expression would leak
-    /// that internal representation into user-visible output instead of the
-    /// plain value.
+    /// Project remaining path tuples to their focus before returning, even
+    /// when an object or array constructor has nested them in the result.
     ///
     /// Each evaluation runs in a scope of its own, as jsonata-js runs each in
     /// a new frame of its environment, so nothing it binds outlives it:
@@ -5499,7 +5465,7 @@ impl Evaluator {
             AstNode::Variable(name) if !name.is_empty() => {
                 // Simple variable lookup — only fast-path when no tuple data
                 if let JValue::Object(obj) = data {
-                    if is_tuple_object(obj) {
+                    if obj.is_tuple() {
                         return None; // Tuple data needs full evaluator
                     }
                 }
@@ -5682,7 +5648,7 @@ impl Evaluator {
                     }
                     // If data is a tuple, return the @ value
                     if let JValue::Object(obj) = data {
-                        if is_tuple_object(obj) {
+                        if obj.is_tuple() {
                             if let Some(inner) = obj.get("@") {
                                 return Ok(inner.clone());
                             }
@@ -5701,7 +5667,7 @@ impl Evaluator {
                 // Check tuple bindings in data (for index binding operator #$var)
                 // When iterating over a tuple stream, $var can reference the bound index
                 if let JValue::Object(obj) = data {
-                    if is_tuple_object(obj) {
+                    if obj.is_tuple() {
                         // Check for the variable in tuple bindings (stored as "$name")
                         let binding_key = format!("${}", name);
                         if let Some(binding_value) = obj.get(&binding_key) {
@@ -5926,7 +5892,7 @@ impl Evaluator {
                 // separately bound into scope here (mirrors AstNode::Variable's
                 // tuple-binding fallback below).
                 if let JValue::Object(obj) = data {
-                    if is_tuple_object(obj) {
+                    if obj.is_tuple() {
                         if let Some(v) = obj.get(label) {
                             return Ok(v.clone());
                         }
@@ -6325,7 +6291,7 @@ impl Evaluator {
         if steps.len() == 1 && first.stages.is_empty() && !Self::step_creates_tuple(first) {
             if let AstNode::Name(field) = &first.node {
                 match data {
-                    JValue::Object(obj) if !is_tuple_object(obj) => {
+                    JValue::Object(obj) if !obj.is_tuple() => {
                         return Ok((obj.get(field).cloned().unwrap_or(JValue::Undefined), false));
                     }
                     #[cfg(feature = "python")]
@@ -6346,10 +6312,10 @@ impl Evaluator {
                 if !name.is_empty()
                     && plain(var_step)
                     && plain(field_step)
-                    && !matches!(data, JValue::Object(obj) if is_tuple_object(obj))
+                    && !matches!(data, JValue::Object(obj) if obj.is_tuple())
                 {
                     if let Some(JValue::Object(obj)) = self.context.lookup(name) {
-                        if !is_tuple_object(obj) {
+                        if !obj.is_tuple() {
                             let value = obj.get(field).cloned().unwrap_or(JValue::Undefined);
                             return Ok((collect_single_step_result(value, true), false));
                         }
@@ -6565,12 +6531,7 @@ impl Evaluator {
         };
         Ok(items
             .into_iter()
-            .map(|item| {
-                let mut wrapper = IndexMap::new();
-                wrapper.insert("@".to_string(), item);
-                wrapper.insert("__tuple__".to_string(), JValue::Bool(true));
-                JValue::object(wrapper)
-            })
+            .map(|item| JValue::Object(Rc::new(JMap::tuple(item))))
             .collect())
     }
 
@@ -6699,7 +6660,7 @@ impl Evaluator {
         // object) needs no per-item vectors.
         if let ([item], true) = (items, step.stages.is_empty()) {
             let value = match (&step.node, item) {
-                (AstNode::Name(field), JValue::Object(obj)) if !is_tuple_object(obj) => {
+                (AstNode::Name(field), JValue::Object(obj)) if !obj.is_tuple() => {
                     obj.get(field).cloned().unwrap_or(JValue::Undefined)
                 }
                 (AstNode::Name(_), _) => {
@@ -7861,25 +7822,9 @@ impl Evaluator {
 
     /// Create or extend a tuple stream for a tuple-binding path step, mirroring
     /// jsonata-js's `evaluateTupleStep` (jsonata.js ~L315-380). The returned
-    /// vector holds `JValue::Object` tuple wrappers of the shape
-    /// `{ "@": value, "$focus"/"$index": ..., "!label": ..., "__tuple__": true }`
-    /// which downstream steps consume via the existing tuple-aware handling in
-    /// `evaluate_path`.
-    ///
-    /// `input` is the previous step's result: either an already-built tuple
-    /// stream (each wrapper carried forward, per JS's `tupleBindings`) or a
-    /// plain value/array entering tuple mode for the first time (each item
-    /// wrapped as `{'@': item}`, per JS's `input.map(item => {'@': item})`).
-    ///
-    /// This is the sole *origin* of fresh `__tuple__` wrapper objects: the other
-    /// `"__tuple__".to_string()` insert sites in `evaluate_path`'s single-field
-    /// fast paths only *rebuild* a wrapper around a value pulled from an input
-    /// element that is already `__tuple__`-tagged, which can only be true if a
-    /// `create_tuple_stream` call already ran earlier in this evaluation and set
-    /// `tuple_stream_created`. If a future edit adds a wrapping site that can
-    /// fire on a value that did NOT come from an existing tuple stream, it must
-    /// also set `self.tuple_stream_created = true`, or `Evaluator::evaluate`'s
-    /// output-unwrap pass will be skipped and the wrapper will leak to callers.
+    /// vector carries each step's focus (`@`), variables and ancestor labels.
+    /// Reuse incoming tuples or start one per plain input item, as in
+    /// jsonata-js's `tupleBindings`.
     fn create_tuple_stream(
         &mut self,
         step: &PathStep,
@@ -7887,8 +7832,6 @@ impl Evaluator {
         is_first_path_step: bool,
         dotted: bool,
     ) -> Result<Vec<JValue>, EvaluatorError> {
-        use std::rc::Rc;
-
         // Mark that this evaluate() call produced tuple wrappers, so the
         // top-level `evaluate()` knows to run the output-unwrap pass.
         self.tuple_stream_created = true;
@@ -7904,7 +7847,7 @@ impl Evaluator {
             input,
             JValue::Array(arr) if starts_with_tuple(arr)
         );
-        let incoming: Vec<Rc<crate::value::JMap>> = if is_tuple_input {
+        let incoming: Vec<Rc<JMap>> = if is_tuple_input {
             match input {
                 JValue::Array(arr) => arr
                     .iter()
@@ -7955,12 +7898,7 @@ impl Evaluator {
             };
             items
                 .into_iter()
-                .map(|item| {
-                    let mut wrapper = IndexMap::new();
-                    wrapper.insert("@".to_string(), item);
-                    wrapper.insert("__tuple__".to_string(), JValue::Bool(true));
-                    Rc::new(crate::value::JMap::from(wrapper))
-                })
+                .map(|item| Rc::new(JMap::tuple(item)))
                 .collect()
         };
 
@@ -7979,12 +7917,7 @@ impl Evaluator {
                 || matches!(&**sort_input, AstNode::Path { steps } if Self::is_tuple_path(steps))
                 || Self::sorts_tuples(sort_input);
             let sorted = if is_tuple_input {
-                let stream = JValue::array(
-                    incoming
-                        .iter()
-                        .map(|t| JValue::Object(Rc::new((**t).clone())))
-                        .collect(),
-                );
+                let stream = JValue::array(incoming.into_iter().map(JValue::Object).collect());
                 // evaluate_sort is tuple-aware (orders by each wrapper's `@`,
                 // with the carried keys bound), returning the wrappers in
                 // sorted order.
@@ -8015,30 +7948,22 @@ impl Evaluator {
             if reached {
                 self.mark_tuple_probe(step);
             }
-            let sorted_arr: Vec<JValue> = match sorted {
-                JValue::Array(a) => a.iter().cloned().collect(),
+            let sorted_arr = match sorted {
+                JValue::Array(a) => a.into_vec(),
                 JValue::Null | JValue::Undefined => Vec::new(),
                 other => vec![other],
             };
-            let mut result = Vec::new();
-            for (ss, elem) in sorted_arr.into_iter().enumerate() {
-                let mut new_tuple = match elem {
-                    JValue::Object(o) if keeps_tuples && is_tuple_object(&o) => (**o).clone(),
-                    other => {
-                        let value = match &other {
-                            JValue::Object(o) if is_tuple_object(o) => tuple_focus_value(&other),
-                            _ => other,
-                        };
-                        let mut m = IndexMap::new();
-                        m.insert("@".to_string(), value);
-                        if let Some(index_var) = &step.index_var {
-                            m.insert(format!("${}", index_var), JValue::from(ss as i64));
-                        }
-                        m
-                    }
-                };
-                new_tuple.insert("__tuple__".to_string(), JValue::Bool(true));
-                result.push(JValue::object(new_tuple));
+            let mut result = Vec::with_capacity(sorted_arr.len());
+            for (position, elem) in sorted_arr.into_iter().enumerate() {
+                if keeps_tuples && matches!(&elem, JValue::Object(obj) if obj.is_tuple()) {
+                    result.push(elem);
+                    continue;
+                }
+                let mut tuple = JMap::tuple(tuple_focus_value(&elem));
+                if let Some(var) = &step.index_var {
+                    tuple.insert(format!("${var}"), JValue::from(position as i64));
+                }
+                result.push(JValue::Object(Rc::new(tuple)));
             }
             return self.apply_tuple_stages(result, &step.stages);
         }
@@ -8103,7 +8028,7 @@ impl Evaluator {
                 }
                 let mut new_tuple = (*tuple_obj).clone();
                 if let JValue::Object(inner) = &value {
-                    if is_tuple_object(inner) {
+                    if inner.is_tuple() {
                         // A tuple from an inner tuple stream: its bindings,
                         // `@` included, extend this tuple (`Object.assign`).
                         for (key, binding) in inner.iter() {
@@ -8133,7 +8058,6 @@ impl Evaluator {
                     // `%` ancestor: preserve this step's INPUT under the label.
                     new_tuple.insert(ancestor_label.clone(), actual_data.clone());
                 }
-                new_tuple.insert("__tuple__".to_string(), JValue::Bool(true));
                 result.push(JValue::Object(Rc::new(new_tuple)));
             }
         }
@@ -11491,7 +11415,7 @@ impl Evaluator {
     ) -> Result<JValue, EvaluatorError> {
         // For tuples (from index binding), extract the actual value from @ field
         let actual_element = if let JValue::Object(obj) = element {
-            if tuples && is_tuple_object(obj) {
+            if tuples && obj.is_tuple() {
                 obj.get("@").cloned().unwrap_or(JValue::Null)
             } else {
                 element.clone()
@@ -11570,7 +11494,7 @@ impl Evaluator {
             let mut sort_keys = Vec::new();
 
             // When sorting a tuple stream (the input path had a `%`/`@`/`#`
-            // step, so each element is a `{@, !label, $var, __tuple__}`
+            // step, so each element is a `{@, !label, $var}`
             // wrapper), bind its carried ancestor/focus/index keys into scope
             // so a `%` (or `$focus`) inside a sort term resolves -- mirroring
             // create_tuple_stream's per-tuple frame binding. Sort terms attach
@@ -11580,19 +11504,17 @@ impl Evaluator {
             // that collides with a live outer `:=` binding doesn't get
             // deleted once this row's sort terms are evaluated.
             let tuple_bindings = match element {
-                JValue::Object(obj) if tuples && is_tuple_object(obj) => {
-                    Some(self.bind_tuple_keys(obj))
-                }
+                JValue::Object(obj) if tuples && obj.is_tuple() => Some(self.bind_tuple_keys(obj)),
                 _ => None,
             };
 
             // When sorting a tuple stream, `$` and the term's data context are the
-            // tuple's `@` value, not the `{@, $var, !label, __tuple__}` wrapper --
+            // tuple's `@` value, not the `{@, $var, !label}` wrapper --
             // otherwise a term like `^($)` would try to order by the wrapper
             // object and raise T2008. The carried focus/index/ancestor keys stay
             // reachable via the context bindings established just above.
             let term_data = match element {
-                JValue::Object(obj) if tuples && is_tuple_object(obj) => {
+                JValue::Object(obj) if tuples && obj.is_tuple() => {
                     obj.get("@").cloned().unwrap_or(JValue::Null)
                 }
                 other => other.clone(),
@@ -12322,7 +12244,7 @@ impl TransformTree {
     }
 
     /// The node of the input object `map`, if it is one.
-    fn node_of(&self, map: &Rc<crate::value::JMap>) -> Option<usize> {
+    fn node_of(&self, map: &Rc<JMap>) -> Option<usize> {
         self.objects.get(&(Rc::as_ptr(map) as usize)).copied()
     }
 
@@ -12615,31 +12537,38 @@ mod tests {
         );
     }
 
-    // --- Task 7: tuple-wrapper output leak -----------------------------------
-    //
-    // `%`/`@`/`#` are implemented internally via a tuple-stream representation
-    // (`create_tuple_stream`): each element gets wrapped as
-    // `{"@": value, "__tuple__": true, ...bindings}`. Intermediate path steps
-    // consume/re-wrap these, but the *final* evaluate() result can still carry
-    // a lingering wrapper -- confirmed for real by dumping actual output before
-    // this fix (see task-7-report.md for the raw before/after). These tests
-    // pin both the bare top-level case (Task 5's brief `#` example) and the
-    // object/array-construction-nested case (found while verifying the brief's
-    // illustrative fix against real output -- a plain per-element Array-only
-    // recursion does not reach into a constructed object's field values).
+    #[test]
+    fn tuple_like_fields_remain_data_during_grouping_and_output_cleanup() {
+        let row = serde_json::json!({"@": {"name": "inner"}, "__tuple__": true, "name": "outer"});
+        let data = json(serde_json::json!({"items": [&row]}));
+        let expected = json(serde_json::json!({"rows": &row, "copy": [&row]}));
+        let cases = [
+            (
+                "items{name:$count($)}",
+                json(serde_json::json!({"outer": 1})),
+            ),
+            (r#"{"rows":items#$i, "copy":items}"#, expected),
+            ("items^(name)#$i", json(row)),
+        ];
+        for (source, expected) in cases {
+            let ast = crate::parser::parse(source).unwrap();
+            let result = Evaluator::new().evaluate(&ast, &data).unwrap();
+            assert_no_tuple_wrapper(&result);
+            assert_eq!(result, expected, "{source}");
+        }
+    }
 
     #[test]
     fn grouped_tuple_columns_flatten_once_and_keep_singletons() {
         let group = [
-            serde_json::json!({"@": [1, [2]], "$i": 0, "__tuple__": true}).into(),
-            serde_json::json!({"@": 3, "$i": 1, "$single": [4], "__tuple__": true}).into(),
-            serde_json::json!({"@": [5], "$i": 2, "__tuple__": true}).into(),
+            serde_json::json!({"@": [1, [2]], "$i": 0}).into(),
+            serde_json::json!({"@": 3, "$i": 1, "$single": [4]}).into(),
+            serde_json::json!({"@": [5], "$i": 2}).into(),
         ];
         let merged = reduce_tuple_stream(&group);
         assert_eq!(merged["@"], JValue::from(serde_json::json!([1, [2], 3, 5])));
         assert_eq!(merged["$i"], JValue::from(serde_json::json!([0, 1, 2])));
         assert_eq!(merged["$single"], JValue::from(serde_json::json!([4])));
-        assert_eq!(merged["__tuple__"], JValue::Bool(true));
         assert_eq!(reduce_tuple_stream(&group[..1])["$i"], JValue::Number(0.0));
     }
 
@@ -12652,9 +12581,8 @@ mod tests {
         match value {
             JValue::Object(obj) => {
                 assert!(
-                    obj.get("__tuple__").is_none(),
-                    "tuple wrapper leaked into output: {:?}",
-                    value
+                    !obj.is_tuple(),
+                    "tuple wrapper leaked into output: {value:?}"
                 );
                 for v in obj.values() {
                     assert_no_tuple_wrapper(v);
