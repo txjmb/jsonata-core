@@ -228,6 +228,13 @@ def _cases():
         ("Array Mapping", "products.name", shop, 300),
         ("Array Filtering", "products[price > 50 and inStock].name", shop, 300),
         ("Object Construction", 'products.{"n": name, "p": price}', shop, 200),
+        (
+            "Filtered Object Construction",
+            'products[price > 50 and inStock].{"name": name, "price": price, "vendor": vendor.name}',
+            shop,
+            200,
+        ),
+        ("Map step (.(expr))", "products.(price * 1.1)", shop, 300),
         ("Conditional", 'price > 50 ? "high" : "low"', {"price": 60}, 5000),
         ("String Uppercase", "$uppercase(user.name)", {"user": {"name": "alice"}}, 5000),
         ("String Concatenation", 'first & " " & last', {"first": "a", "last": "b"}, 5000),
