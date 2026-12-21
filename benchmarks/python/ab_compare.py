@@ -156,6 +156,49 @@ def _callback_cases():
         10,
         [3 + 2 * v for v in values],
     )
+    products = [
+        {"id": i, "price": i % 97, "inStock": i % 3 == 0, "rating": (i % 5) + 1} for i in range(500)
+    ]
+    prod_data = {"products": products}
+    yield (
+        "Object map ($p.field)",
+        "$map(products, function($p) { $p.price * 2 })",
+        prod_data,
+        25,
+        [p["price"] * 2 for p in products],
+    )
+    yield (
+        "Object filter ($p.field)",
+        "$filter(products, function($p) { $p.price > 50 and $p.inStock }).id",
+        prod_data,
+        25,
+        [p["id"] for p in products if p["price"] > 50 and p["inStock"]],
+    )
+    yield (
+        "Object reduce ($p.field)",
+        "$reduce(products, function($acc, $p) { $acc + $p.price }, 0)",
+        prod_data,
+        25,
+        sum(p["price"] for p in products),
+    )
+    orders = [
+        {"tax": 1 + (i % 3), "items": [{"price": j + 1} for j in range(5)]} for i in range(200)
+    ]
+    yield (
+        "Nested object map ($o.field)",
+        "$map(orders, function($o) { $map($o.items, function($it) { $it.price * $o.tax }) })",
+        {"orders": orders},
+        15,
+        [[it["price"] * o["tax"] for it in o["items"]] for o in orders],
+    )
+    sort_products = products[:200]
+    yield (
+        "Custom sort comparator",
+        "$sort(products, function($l, $r) { $l.price * $l.rating > $r.price * $r.rating }).id",
+        {"products": sort_products},
+        15,
+        [p["id"] for p in sorted(sort_products, key=lambda p: p["price"] * p["rating"])],
+    )
 
 
 def _cases():
