@@ -108,20 +108,13 @@ fn try_specialize_sort_comparator(
             extract_var_field(rhs, rhs_param),
         ) {
             if lhs_field == rhs_field {
-                let descending = match op {
-                    // Subtraction: `$l.f - $r.f` → positive when l > r → ascending.
-                    // Flipped `$r.f - $l.f` → positive when r > l → descending.
-                    BinaryOp::Subtract => flipped,
-                    // Comparison: `$l.f > $r.f` → ascending, flipped inverts.
-                    _ => {
-                        let ascending = is_ascending(op)?;
-                        if flipped {
-                            ascending
-                        } else {
-                            !ascending
-                        }
-                    }
-                };
+                // Only comparisons specialize: `$l.f > $r.f` → ascending,
+                // flipped inverts. jsonata-js's merge swaps whenever the
+                // comparator's result is truthy, so a subtraction such as
+                // `$l.f - $r.f` swaps on any unequal pair and is no ordering
+                // at all; it runs through the general path.
+                let ascending = is_ascending(op)?;
+                let descending = if flipped { ascending } else { !ascending };
                 return Some(SpecializedSortComparator {
                     field: lhs_field,
                     descending,
@@ -1177,24 +1170,23 @@ impl CompiledCallback<'_> {
         Ok(acc)
     }
 
+    /// Like `builtin_single`, stops at the second match with D3138, as
+    /// jsonata-js does.
     fn single(&self, items: &[JValue]) -> Result<JValue, EvaluatorError> {
         let raw = self.returns_raw_sequence();
         let mut matched: Option<&JValue> = None;
-        let mut count = 0usize;
         for (i, item) in items.iter().enumerate() {
             let predicate = self.call(item, &JValue::Number(i as f64), raw)?;
             if compiled_boolean(&predicate)? {
-                count += 1;
-                if count == 1 {
-                    matched = Some(item);
+                if matched.is_some() {
+                    return Err(Evaluator::single_count_error(true));
                 }
+                matched = Some(item);
             }
         }
-        if count == 1 {
-            Ok(matched.unwrap().clone())
-        } else {
-            Err(Evaluator::single_count_error(count))
-        }
+        matched
+            .cloned()
+            .ok_or_else(|| Evaluator::single_count_error(false))
     }
 
     fn each(&self, obj: &JMap) -> Result<JValue, EvaluatorError> {
@@ -9812,17 +9804,15 @@ impl Evaluator {
         Ok(accumulator)
     }
 
-    fn single_count_error(count: usize) -> EvaluatorError {
-        if count == 0 {
+    fn single_count_error(matched_more: bool) -> EvaluatorError {
+        if !matched_more {
             EvaluatorError::EvaluationError(
                 "D3139: The $single() function expected exactly 1 matching result.  Instead it matched 0.".to_string(),
             )
         } else {
-            EvaluatorError::EvaluationError(format!(
-                "D3138: The $single() function expected exactly 1 matching result.  \
-                 Instead it matched more. ({} values)",
-                count
-            ))
+            EvaluatorError::EvaluationError(
+                "D3138: The $single() function expected exactly 1 matching result.  Instead it matched more.".to_string(),
+            )
         }
     }
 
@@ -9851,7 +9841,7 @@ impl Evaluator {
             // No predicate - array must have exactly 1 element
             return match arr {
                 [only] => Ok(only.clone()),
-                _ => Err(Self::single_count_error(arr.len())),
+                _ => Err(Self::single_count_error(!arr.is_empty())),
             };
         }
 
@@ -9867,22 +9857,25 @@ impl Evaluator {
         let param_count = self.get_callback_param_count(&args[1]);
         // Only create the array value if callback uses 3 parameters
         let arr_value = (param_count >= 3).then(|| callback_array_arg(&array, arr));
-        let mut matches = Vec::new();
+        // As in jsonata-js, the second match throws D3138 at once, before
+        // the callback runs on (and possibly fails for) any later item.
+        let mut matched: Option<&JValue> = None;
         for (index, item) in arr.iter().enumerate() {
             // hofFuncArgs shaping (see hof_array_call_args)
             let call_args = hof_array_call_args(item, index, arr_value.as_ref(), param_count);
             check_loop_timeout(&self.options, self.start_time)?;
             let predicate_result = self.apply_function(&args[1], &call_args, data)?;
             if compiled_boolean(&predicate_result)? {
-                matches.push(item.clone());
+                if matched.is_some() {
+                    return Err(Self::single_count_error(true));
+                }
+                matched = Some(item);
             }
         }
 
-        if matches.len() == 1 {
-            Ok(matches.into_iter().next().unwrap())
-        } else {
-            Err(Self::single_count_error(matches.len()))
-        }
+        matched
+            .cloned()
+            .ok_or_else(|| Self::single_count_error(false))
     }
 
     fn builtin_each(&mut self, args: &[AstNode], data: &JValue) -> Result<JValue, EvaluatorError> {

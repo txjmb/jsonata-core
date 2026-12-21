@@ -1609,7 +1609,7 @@ def main():
     suite.benchmark(
         name="Top rated products",
         category="Realistic Workload",
-        expression="$sort(products[rating >= 4], function($l, $r) { $r.rating - $l.rating })",
+        expression="$sort(products[rating >= 4], function($l, $r) { $l.rating < $r.rating })",
         data=ecommerce_data,
         data_size="100 products",
         iterations=100,

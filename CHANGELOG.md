@@ -40,6 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `$sort` with a comparator that subtracts, such as
+  `function($l, $r) { $l.price - $r.price }`, now gives jsonata-js's
+  result. jsonata-js swaps two items whenever the comparator returns a
+  truthy value, so a nonzero difference is not a sort order. A fast path
+  used to sort such comparators by the field instead. Use `>` or `<` to sort.
+- `$single` now raises D3138 at the second match, as jsonata-js does, instead
+  of running the predicate on the remaining items first. An error from a later
+  item no longer hides D3138. The D3138 message also no longer adds a count
+  that jsonata-js doesn't give.
 - A partial application of `$zip` now returns `[]` for an argument that is
   not an array, as jsonata-js does: `$zip(?)(null)` and `$zip(?)(1)` are
   `[]`, not `[[null]]` and `[[1]]`. Direct calls such as
