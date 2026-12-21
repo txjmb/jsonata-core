@@ -4162,6 +4162,46 @@ fn test_filtered_constructor_member_keeps_its_nesting() {
 // argument of a direct call is wrapped, and gets a null input (#254, see
 // `test_function_argument_runs_with_a_null_input`).
 
+// A builtin in tail position that applies functions with tail calls
+// evaluates its arguments before it moves the base those functions' tail
+// calls begin from. A tail call inside an argument (here `$eval` through
+// `$g`) still reads and binds in the argument's own frame. Each case was
+// checked against jsonata-js 2.3.3.
+#[test]
+fn test_tail_hof_arguments_evaluate_in_their_own_frame() {
+    let defs = r#"$g := function($s){ $eval($s) }; $k := function($v){ $v }; $h := function($v){ $k($v) }"#;
+    for (expr, expected) in [
+        (
+            format!(
+                r#"($y := "outer"; {defs}; $f := function(){{ ( $y := "f"; $map(( $z := $g("$y"); [$z] ), $h) ) }}; $f())"#
+            ),
+            r#""f""#,
+        ),
+        (
+            format!(
+                r#"({defs}; $f := function(){{ $map(( $g("$y := 5"); [1] ), $h) }}; $r := $f(); [$r, $y])"#
+            ),
+            "[1]",
+        ),
+        (
+            format!(
+                r#"($y := "outer"; {defs}; $f := function(){{ ( $y := "f"; $filter(( $z := $g("$y"); [$z] ), $h) ) }}; $f())"#
+            ),
+            r#""f""#,
+        ),
+        (
+            format!(
+                r#"({defs}; $f := function(){{ $filter(( $g("$y := 5"); [1] ), $h) }}; $r := $f(); [$r, $y])"#
+            ),
+            "[1]",
+        ),
+    ] {
+        let (tree_walker, default) = eval_both_engines_on(&expr, json!({}));
+        assert_eq!(tree_walker, expected, "tree-walker: {expr}");
+        assert_eq!(default, expected, "default: {expr}");
+    }
+}
+
 // ── A function argument of a call runs with a null input (#254) ─────────────
 //
 // jsonata-js's `evaluateFunction` wraps each function argument of a call in a

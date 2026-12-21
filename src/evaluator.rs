@@ -10024,19 +10024,22 @@ impl Evaluator {
         Ok(LambdaResult::JValue(result))
     }
 
-    /// Evaluate a builtin in tail position with raw HOF argument handling and
-    /// the trampoline's input under a stack/depth checkpoint.
+    /// Call a builtin in tail position with raw HOF argument handling and
+    /// the trampoline's input under a stack/depth checkpoint. The caller
+    /// evaluates `evaluated_args` from `args` first, before it changes any
+    /// tail-call state (`callback_base`), so tail calls inside the
+    /// arguments still bind and read in their own frame.
     fn call_builtin_in_tail(
         &mut self,
         name: &str,
         args: &[AstNode],
+        evaluated_args: &[JValue],
         data: &JValue,
     ) -> Result<JValue, EvaluatorError> {
-        let evaluated_args = self.evaluate_args(args, data)?;
         let input = self.tail_input(data);
         self.with_checkpoint(|ev| {
-            ev.as_raw_hof(args, &evaluated_args, |ev| {
-                ev.call_builtin_with_values(name, &evaluated_args, &input)
+            ev.as_raw_hof(args, evaluated_args, |ev| {
+                ev.call_builtin_with_values(name, evaluated_args, &input)
             })
         })
     }
@@ -10083,13 +10086,16 @@ impl Evaluator {
             && is_hof_builtin(name)
             && self.has_thunk_function_arg(args)
         {
+            // Evaluate the arguments first: a tail call inside one of
+            // them begins its own chain, not the callbacks'.
+            let evaluated_args = self.evaluate_args(args, data)?;
             // It applies them over the frame of its value arguments.
             let height = self.context.scope_stack.len() + 1;
             let outer = self
                 .context
                 .callback_base
                 .replace((self.context.tail_base, height));
-            let result = self.call_builtin_in_tail(name, args, data);
+            let result = self.call_builtin_in_tail(name, args, &evaluated_args, data);
             self.context.callback_base = outer;
             return Ok(LambdaResult::JValue(result?));
         }
@@ -10106,8 +10112,9 @@ impl Evaluator {
             && self.tail_apply_input.is_some()
             && crate::builtins::builtin_may_read_context(name, args.len())
         {
+            let evaluated_args = self.evaluate_args(args, data)?;
             return self
-                .call_builtin_in_tail(name, args, data)
+                .call_builtin_in_tail(name, args, &evaluated_args, data)
                 .map(LambdaResult::JValue);
         }
 
