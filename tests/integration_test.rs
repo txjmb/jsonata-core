@@ -930,7 +930,12 @@ fn test_percent_chain_in_predicate() {
     let result = dataset5_result("Account.Order.Product[%.%.`Account Name`='Firefly'].SKU");
     assert_eq!(
         result,
-        JValue::from(json!(["0406654608", "0406634348", "040657863", "0406654603"]))
+        JValue::from(json!([
+            "0406654608",
+            "0406634348",
+            "040657863",
+            "0406654603"
+        ]))
     );
 }
 
@@ -939,7 +944,12 @@ fn test_percent_in_two_sort_terms() {
     let result = dataset5_result("Account.Order.Product.SKU^(%.Price, >%.%.OrderID)");
     assert_eq!(
         result,
-        JValue::from(json!(["0406634348", "040657863", "0406654608", "0406654603"]))
+        JValue::from(json!([
+            "0406634348",
+            "040657863",
+            "0406654608",
+            "0406654603"
+        ]))
     );
 }
 

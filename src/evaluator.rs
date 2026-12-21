@@ -12543,7 +12543,10 @@ mod tests {
         let data = json(serde_json::json!({"items": [&row]}));
         let expected = json(serde_json::json!({"rows": &row, "copy": [&row]}));
         let cases = [
-            ("items{name:$count($)}", json(serde_json::json!({"outer": 1}))),
+            (
+                "items{name:$count($)}",
+                json(serde_json::json!({"outer": 1})),
+            ),
             (r#"{"rows":items#$i, "copy":items}"#, expected),
             ("items^(name)#$i", json(row)),
         ];
@@ -12577,7 +12580,10 @@ mod tests {
     fn assert_no_tuple_wrapper(value: &JValue) {
         match value {
             JValue::Object(obj) => {
-                assert!(!obj.is_tuple(), "tuple wrapper leaked into output: {value:?}");
+                assert!(
+                    !obj.is_tuple(),
+                    "tuple wrapper leaked into output: {value:?}"
+                );
                 for v in obj.values() {
                     assert_no_tuple_wrapper(v);
                 }
