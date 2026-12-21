@@ -12117,6 +12117,16 @@ impl Evaluator {
             // callback application, which is that lambda's (#287).
             PartialTarget::Builtin(name) => {
                 let args = Self::native_partial_args(name, full_args);
+                // jsonata-js's `applyNativeFunction` calls the function
+                // without validating its signature. Only `$zip` gives a
+                // different answer for that here: its signature would wrap
+                // a non-array argument, which `zip` itself counts as empty
+                // (`$zip(?)(null)` is `[]`, not `[[null]]`).
+                if name == "zip" && !self.host_fns.contains_key("zip") {
+                    let out = crate::builtins::builtin_zip(&args, &self.options, self.start_time)?;
+                    self.check_timeout_now()?;
+                    return Ok(out);
+                }
                 self.call_builtin_with_values_in(name, &args, None)
             }
             PartialTarget::Host(HostTarget(f)) => {

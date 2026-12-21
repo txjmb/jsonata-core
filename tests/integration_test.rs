@@ -5844,3 +5844,40 @@ fn test_stages_after_a_tuple_sort_see_the_bindings() {
         assert_eq!(default, expected, "default: {expr}");
     }
 }
+
+// A direct `$zip` call goes through its `<a+>` signature, which wraps a
+// non-array argument, `null` included, in a one-item array; only undefined
+// (or an empty array) zips to nothing. A partial application calls `zip`
+// unvalidated, as jsonata-js does, and there a non-array counts as empty.
+// Expected values from jsonata-js 2.3.3.
+#[test]
+fn test_zip_null_and_non_array_arguments() {
+    let input = json!({"a": null});
+    for (expr, expected) in [
+        ("$zip([1, 2], null)", "[[1,null]]"),
+        ("$zip(null)", "[[null]]"),
+        ("$zip(null, null)", "[[null,null]]"),
+        ("$zip(null, [1, 2], [3])", "[[null,1,3]]"),
+        ("$zip([[1], [2]], null)", "[[[1],null]]"),
+        ("$zip([1, 2], a)", "[[1,null]]"),
+        ("$zip([1, 2], [null, 4])", "[[1,null],[2,4]]"),
+        ("$zip([1, 2], nothing)", "[]"),
+        ("$zip(nothing)", "[]"),
+        ("($f := $zip; $f([1, 2], null))", "[[1,null]]"),
+        ("$zip([1, 2], ?)(null)", "[[1],[2]]"),
+        ("$zip(?, [1, 2])(null)", "[]"),
+        ("$zip(?, [1])([2])", "[[2]]"),
+        ("$zip(?, [1, 2])([null])", "[[null]]"),
+        ("$zip(?)(null)", "[]"),
+        ("$zip(?)([null])", "[[null]]"),
+        ("$zip(?)(1)", "[]"),
+        ("$map([null], function($v){ $zip([1], $v) })", "[[1,null]]"),
+        ("[[1,2]].$zip($, null)", "[[1,null]]"),
+        ("$zip([1, 2], $.a)", "[[1,null]]"),
+        ("($g := $zip; $g([1], null))", "[[1,null]]"),
+    ] {
+        let (tree_walker, default) = eval_both_engines_on(expr, input.clone());
+        assert_eq!(tree_walker, expected, "tree-walker: {expr}");
+        assert_eq!(default, expected, "default: {expr}");
+    }
+}

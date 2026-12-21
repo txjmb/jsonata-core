@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A partial application of `$zip` now returns `[]` for an argument that is
+  not an array, as jsonata-js does: `$zip(?)(null)` and `$zip(?)(1)` are
+  `[]`, not `[[null]]` and `[[1]]`. Direct calls such as
+  `$zip([1, 2], null)` were already correct (`[[1, null]]`).
 - Objects with `@` and `__tuple__` fields now keep their values and cannot
   override path bindings, regardless of key order.
 - `$reduce` now uses the first item when its initial value evaluates to
