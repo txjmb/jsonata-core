@@ -405,8 +405,18 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # The pinned, checksummed release binary saves about two minutes of building.
       - name: Install Tarpaulin
-        run: cargo install cargo-tarpaulin --version 0.39.0 --locked
+        env:
+          VERSION: 0.39.0
+          SHA256: 96be1112b5ed416d325e02039fed6f6d6b6f30ef2e88c2f7863b01dc09a22091
+        run: |
+          archive=cargo-tarpaulin-x86_64-unknown-linux-gnu.tar.gz
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/xd009642/tarpaulin/releases/download/$VERSION/$archive"
+          echo "$SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$HOME/.cargo/bin" cargo-tarpaulin
+          cargo tarpaulin --version
 
       # LLVM avoids ptrace stops that can exhaust the host callback timeout
       # before the first call. The CLI fixtures need the jsonata binary.
@@ -479,7 +489,7 @@ jobs:
           Rust line coverage **$PERCENT%** on ${HEAD_SHA:0:7} · [HTML and XML reports]($run#artifacts)"
           id=$(gh api --paginate "$repo/issues/$PR/comments" --jq '
             .[] | select(.user.login == "github-actions[bot]" and
-              (.body | startswith("<!-- rust-line-coverage -->"))) | .id')
+              (.body | startswith("<!-- rust-line-coverage -->"))) | .id' | sed -n 1p)
           if [[ -n "$id" ]]; then
             gh api --silent -X PATCH "$repo/issues/comments/$id" -f body="$body"
           else
