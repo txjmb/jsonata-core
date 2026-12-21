@@ -8177,56 +8177,7 @@ impl Evaluator {
 
         // Special handling for variable binding (:=)
         if op == BinaryOp::ColonEqual {
-            // Extract variable name from LHS
-            let var_name = match lhs {
-                AstNode::Variable(name) => name.clone(),
-                _ => {
-                    return Err(EvaluatorError::TypeError(
-                        "S0212: The left side of := must be a variable name (start with $)"
-                            .to_string(),
-                    ))
-                }
-            };
-
-            // Check if RHS is a lambda - store it specially
-            if let AstNode::Lambda {
-                params,
-                body,
-                signature,
-                thunk,
-            } = rhs
-            {
-                // Store the lambda AST for later invocation
-                // Capture only the free variables referenced by the lambda body
-                let captured_env = self.capture_environment_for(body, params);
-                let stored_lambda = StoredLambda {
-                    params: params.clone(),
-                    body: (**body).clone(),
-                    compiled_body: CompiledBody::compile(body, params, signature, *thunk),
-                    signature: signature.clone(),
-                    captured_env,
-                    captured_data: Some(data.clone()),
-                    thunk: *thunk,
-                    // Named definition: the closure knows its own name so the
-                    // body's recursive `$f(...)` resolves to THIS closure at
-                    // every invocation, wherever the value has traveled.
-                    self_name: Some(var_name.clone()),
-                    partial: None,
-                    live_token: LiveLambdaToken::new(),
-                    def_scope: self.context.def_scope(),
-                };
-                let lambda_value = JValue::Lambda(Rc::new(stored_lambda));
-                self.context.bind(var_name, lambda_value.clone());
-                return Ok(lambda_value);
-            }
-
-            // Evaluate the RHS. A lambda value carries its own closure, so
-            // aliasing (`$g := $f`) is just binding the value.
-            let value = self.evaluate_internal(rhs, data)?;
-
-            // Bind even if undefined (null) so inner scopes can shadow outer variables
-            self.context.bind(var_name, value.clone());
-            return Ok(value);
+            return self.evaluate_binding(lhs, rhs, data);
         }
 
         // Special handling for logical operators (short-circuit evaluation)
@@ -8660,10 +8611,7 @@ impl Evaluator {
             }
         }
 
-        let mut evaluated_args = Vec::with_capacity(args.len());
-        for arg in args {
-            evaluated_args.push(self.evaluate_internal(arg, data)?);
-        }
+        let mut evaluated_args = self.evaluate_args(args, data)?;
 
         // Everything that needs nothing but its arguments goes to the shared
         // dispatcher, which owns the prologue (context insertion, lazy
@@ -8739,6 +8687,79 @@ impl Evaluator {
         self.call_evaluator_builtin(name, args, evaluated_args, data)
     }
 
+    /// Evaluate a slice of AST argument expressions against `data`.
+    #[inline]
+    fn evaluate_args(
+        &mut self,
+        args: &[AstNode],
+        data: &JValue,
+    ) -> Result<Vec<JValue>, EvaluatorError> {
+        let mut evaluated = Vec::with_capacity(args.len());
+        for arg in args {
+            evaluated.push(self.evaluate_internal(arg, data)?);
+        }
+        Ok(evaluated)
+    }
+
+    /// Evaluate a variable binding (`$var := expr`), storing named lambdas
+    /// with their self-reference intact so recursive calls resolve even after
+    /// the closure leaves its defining scope.
+    fn evaluate_binding(
+        &mut self,
+        lhs: &AstNode,
+        rhs: &AstNode,
+        data: &JValue,
+    ) -> Result<JValue, EvaluatorError> {
+        let var_name = match lhs {
+            AstNode::Variable(name) => name.clone(),
+            _ => {
+                return Err(EvaluatorError::TypeError(
+                    "S0212: The left side of := must be a variable name (start with $)".to_string(),
+                ));
+            }
+        };
+
+        // Check if RHS is a lambda - store it specially
+        if let AstNode::Lambda {
+            params,
+            body,
+            signature,
+            thunk,
+        } = rhs
+        {
+            // Store the lambda AST for later invocation
+            // Capture only the free variables referenced by the lambda body
+            let captured_env = self.capture_environment_for(body, params);
+            let stored_lambda = StoredLambda {
+                params: params.clone(),
+                body: (**body).clone(),
+                compiled_body: CompiledBody::compile(body, params, signature, *thunk),
+                signature: signature.clone(),
+                captured_env,
+                captured_data: Some(data.clone()),
+                thunk: *thunk,
+                // Named definition: the closure knows its own name so the
+                // body's recursive `$f(...)` resolves to THIS closure at
+                // every invocation, wherever the value has traveled.
+                self_name: Some(var_name.clone()),
+                partial: None,
+                live_token: LiveLambdaToken::new(),
+                def_scope: self.context.def_scope(),
+            };
+            let lambda_value = JValue::Lambda(Rc::new(stored_lambda));
+            self.context.bind(var_name, lambda_value.clone());
+            return Ok(lambda_value);
+        }
+
+        // Evaluate the RHS. A lambda value carries its own closure, so
+        // aliasing (`$g := $f`) is just binding the value.
+        let value = self.evaluate_internal(rhs, data)?;
+
+        // Bind even if undefined (null) so inner scopes can shadow outer variables
+        self.context.bind(var_name, value.clone());
+        Ok(value)
+    }
+
     /// The builtins that call back into evaluation, given their source
     /// arguments and their validated values.
     fn call_evaluator_builtin(
@@ -8748,496 +8769,16 @@ impl Evaluator {
         evaluated_args: Vec<JValue>,
         data: &JValue,
     ) -> Result<JValue, EvaluatorError> {
-        use crate::functions;
-
         match name {
-            "replace" => {
-                if evaluated_args.len() < 3 || evaluated_args.len() > 4 {
-                    return Err(EvaluatorError::EvaluationError(
-                        "replace() requires 3 or 4 arguments".to_string(),
-                    ));
-                }
-                if evaluated_args[0].is_null() {
-                    return Ok(JValue::Null);
-                }
-                // Undefined input or pattern gives undefined (jsonata-js 2.3.0
-                // checks the pattern here too, #831).
-                if evaluated_args[0].is_undefined() || evaluated_args[1].is_undefined() {
-                    return Ok(JValue::Undefined);
-                }
-
-                let JValue::String(s) = &evaluated_args[0] else {
-                    return Err(EvaluatorError::TypeError(
-                        "replace() requires string arguments".to_string(),
-                    ));
-                };
-                // jsonata-js checks the pattern before the limit.
-                if matches!(&evaluated_args[1], JValue::String(p) if p.is_empty()) {
-                    return Err(crate::functions::FunctionError::RuntimeError(
-                        "D3010: Pattern cannot be empty".to_string(),
-                    )
-                    .into());
-                }
-                let limit = match_limit(evaluated_args.get(3), REPLACE_NEGATIVE_LIMIT)?;
-                self.replace_matches(s, &evaluated_args[1], &evaluated_args[2], limit, data)
-            }
-            "match" => {
-                // $match(str, pattern [, limit])
-                // Returns array of match objects for regex matches or custom matcher function
-                if evaluated_args.is_empty() || evaluated_args.len() > 3 {
-                    return Err(EvaluatorError::EvaluationError(
-                        "match() requires 1 to 3 arguments".to_string(),
-                    ));
-                }
-                if evaluated_args[0].is_undefined() {
-                    return Ok(JValue::Undefined);
-                }
-
-                let s = match &evaluated_args[0] {
-                    JValue::String(s) => s.clone(),
-                    _ => {
-                        return Err(EvaluatorError::TypeError(
-                            "match() first argument must be a string".to_string(),
-                        ))
-                    }
-                };
-
-                let limit = match_limit(evaluated_args.get(2), MATCH_NEGATIVE_LIMIT)?;
-
-                // Check if second argument is a custom matcher function (lambda)
-                let pattern_value = evaluated_args.get(1);
-                let is_custom_matcher = pattern_value.is_some_and(|val| {
-                    matches!(val, JValue::Lambda { .. } | JValue::Builtin { .. })
-                });
-
-                if is_custom_matcher {
-                    // Custom matcher function support
-                    // Call the matcher with the string, get match objects with {match, start, end, groups, next}
-                    return self.match_with_custom_matcher(&s, &evaluated_args[1], limit, data);
-                }
-
-                // Get regex pattern from second argument
-                let (pattern, flags) = match pattern_value {
-                    Some(val) => crate::functions::string::extract_regex(val).ok_or_else(|| {
-                        EvaluatorError::TypeError(
-                            "match() second argument must be a regex pattern or matcher function"
-                                .to_string(),
-                        )
-                    })?,
-                    None => (".*".to_string(), "".to_string()),
-                };
-
-                // Build regex via the shared flag translation ($split/$replace
-                // use the same helper, so i/m/s behave identically everywhere)
-                let re = crate::functions::string::build_regex(&pattern, &flags)
-                    .map_err(|e| EvaluatorError::EvaluationError(e.to_string()))?;
-                Ok(crate::functions::string::match_regex_with_limits(
-                    &re,
-                    &s,
-                    limit,
-                    self.options.max_sequence_length,
-                )?)
-            }
-            "sift" => {
-                // $sift(object, function) or $sift(function) - filter object by predicate
-                if args.is_empty() || args.len() > 2 {
-                    return Err(EvaluatorError::EvaluationError(
-                        "sift() requires 1 or 2 arguments".to_string(),
-                    ));
-                }
-
-                // Decide from `args` (the source arguments), not from the
-                // evaluated values: signature coercion can substitute the
-                // context for a `-` parameter, which grows the value list
-                // without adding a source argument. Indexing `args` by the
-                // value count then runs off the end.
-                let func_arg = if args.len() == 1 { &args[0] } else { &args[1] };
-
-                // Detect how many parameters the callback expects
-                let param_count = self.get_callback_param_count(func_arg);
-
-                // Helper function to sift a single object
-                let sift_object = |evaluator: &mut Self,
-                                   obj: &IndexMap<String, JValue>,
-                                   func_node: &AstNode,
-                                   context_data: &JValue,
-                                   param_count: usize|
-                 -> Result<JValue, EvaluatorError> {
-                    // Only create the object value if callback uses 3 parameters
-                    let obj_value = if param_count >= 3 {
-                        Some(JValue::object(obj.clone()))
-                    } else {
-                        None
-                    };
-
-                    let mut result = IndexMap::new();
-                    for (key, value) in obj.iter() {
-                        // hofFuncArgs shaping (see hof_object_call_args)
-                        let call_args =
-                            hof_object_call_args(value, key, obj_value.as_ref(), param_count);
-
-                        check_loop_timeout(&evaluator.options, evaluator.start_time)?;
-                        let pred_result =
-                            evaluator.apply_function(func_node, &call_args, context_data)?;
-                        if compiled_boolean(&pred_result)? {
-                            result.insert(key.clone(), value.clone());
-                        }
-                    }
-                    // Return undefined for empty results (will be filtered by function application)
-                    if result.is_empty() {
-                        Ok(JValue::Undefined)
-                    } else {
-                        Ok(JValue::object(result))
-                    }
-                };
-
-                // Handle partial application - if only 1 arg, use current context as object
-                if args.len() == 1 {
-                    // The one-argument form is `$sift(function)`, with the
-                    // object coming from the context via the signature's '-'
-                    // marker. `$sift(obj)` looks identical here but is not that
-                    // form: the object binds to parameter 1 and jsonata-js
-                    // reaches the body with no callback at all, where applying
-                    // `undefined` throws. Discriminate on the value in the
-                    // callback slot, which validation leaves last -- and only
-                    // when something is actually there. An undefined argument
-                    // must still fall through: `$sift(missing.x)` iterates no
-                    // keys and is undefined, not an error.
-                    match evaluated_args.last() {
-                        Some(JValue::Undefined) | None => {}
-                        Some(function) if function.is_function() => {}
-                        Some(_) => return Err(EvaluatorError::TypeError(
-                            "T0410: Argument 2 of function sift does not match function signature"
-                                .to_string(),
-                        )),
-                    }
-                    // $sift(function) - use current context data as object
-                    let data = &normalize_lazy(data)?;
-                    match data {
-                        JValue::Object(o) => sift_object(self, o, &args[0], data, param_count),
-                        JValue::Array(arr) => {
-                            // Map sift over each object in the array
-                            let mut results = Vec::new();
-                            for item in arr.iter() {
-                                let item = &normalize_lazy(item)?;
-                                if let JValue::Object(o) = item {
-                                    let sifted = sift_object(self, o, &args[0], item, param_count)?;
-                                    // sift_object returns undefined for empty results
-                                    if !sifted.is_undefined() {
-                                        results.push(sifted);
-                                    }
-                                }
-                            }
-                            Ok(JValue::array(results))
-                        }
-                        JValue::Null => Ok(JValue::Null),
-                        _ => Ok(JValue::Undefined),
-                    }
-                } else {
-                    // $sift(object, function)
-                    match &evaluated_args[0] {
-                        JValue::Object(o) => sift_object(self, o, &args[1], data, param_count),
-                        // jsonata-js iterates the keys of nothing: undefined.
-                        JValue::Undefined => Ok(JValue::Undefined),
-                        JValue::Null => Ok(JValue::Null),
-                        _ => Err(EvaluatorError::TypeError(
-                            "sift() first argument must be an object".to_string(),
-                        )),
-                    }
-                }
-            }
-
-            "sort" => {
-                if evaluated_args.is_empty() || evaluated_args.len() > 2 {
-                    return Err(EvaluatorError::EvaluationError(
-                        "sort() requires 1 or 2 arguments".to_string(),
-                    ));
-                }
-
-                // Use pre-evaluated first argument (avoid double evaluation)
-                let array_value = &evaluated_args[0];
-
-                // Handle undefined input
-                if array_value.is_null() {
-                    return Ok(JValue::Null);
-                }
-                if array_value.is_undefined() {
-                    return Ok(JValue::Undefined);
-                }
-
-                let mut arr = match array_value {
-                    JValue::Array(arr) => arr.to_vec(),
-                    other => vec![other.clone()],
-                };
-
-                if args.len() == 2 {
-                    // Sort using the comparator from raw args (need unevaluated lambda AST)
-                    // Use merge sort for O(n log n) performance instead of O(n²) bubble sort
-                    self.merge_sort_with_comparator(&mut arr, &args[1], data)?;
-                    Ok(JValue::array(arr))
-                } else {
-                    // Default sort (no comparator)
-                    Ok(functions::array::sort(&arr)?)
-                }
-            }
-
-            "map" => {
-                if args.len() != 2 {
-                    return Err(EvaluatorError::EvaluationError(
-                        "map() requires exactly 2 arguments".to_string(),
-                    ));
-                }
-
-                let array = self.evaluate_internal(&args[0], data)?;
-                let Some(items) = hof_items(&array) else {
-                    return Ok(JValue::Undefined);
-                };
-                if let Some(callback) = self.compiled_callback(&args[1], data, 1..=2) {
-                    return callback.map(items);
-                }
-
-                let param_count = self.get_callback_param_count(&args[1]);
-                let arr_value = (param_count >= 3).then(|| callback_array_arg(&array, items));
-                let mut result = Vec::with_capacity(items.len());
-                for (index, item) in items.iter().enumerate() {
-                    let call_args =
-                        hof_array_call_args(item, index, arr_value.as_ref(), param_count);
-                    check_loop_timeout(&self.options, self.start_time)?;
-                    let mapped = self.apply_function(&args[1], &call_args, data)?;
-                    if !mapped.is_undefined() {
-                        result.push(mapped);
-                    }
-                }
-                hof_result_sequence(result, &self.options)
-            }
-
-            "filter" => {
-                if args.len() != 2 {
-                    return Err(EvaluatorError::EvaluationError(
-                        "filter() requires exactly 2 arguments".to_string(),
-                    ));
-                }
-
-                let array = self.evaluate_internal(&args[0], data)?;
-                let Some(items) = hof_items(&array) else {
-                    return Ok(JValue::Undefined);
-                };
-                if let Some(callback) = self.compiled_callback(&args[1], data, 1..=2) {
-                    return callback.filter(items);
-                }
-
-                let param_count = self.get_callback_param_count(&args[1]);
-                let arr_value = (param_count >= 3).then(|| callback_array_arg(&array, items));
-                let mut result = Vec::with_capacity(items.len() / 2);
-
-                for (index, item) in items.iter().enumerate() {
-                    // hofFuncArgs shaping (see hof_array_call_args)
-                    let call_args =
-                        hof_array_call_args(item, index, arr_value.as_ref(), param_count);
-
-                    check_loop_timeout(&self.options, self.start_time)?;
-                    let predicate_result = self.apply_function(&args[1], &call_args, data)?;
-                    if compiled_boolean(&predicate_result)? {
-                        result.push(item.clone());
-                    }
-                }
-
-                // A tail call returns the raw sequence, even for a scalar
-                // that did not match. Ordinary evaluation unwraps it later.
-                hof_result_sequence(result, &self.options)
-            }
-
-            "reduce" => {
-                if args.len() < 2 || args.len() > 3 {
-                    return Err(EvaluatorError::EvaluationError(
-                        "reduce() requires 2 or 3 arguments".to_string(),
-                    ));
-                }
-
-                let array = self.evaluate_internal(&args[0], data)?;
-                let Some(items) = hof_items(&array) else {
-                    return Ok(JValue::Undefined);
-                };
-
-                // As jsonata-js `foldLeft`: the callback must take at least
-                // two arguments, whatever kind of function it is. A host
-                // function's arity is unknown (MAX) and passes.
-                let param_count = self.get_callback_param_count(&args[1]);
-                if param_count < 2 {
-                    return Err(EvaluatorError::EvaluationError(
-                        "D3050: The second argument of reduce function must be a function with at least two arguments".to_string(),
-                    ));
-                }
-
-                let seed = match args.get(2) {
-                    Some(init) => self.evaluate_internal(init, data)?,
-                    None => JValue::Undefined,
-                };
-                let (mut accumulator, start_idx) = reduce_start(items, seed);
-                if start_idx == items.len() {
-                    return Ok(accumulator);
-                }
-
-                if let Some(callback) = self.compiled_callback(&args[1], data, 2..=2) {
-                    return callback.reduce(&items[start_idx..], accumulator);
-                }
-
-                let arr_value = (param_count >= 4).then(|| callback_array_arg(&array, items));
-                for (actual_idx, item) in items.iter().enumerate().skip(start_idx) {
-                    let call_args = match param_count {
-                        0..=2 => vec![accumulator.clone(), item.clone()],
-                        3 => vec![
-                            accumulator.clone(),
-                            item.clone(),
-                            JValue::Number(actual_idx as f64),
-                        ],
-                        _ => vec![
-                            accumulator.clone(),
-                            item.clone(),
-                            JValue::Number(actual_idx as f64),
-                            arr_value.as_ref().unwrap().clone(),
-                        ],
-                    };
-
-                    check_loop_timeout(&self.options, self.start_time)?;
-                    accumulator = self.apply_function(&args[1], &call_args, data)?;
-                }
-
-                Ok(accumulator)
-            }
-
-            "single" => {
-                if args.is_empty() || args.len() > 2 {
-                    return Err(EvaluatorError::EvaluationError(
-                        "single() requires 1 or 2 arguments".to_string(),
-                    ));
-                }
-
-                // Evaluate the array argument
-                let array = self.evaluate_internal(&args[0], data)?;
-
-                // As in jsonata-js, an undefined input gives undefined, and
-                // any other single value, null included, is a one-item
-                // sequence.
-                let single_holder;
-                let arr: &[JValue] = match &array {
-                    JValue::Array(arr) => arr.as_slice(),
-                    JValue::Undefined => return Ok(JValue::Undefined),
-                    _ => {
-                        single_holder = [array.clone()];
-                        &single_holder[..]
-                    }
-                };
-
-                if args.len() == 1 {
-                    // No predicate - array must have exactly 1 element
-                    match arr.len() {
-                        0 => Err(EvaluatorError::EvaluationError(
-                            "D3139: The $single() function expected exactly 1 matching result.  Instead it matched 0.".to_string(),
-                        )),
-                        1 => Ok(arr[0].clone()),
-                        count => Err(EvaluatorError::EvaluationError(format!(
-                            "D3138: The $single() function expected exactly 1 matching \
-                             result.  Instead it matched more. ({} values)",
-                            count
-                        ))),
-                    }
-                } else {
-                    // With predicate - find exactly 1 matching element.
-                    // Detect how many parameters the callback expects so a
-                    // by-reference builtin (e.g. `$single(arr, $exists)`)
-                    // isn't handed arguments it never declared -- mirrors
-                    // the `$filter`/`$map`/`$each` call sites above.
-                    let param_count = self.get_callback_param_count(&args[1]);
-                    // Only create the array value if callback uses 3 parameters
-                    let arr_value = if param_count >= 3 {
-                        Some(callback_array_arg(&array, arr))
-                    } else {
-                        None
-                    };
-                    let mut matches = Vec::new();
-                    for (index, item) in arr.iter().enumerate() {
-                        // hofFuncArgs shaping (see hof_array_call_args)
-                        let call_args =
-                            hof_array_call_args(item, index, arr_value.as_ref(), param_count);
-                        check_loop_timeout(&self.options, self.start_time)?;
-                        let predicate_result = self.apply_function(&args[1], &call_args, data)?;
-                        if compiled_boolean(&predicate_result)? {
-                            matches.push(item.clone());
-                        }
-                    }
-
-                    match matches.len() {
-                        0 => Err(EvaluatorError::EvaluationError(
-                            "D3139: The $single() function expected exactly 1 matching result.  Instead it matched 0.".to_string(),
-                        )),
-                        1 => Ok(matches.into_iter().next().unwrap()),
-                        count => Err(EvaluatorError::EvaluationError(format!(
-                            "D3138: The $single() function expected exactly 1 matching result.  \
-                             Instead it matched more. ({} values)",
-                            count
-                        ))),
-                    }
-                }
-            }
-
-            "each" => {
-                // $each(object, function) - iterate over object, applying function to each value/key pair
-                // Returns an array of the function results
-                if args.is_empty() || args.len() > 2 {
-                    return Err(EvaluatorError::EvaluationError(
-                        "each() requires 1 or 2 arguments".to_string(),
-                    ));
-                }
-
-                // Determine which argument is the object and which is the function
-                let (obj_value, func_arg) = if args.len() == 1 {
-                    // Single argument: use current data as object
-                    (data.clone(), &args[0])
-                } else {
-                    // Two arguments: first is object, second is function
-                    (self.evaluate_internal(&args[0], data)?, &args[1])
-                };
-
-                // Detect how many parameters the callback expects
-                let param_count = self.get_callback_param_count(func_arg);
-
-                let obj_value = normalize_lazy(&obj_value)?;
-
-                match obj_value {
-                    JValue::Object(obj) => {
-                        let mut result = Vec::new();
-                        for (key, value) in obj.iter() {
-                            // hofFuncArgs shaping (see hof_object_call_args)
-                            let obj_whole = (param_count >= 3).then(|| JValue::Object(obj.clone()));
-                            let call_args =
-                                hof_object_call_args(value, key, obj_whole.as_ref(), param_count);
-
-                            check_loop_timeout(&self.options, self.start_time)?;
-                            let fn_result = self.apply_function(func_arg, &call_args, data)?;
-                            // Skip undefined results only. jsonata-js guards
-                            // this push with `typeof val !== 'undefined'`, so an
-                            // explicit null is a result like any other and
-                            // `$each({"a": null, "b": 1}, fn)` is `[null, 1]`.
-                            if !fn_result.is_undefined() {
-                                result.push(fn_result);
-                            }
-                        }
-                        check_sequence_length(result.len(), &self.options)?;
-                        // jsonata-js pushes each result into a sequence, so the
-                        // sequence rules apply: a single-key object yields the
-                        // result itself and an empty one yields undefined.
-                        hof_result_sequence(result, &self.options)
-                    }
-                    JValue::Null => Ok(JValue::Null),
-                    // jsonata-js: $each returns undefined when its first argument
-                    // is undefined (e.g. a path that resolves to nothing).
-                    JValue::Undefined => Ok(JValue::Undefined),
-                    _ => Err(EvaluatorError::TypeError(
-                        "each() first argument must be an object".to_string(),
-                    )),
-                }
-            }
+            "replace" => self.builtin_replace(&evaluated_args, data),
+            "match" => self.builtin_match(&evaluated_args, data),
+            "sift" => self.builtin_sift(args, &evaluated_args, data),
+            "sort" => self.builtin_sort(args, &evaluated_args, data),
+            "map" => self.builtin_map(args, data),
+            "filter" => self.builtin_filter(args, data),
+            "reduce" => self.builtin_reduce(args, data),
+            "single" => self.builtin_single(args, data),
+            "each" => self.builtin_each(args, data),
             "eval" => self.eval_from_values(&evaluated_args, data),
             "random" => random_number(&evaluated_args),
 
@@ -9247,6 +8788,508 @@ impl Evaluator {
                 "T1006: Attempted to invoke a non-function: ${}",
                 name
             ))),
+        }
+    }
+
+    fn builtin_replace(
+        &mut self,
+        evaluated_args: &[JValue],
+        data: &JValue,
+    ) -> Result<JValue, EvaluatorError> {
+        if evaluated_args.len() < 3 || evaluated_args.len() > 4 {
+            return Err(EvaluatorError::EvaluationError(
+                "replace() requires 3 or 4 arguments".to_string(),
+            ));
+        }
+        if evaluated_args[0].is_null() {
+            return Ok(JValue::Null);
+        }
+        // Undefined input or pattern gives undefined (jsonata-js 2.3.0
+        // checks the pattern here too, #831).
+        if evaluated_args[0].is_undefined() || evaluated_args[1].is_undefined() {
+            return Ok(JValue::Undefined);
+        }
+
+        let JValue::String(s) = &evaluated_args[0] else {
+            return Err(EvaluatorError::TypeError(
+                "replace() requires string arguments".to_string(),
+            ));
+        };
+        // jsonata-js checks the pattern before the limit.
+        if matches!(&evaluated_args[1], JValue::String(p) if p.is_empty()) {
+            return Err(crate::functions::FunctionError::RuntimeError(
+                "D3010: Pattern cannot be empty".to_string(),
+            )
+            .into());
+        }
+        let limit = match_limit(evaluated_args.get(3), REPLACE_NEGATIVE_LIMIT)?;
+        self.replace_matches(s, &evaluated_args[1], &evaluated_args[2], limit, data)
+    }
+
+    fn builtin_match(
+        &mut self,
+        evaluated_args: &[JValue],
+        data: &JValue,
+    ) -> Result<JValue, EvaluatorError> {
+        // $match(str, pattern [, limit])
+        // Returns array of match objects for regex matches or custom matcher function
+        if evaluated_args.is_empty() || evaluated_args.len() > 3 {
+            return Err(EvaluatorError::EvaluationError(
+                "match() requires 1 to 3 arguments".to_string(),
+            ));
+        }
+        if evaluated_args[0].is_undefined() {
+            return Ok(JValue::Undefined);
+        }
+
+        let s = match &evaluated_args[0] {
+            JValue::String(s) => s.clone(),
+            _ => {
+                return Err(EvaluatorError::TypeError(
+                    "match() first argument must be a string".to_string(),
+                ));
+            }
+        };
+
+        let limit = match_limit(evaluated_args.get(2), MATCH_NEGATIVE_LIMIT)?;
+
+        // Check if second argument is a custom matcher function (lambda)
+        let pattern_value = evaluated_args.get(1);
+        let is_custom_matcher = pattern_value
+            .is_some_and(|val| matches!(val, JValue::Lambda { .. } | JValue::Builtin { .. }));
+
+        if is_custom_matcher {
+            // Custom matcher function support
+            // Call the matcher with the string, get match objects with {match, start, end, groups, next}
+            return self.match_with_custom_matcher(&s, &evaluated_args[1], limit, data);
+        }
+
+        // Get regex pattern from second argument
+        let (pattern, flags) = match pattern_value {
+            Some(val) => crate::functions::string::extract_regex(val).ok_or_else(|| {
+                EvaluatorError::TypeError(
+                    "match() second argument must be a regex pattern or matcher function"
+                        .to_string(),
+                )
+            })?,
+            None => (".*".to_string(), "".to_string()),
+        };
+
+        // Build regex via the shared flag translation ($split/$replace
+        // use the same helper, so i/m/s behave identically everywhere)
+        let re = crate::functions::string::build_regex(&pattern, &flags)
+            .map_err(|e| EvaluatorError::EvaluationError(e.to_string()))?;
+        Ok(crate::functions::string::match_regex_with_limits(
+            &re,
+            &s,
+            limit,
+            self.options.max_sequence_length,
+        )?)
+    }
+
+    fn sift_object(
+        &mut self,
+        obj: &Rc<JMap>,
+        func_node: &AstNode,
+        context_data: &JValue,
+        param_count: usize,
+    ) -> Result<JValue, EvaluatorError> {
+        // Only construct the third argument handle if callback uses 3 parameters
+        let obj_value = (param_count >= 3).then(|| JValue::Object(Rc::clone(obj)));
+
+        let mut result = IndexMap::new();
+        for (key, value) in obj.iter() {
+            // hofFuncArgs shaping (see hof_object_call_args)
+            let call_args = hof_object_call_args(value, key, obj_value.as_ref(), param_count);
+
+            check_loop_timeout(&self.options, self.start_time)?;
+            let pred_result = self.apply_function(func_node, &call_args, context_data)?;
+            if compiled_boolean(&pred_result)? {
+                result.insert(key.clone(), value.clone());
+            }
+        }
+        // Return undefined for empty results (will be filtered by function application)
+        if result.is_empty() {
+            Ok(JValue::Undefined)
+        } else {
+            Ok(JValue::object(result))
+        }
+    }
+
+    fn builtin_sift(
+        &mut self,
+        args: &[AstNode],
+        evaluated_args: &[JValue],
+        data: &JValue,
+    ) -> Result<JValue, EvaluatorError> {
+        // $sift(object, function) or $sift(function) - filter object by predicate
+        if args.is_empty() || args.len() > 2 {
+            return Err(EvaluatorError::EvaluationError(
+                "sift() requires 1 or 2 arguments".to_string(),
+            ));
+        }
+
+        // Decide from `args` (the source arguments), not from the
+        // evaluated values: signature coercion can substitute the
+        // context for a `-` parameter, which grows the value list
+        // without adding a source argument. Indexing `args` by the
+        // value count then runs off the end.
+        let func_arg = if args.len() == 1 { &args[0] } else { &args[1] };
+
+        // Detect how many parameters the callback expects
+        let param_count = self.get_callback_param_count(func_arg);
+
+        // Handle partial application - if only 1 arg, use current context as object
+        if args.len() == 1 {
+            // The one-argument form is `$sift(function)`, with the
+            // object coming from the context via the signature's '-'
+            // marker. `$sift(obj)` looks identical here but is not that
+            // form: the object binds to parameter 1 and jsonata-js
+            // reaches the body with no callback at all, where applying
+            // `undefined` throws. Discriminate on the value in the
+            // callback slot, which validation leaves last -- and only
+            // when something is actually there. An undefined argument
+            // must still fall through: `$sift(missing.x)` iterates no
+            // keys and is undefined, not an error.
+            match evaluated_args.last() {
+                Some(JValue::Undefined) | None => {}
+                Some(function) if function.is_function() => {}
+                Some(_) => {
+                    return Err(EvaluatorError::TypeError(
+                        "T0410: Argument 2 of function sift does not match function signature"
+                            .to_string(),
+                    ));
+                }
+            }
+            // $sift(function) - use current context data as object
+            let data = &normalize_lazy(data)?;
+            match data {
+                JValue::Object(o) => self.sift_object(o, &args[0], data, param_count),
+                JValue::Array(arr) => {
+                    // Map sift over each object in the array
+                    let mut results = Vec::new();
+                    for item in arr.iter() {
+                        let item = &normalize_lazy(item)?;
+                        if let JValue::Object(o) = item {
+                            let sifted = self.sift_object(o, &args[0], item, param_count)?;
+                            // sift_object returns undefined for empty results
+                            if !sifted.is_undefined() {
+                                results.push(sifted);
+                            }
+                        }
+                    }
+                    Ok(JValue::array(results))
+                }
+                JValue::Null => Ok(JValue::Null),
+                _ => Ok(JValue::Undefined),
+            }
+        } else {
+            // $sift(object, function)
+            match &evaluated_args[0] {
+                JValue::Object(o) => self.sift_object(o, &args[1], data, param_count),
+                // jsonata-js iterates the keys of nothing: undefined.
+                JValue::Undefined => Ok(JValue::Undefined),
+                JValue::Null => Ok(JValue::Null),
+                _ => Err(EvaluatorError::TypeError(
+                    "sift() first argument must be an object".to_string(),
+                )),
+            }
+        }
+    }
+
+    fn builtin_sort(
+        &mut self,
+        args: &[AstNode],
+        evaluated_args: &[JValue],
+        data: &JValue,
+    ) -> Result<JValue, EvaluatorError> {
+        if evaluated_args.is_empty() || evaluated_args.len() > 2 {
+            return Err(EvaluatorError::EvaluationError(
+                "sort() requires 1 or 2 arguments".to_string(),
+            ));
+        }
+
+        // Use pre-evaluated first argument (avoid double evaluation)
+        let array_value = &evaluated_args[0];
+
+        // Handle undefined input
+        if array_value.is_null() {
+            return Ok(JValue::Null);
+        }
+        if array_value.is_undefined() {
+            return Ok(JValue::Undefined);
+        }
+
+        let mut arr = match array_value {
+            JValue::Array(arr) => arr.to_vec(),
+            other => vec![other.clone()],
+        };
+
+        if args.len() == 2 {
+            // Sort using the comparator from raw args (need unevaluated lambda AST)
+            // Use merge sort for O(n log n) performance instead of O(n²) bubble sort
+            self.merge_sort_with_comparator(&mut arr, &args[1], data)?;
+            Ok(JValue::array(arr))
+        } else {
+            // Default sort (no comparator)
+            Ok(crate::functions::array::sort(&arr)?)
+        }
+    }
+
+    fn builtin_map(&mut self, args: &[AstNode], data: &JValue) -> Result<JValue, EvaluatorError> {
+        if args.len() != 2 {
+            return Err(EvaluatorError::EvaluationError(
+                "map() requires exactly 2 arguments".to_string(),
+            ));
+        }
+
+        let array = self.evaluate_internal(&args[0], data)?;
+        let Some(items) = hof_items(&array) else {
+            return Ok(JValue::Undefined);
+        };
+        if let Some(callback) = self.compiled_callback(&args[1], data, 1..=2) {
+            return callback.map(items);
+        }
+
+        let param_count = self.get_callback_param_count(&args[1]);
+        let arr_value = (param_count >= 3).then(|| callback_array_arg(&array, items));
+        let mut result = Vec::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            let call_args = hof_array_call_args(item, index, arr_value.as_ref(), param_count);
+            check_loop_timeout(&self.options, self.start_time)?;
+            let mapped = self.apply_function(&args[1], &call_args, data)?;
+            if !mapped.is_undefined() {
+                result.push(mapped);
+            }
+        }
+        hof_result_sequence(result, &self.options)
+    }
+
+    fn builtin_filter(
+        &mut self,
+        args: &[AstNode],
+        data: &JValue,
+    ) -> Result<JValue, EvaluatorError> {
+        if args.len() != 2 {
+            return Err(EvaluatorError::EvaluationError(
+                "filter() requires exactly 2 arguments".to_string(),
+            ));
+        }
+
+        let array = self.evaluate_internal(&args[0], data)?;
+        let Some(items) = hof_items(&array) else {
+            return Ok(JValue::Undefined);
+        };
+        if let Some(callback) = self.compiled_callback(&args[1], data, 1..=2) {
+            return callback.filter(items);
+        }
+
+        let param_count = self.get_callback_param_count(&args[1]);
+        let arr_value = (param_count >= 3).then(|| callback_array_arg(&array, items));
+        let mut result = Vec::with_capacity(items.len() / 2);
+
+        for (index, item) in items.iter().enumerate() {
+            // hofFuncArgs shaping (see hof_array_call_args)
+            let call_args = hof_array_call_args(item, index, arr_value.as_ref(), param_count);
+
+            check_loop_timeout(&self.options, self.start_time)?;
+            let predicate_result = self.apply_function(&args[1], &call_args, data)?;
+            if compiled_boolean(&predicate_result)? {
+                result.push(item.clone());
+            }
+        }
+
+        // A tail call returns the raw sequence, even for a scalar
+        // that did not match. Ordinary evaluation unwraps it later.
+        hof_result_sequence(result, &self.options)
+    }
+
+    fn builtin_reduce(
+        &mut self,
+        args: &[AstNode],
+        data: &JValue,
+    ) -> Result<JValue, EvaluatorError> {
+        if args.len() < 2 || args.len() > 3 {
+            return Err(EvaluatorError::EvaluationError(
+                "reduce() requires 2 or 3 arguments".to_string(),
+            ));
+        }
+
+        let array = self.evaluate_internal(&args[0], data)?;
+        let Some(items) = hof_items(&array) else {
+            return Ok(JValue::Undefined);
+        };
+
+        // As jsonata-js `foldLeft`: the callback must take at least
+        // two arguments, whatever kind of function it is. A host
+        // function's arity is unknown (MAX) and passes.
+        let param_count = self.get_callback_param_count(&args[1]);
+        if param_count < 2 {
+            return Err(EvaluatorError::EvaluationError(
+                "D3050: The second argument of reduce function must be a function with at least two arguments".to_string(),
+            ));
+        }
+
+        let seed = match args.get(2) {
+            Some(init) => self.evaluate_internal(init, data)?,
+            None => JValue::Undefined,
+        };
+        let (mut accumulator, start_idx) = reduce_start(items, seed);
+        if start_idx == items.len() {
+            return Ok(accumulator);
+        }
+
+        if let Some(callback) = self.compiled_callback(&args[1], data, 2..=2) {
+            return callback.reduce(&items[start_idx..], accumulator);
+        }
+
+        let arr_value = (param_count >= 4).then(|| callback_array_arg(&array, items));
+        for (actual_idx, item) in items.iter().enumerate().skip(start_idx) {
+            let call_args = match param_count {
+                0..=2 => vec![accumulator.clone(), item.clone()],
+                3 => vec![
+                    accumulator.clone(),
+                    item.clone(),
+                    JValue::Number(actual_idx as f64),
+                ],
+                _ => vec![
+                    accumulator.clone(),
+                    item.clone(),
+                    JValue::Number(actual_idx as f64),
+                    arr_value.as_ref().unwrap().clone(),
+                ],
+            };
+
+            check_loop_timeout(&self.options, self.start_time)?;
+            accumulator = self.apply_function(&args[1], &call_args, data)?;
+        }
+
+        Ok(accumulator)
+    }
+
+    fn single_count_error(count: usize) -> EvaluatorError {
+        if count == 0 {
+            EvaluatorError::EvaluationError(
+                "D3139: The $single() function expected exactly 1 matching result.  Instead it matched 0.".to_string(),
+            )
+        } else {
+            EvaluatorError::EvaluationError(format!(
+                "D3138: The $single() function expected exactly 1 matching result.  \
+                 Instead it matched more. ({} values)",
+                count
+            ))
+        }
+    }
+
+    fn builtin_single(
+        &mut self,
+        args: &[AstNode],
+        data: &JValue,
+    ) -> Result<JValue, EvaluatorError> {
+        if args.is_empty() || args.len() > 2 {
+            return Err(EvaluatorError::EvaluationError(
+                "single() requires 1 or 2 arguments".to_string(),
+            ));
+        }
+
+        // Evaluate the array argument
+        let array = self.evaluate_internal(&args[0], data)?;
+
+        // As in jsonata-js, an undefined input gives undefined, and
+        // any other single value, null included, is a one-item
+        // sequence.
+        let Some(arr) = hof_items(&array) else {
+            return Ok(JValue::Undefined);
+        };
+
+        if args.len() == 1 {
+            // No predicate - array must have exactly 1 element
+            return match arr {
+                [only] => Ok(only.clone()),
+                _ => Err(Self::single_count_error(arr.len())),
+            };
+        }
+
+        // With predicate - find exactly 1 matching element.
+        // Detect how many parameters the callback expects so a
+        // by-reference builtin (e.g. `$single(arr, $exists)`)
+        // isn't handed arguments it never declared -- mirrors
+        // the `$filter`/`$map`/`$each` call sites above.
+        let param_count = self.get_callback_param_count(&args[1]);
+        // Only create the array value if callback uses 3 parameters
+        let arr_value = (param_count >= 3).then(|| callback_array_arg(&array, arr));
+        let mut matches = Vec::new();
+        for (index, item) in arr.iter().enumerate() {
+            // hofFuncArgs shaping (see hof_array_call_args)
+            let call_args = hof_array_call_args(item, index, arr_value.as_ref(), param_count);
+            check_loop_timeout(&self.options, self.start_time)?;
+            let predicate_result = self.apply_function(&args[1], &call_args, data)?;
+            if compiled_boolean(&predicate_result)? {
+                matches.push(item.clone());
+            }
+        }
+
+        if matches.len() == 1 {
+            Ok(matches.into_iter().next().unwrap())
+        } else {
+            Err(Self::single_count_error(matches.len()))
+        }
+    }
+
+    fn builtin_each(&mut self, args: &[AstNode], data: &JValue) -> Result<JValue, EvaluatorError> {
+        // $each(object, function) - iterate over object, applying function to each value/key pair
+        // Returns an array of the function results
+        if args.is_empty() || args.len() > 2 {
+            return Err(EvaluatorError::EvaluationError(
+                "each() requires 1 or 2 arguments".to_string(),
+            ));
+        }
+
+        // Determine which argument is the object and which is the function
+        let (obj_value, func_arg) = if args.len() == 1 {
+            // Single argument: use current data as object
+            (data.clone(), &args[0])
+        } else {
+            // Two arguments: first is object, second is function
+            (self.evaluate_internal(&args[0], data)?, &args[1])
+        };
+
+        // Detect how many parameters the callback expects
+        let param_count = self.get_callback_param_count(func_arg);
+
+        let obj_value = normalize_lazy(&obj_value)?;
+
+        match obj_value {
+            JValue::Object(obj) => {
+                let obj_whole = (param_count >= 3).then(|| JValue::Object(Rc::clone(&obj)));
+                let mut result = Vec::with_capacity(obj.len());
+                for (key, value) in obj.iter() {
+                    // hofFuncArgs shaping (see hof_object_call_args)
+                    let call_args =
+                        hof_object_call_args(value, key, obj_whole.as_ref(), param_count);
+
+                    check_loop_timeout(&self.options, self.start_time)?;
+                    let fn_result = self.apply_function(func_arg, &call_args, data)?;
+                    // Skip undefined results only. jsonata-js guards
+                    // this push with `typeof val !== 'undefined'`, so an
+                    // explicit null is a result like any other and
+                    // `$each({"a": null, "b": 1}, fn)` is `[null, 1]`.
+                    if !fn_result.is_undefined() {
+                        result.push(fn_result);
+                    }
+                }
+                // jsonata-js pushes each result into a sequence, so the
+                // sequence rules apply: a single-key object yields the
+                // result itself and an empty one yields undefined.
+                hof_result_sequence(result, &self.options)
+            }
+            JValue::Null => Ok(JValue::Null),
+            // jsonata-js: $each returns undefined when its first argument
+            // is undefined (e.g. a path that resolves to nothing).
+            JValue::Undefined => Ok(JValue::Undefined),
+            _ => Err(EvaluatorError::TypeError(
+                "each() first argument must be an object".to_string(),
+            )),
         }
     }
 
@@ -9898,9 +9941,7 @@ impl Evaluator {
                 else_branch,
             } => {
                 let cond_value = self.evaluate_internal(condition, data)?;
-                let is_truthy = compiled_boolean(&cond_value)?;
-
-                if is_truthy {
+                if compiled_boolean(&cond_value)? {
                     self.evaluate_for_tco(then_branch, data)
                 } else if let Some(else_expr) = else_branch {
                     self.evaluate_for_tco(else_expr, data)
@@ -9913,289 +9954,235 @@ impl Evaluator {
 
             // Block: evaluate all but last normally, last for TCO
             AstNode::Block(exprs) => {
-                if exprs.is_empty() {
+                let Some((last, init)) = exprs.split_last() else {
                     return Ok(LambdaResult::JValue(JValue::Undefined));
+                };
+                for expr in init {
+                    self.evaluate_internal(expr, data)?;
                 }
-
-                // Evaluate all expressions except the last
-                let mut result = JValue::Null;
-                for (i, expr) in exprs.iter().enumerate() {
-                    if i == exprs.len() - 1 {
-                        // Last expression - evaluate for TCO
-                        return self.evaluate_for_tco(expr, data);
-                    } else {
-                        result = self.evaluate_internal(expr, data)?;
-                    }
-                }
-                Ok(LambdaResult::JValue(result))
+                self.evaluate_for_tco(last, data)
             }
 
-            // Variable binding: evaluate value, bind, then evaluate result for TCO if present
+            // Variable binding: share the binding implementation with binary `:=`
             AstNode::Binary {
                 op: BinaryOp::ColonEqual,
                 lhs,
                 rhs,
-            } => {
-                // This is var := value; get the variable name
-                let var_name = match lhs.as_ref() {
-                    AstNode::Variable(name) => name.clone(),
-                    _ => {
-                        // Not a simple variable binding, evaluate normally
-                        let result = self.evaluate_internal(node, data)?;
-                        return Ok(LambdaResult::JValue(result));
-                    }
-                };
-
-                // Check if RHS is a lambda - store it specially
-                if let AstNode::Lambda {
-                    params,
-                    body,
-                    signature,
-                    thunk,
-                } = rhs.as_ref()
-                {
-                    let captured_env = self.capture_environment_for(body, params);
-                    let stored_lambda = StoredLambda {
-                        params: params.clone(),
-                        body: (**body).clone(),
-                        compiled_body: CompiledBody::compile(body, params, signature, *thunk),
-                        signature: signature.clone(),
-                        captured_env,
-                        captured_data: Some(data.clone()),
-                        thunk: *thunk,
-                        self_name: Some(var_name.clone()),
-                        partial: None,
-                        live_token: LiveLambdaToken::new(),
-                        def_scope: self.context.def_scope(),
-                    };
-                    let lambda_value = JValue::Lambda(Rc::new(stored_lambda));
-                    self.context.bind(var_name, lambda_value.clone());
-                    return Ok(LambdaResult::JValue(lambda_value));
-                }
-
-                // Evaluate the RHS
-                let value = self.evaluate_internal(rhs, data)?;
-                self.context.bind(var_name, value.clone());
-                Ok(LambdaResult::JValue(value))
-            }
+            } => self
+                .evaluate_binding(lhs, rhs, data)
+                .map(LambdaResult::JValue),
 
             // Function call - this is where TCO happens
             AstNode::Function { name, args, .. } => {
-                // A `?` argument makes a partial application, not a call: the
-                // non-TCO path builds it.
-                let has_placeholder = args.iter().any(|a| matches!(a, AstNode::Placeholder));
-                // A call to a lambda value (user function), or `$eval` as a
-                // tail call: jsonata-js makes that a thunk too, which its
-                // trampoline applies in the environment it was entered from,
-                // so it reads and binds there, not in this body's scope.
-                let (tail_lambda, tail_eval) = if has_placeholder {
-                    (None, false)
-                } else {
-                    match self.context.lookup(name) {
-                        Some(value @ JValue::Lambda(_)) => (tail_call_target(value), false),
-                        Some(JValue::Builtin { name: b }) => (None, &**b == "eval"),
-                        None => (None, name == "eval"),
-                        Some(_) => (None, false),
-                    }
-                };
-                if let Some((stored_lambda, null_input)) = tail_lambda {
-                    let mut evaluated_args = Vec::with_capacity(args.len());
-                    for arg in args {
-                        evaluated_args.push(self.evaluate_internal(arg, data)?);
-                    }
-                    if Self::composition_parts(&stored_lambda).is_some() {
-                        return self.with_checkpoint(|ev| {
-                            ev.tail_call_composition(stored_lambda, evaluated_args, data)
-                        });
-                    }
-                    return Ok(LambdaResult::TailCall {
-                        lambda: stored_lambda,
-                        null_input,
-                        args: evaluated_args,
-                        data: data.clone(),
-                    });
-                }
-                // A builtin given a function with tail calls, as a tail call:
-                // jsonata-js passes it the function unwrapped, and applies it
-                // in the trampoline's environment, so that function's own
-                // chain of tail calls begins there. Not `$sort`: jsonata-js
-                // 2.2.2 fails such a call with "comp is not a function", so
-                // there is no chain to match, and the usual path keeps the
-                // fast path for an inline comparator.
-                if matches!(
-                    name.as_str(),
-                    "map" | "filter" | "reduce" | "single" | "sift" | "each" | "match" | "replace"
-                ) && !has_placeholder
-                    && self.context.lookup(name).is_none()
-                    && self.builtin_unshadowed(name, None)
-                    && self.has_thunk_function_arg(args)
-                {
-                    let mut evaluated_args = Vec::with_capacity(args.len());
-                    for arg in args {
-                        evaluated_args.push(self.evaluate_internal(arg, data)?);
-                    }
-                    // It applies them over the frame of its value arguments.
-                    let height = self.context.scope_stack.len() + 1;
-                    let outer = self
-                        .context
-                        .callback_base
-                        .replace((self.context.tail_base, height));
-                    let input = self.tail_input(data);
-                    let result = self.with_checkpoint(|ev| {
-                        ev.as_raw_hof(args, &evaluated_args, |ev| {
-                            ev.call_builtin_with_values(name, &evaluated_args, &input)
-                        })
-                    });
-                    self.context.callback_base = outer;
-                    return Ok(LambdaResult::JValue(result?));
-                }
-                if tail_eval && self.builtin_unshadowed("eval", None) {
-                    let mut evaluated_args = Vec::with_capacity(args.len());
-                    for arg in args {
-                        evaluated_args.push(self.evaluate_internal(arg, data)?);
-                    }
-                    let at = self.context.tail_base;
-                    let input = self.tail_input(data);
-                    let result = self.eval_from_values_at(&evaluated_args, &input, Some(at))?;
-                    return Ok(LambdaResult::JValue(result));
-                }
-                // A builtin that would read the context (its signature's `-`
-                // parameter left without an argument) reads the trampoline's
-                // input, not this body's, as jsonata-js's `applyInner` passes
-                // `apply`'s input to `validateArguments` and as `this.input`.
-                if !has_placeholder
-                    && self.tail_apply_input.is_some()
-                    && self.context.lookup(name).is_none()
-                    && self.builtin_unshadowed(name, None)
-                    && crate::builtins::builtin_may_read_context(name, args.len())
-                {
-                    let mut evaluated_args = Vec::with_capacity(args.len());
-                    for arg in args {
-                        evaluated_args.push(self.evaluate_internal(arg, data)?);
-                    }
-                    let input = self.tail_input(data);
-                    let result = self.with_checkpoint(|ev| {
-                        ev.as_raw_hof(args, &evaluated_args, |ev| {
-                            ev.call_builtin_with_values(name, &evaluated_args, &input)
-                        })
-                    })?;
-                    return Ok(LambdaResult::JValue(result));
-                }
-                // Not a thunk lambda: a builtin (or a function without tail
-                // calls). jsonata-js runs it from its trampoline with
-                // `applyInner`, whose result is never passed through
-                // `evaluate`'s generic unwrap, so the function returns the
-                // builtin's raw result: `$keys({})` is an empty sequence, not
-                // undefined, and `$map([1,2], function(){ $keys({}) })` is
-                // `[[], []]` (#250). A direct call `$f()` still unwraps it,
-                // as its own call node does.
-                // A builtin applies the functions it is given raw here (see
-                // `ApplyMode::Raw`).
-                let result = if !has_placeholder
-                    && is_hof_builtin(name)
-                    && self.context.lookup(name).is_none()
-                    && self.builtin_unshadowed(name, None)
-                {
-                    self.as_raw_hof(args, &[], |ev| ev.evaluate_unwrapped_later(node, data))?
-                } else {
-                    // The trampoline evaluates a tail call's arguments, so a
-                    // function among them is not wrapped (#254).
-                    self.tail_call_args = true;
-                    let result = self.evaluate_unwrapped_later(node, data);
-                    self.tail_call_args = false;
-                    result?
-                };
-                Ok(LambdaResult::JValue(result))
+                self.evaluate_function_for_tco(node, name, args, data)
             }
 
-            // Call node (calling a lambda value)
+            // Call node (calling a lambda or builtin value)
             AstNode::Call { procedure, args } => {
-                // A `?` argument makes a partial application, not a call: the
-                // non-TCO path builds it.
-                if args.iter().any(|a| matches!(a, AstNode::Placeholder)) {
-                    let result = self.evaluate_internal(node, data)?;
-                    return Ok(LambdaResult::JValue(result));
-                }
-                // Evaluate the procedure to get the callable
-                let callable = self.evaluate_internal(procedure, data)?;
-
-                // Check if it's a lambda with TCO
-                if let Some((stored_lambda, null_input)) = tail_call_target(&callable) {
-                    let mut evaluated_args = Vec::with_capacity(args.len());
-                    for arg in args {
-                        evaluated_args.push(self.evaluate_internal(arg, data)?);
-                    }
-                    if Self::composition_parts(&stored_lambda).is_some() {
-                        return self.with_checkpoint(|ev| {
-                            ev.tail_call_composition(stored_lambda, evaluated_args, data)
-                        });
-                    }
-                    return Ok(LambdaResult::TailCall {
-                        lambda: stored_lambda,
-                        null_input,
-                        args: evaluated_args,
-                        data: data.clone(),
-                    });
-                }
-                // `($eval)(...)` as a tail call, as `$eval(...)` above.
-                if matches!(&callable, JValue::Builtin { name } if &**name == "eval")
-                    && self.builtin_unshadowed("eval", None)
-                {
-                    let mut evaluated_args = Vec::with_capacity(args.len());
-                    for arg in args {
-                        evaluated_args.push(self.evaluate_internal(arg, data)?);
-                    }
-                    let at = self.context.tail_base;
-                    let input = self.tail_input(data);
-                    let result = self.eval_from_values_at(&evaluated_args, &input, Some(at))?;
-                    return Ok(LambdaResult::JValue(result));
-                }
-                // Not a thunk - apply the value already evaluated, so the
-                // callee is not evaluated a second time. A builtin runs with
-                // the trampoline's input, as above. This is the one way out of
-                // the trampoline body into a call that does not pass through
-                // `evaluate_internal`: a partial application (`$f($n-1, ?)()`)
-                // or a builtin value (`($map)(xs, $f)`) applied here can call
-                // straight back into a thunk lambda's trampoline. Without the
-                // checkpoint that recursion grew the native stack with no depth
-                // or stack guard and crashed the process at about 2,000 levels
-                // (#255).
-                let result = self.with_checkpoint(|ev| {
-                    if matches!(callable, JValue::Builtin { .. }) {
-                        let input = ev.tail_input(data);
-                        if args.iter().any(|a| matches!(a, AstNode::Placeholder)) {
-                            ev.apply_call_value(callable, procedure, args, data)
-                        } else {
-                            let mut evaluated_args = Vec::with_capacity(args.len());
-                            for arg in args {
-                                evaluated_args.push(ev.evaluate_internal(arg, data)?);
-                            }
-                            ev.call_function_value(&callable, &evaluated_args, &input)
-                        }
-                    } else {
-                        // Not wrapped, as above (#254).
-                        ev.tail_call_args = true;
-                        let result = ev.apply_call_value(callable, procedure, args, data);
-                        ev.tail_call_args = false;
-                        result
-                    }
-                })?;
-                Ok(LambdaResult::JValue(result))
-            }
-
-            // Variable reference that might be a function call
-            // This handles cases like $f($x) where $f is referenced by name
-            AstNode::Variable(_) => {
-                let result = self.evaluate_internal(node, data)?;
-                Ok(LambdaResult::JValue(result))
+                self.evaluate_call_for_tco(node, procedure, args, data)
             }
 
             // Any other expression - evaluate normally
-            _ => {
-                let result = self.evaluate_internal(node, data)?;
-                Ok(LambdaResult::JValue(result))
-            }
+            _ => self.evaluate_internal(node, data).map(LambdaResult::JValue),
         }
+    }
+
+    /// Evaluate arguments and return a trampoline tail call (or composition
+    /// tail step) for a thunk lambda target.
+    fn tail_call_lambda(
+        &mut self,
+        stored_lambda: Rc<StoredLambda>,
+        null_input: bool,
+        args: &[AstNode],
+        data: &JValue,
+    ) -> Result<LambdaResult, EvaluatorError> {
+        let evaluated_args = self.evaluate_args(args, data)?;
+        if Self::composition_parts(&stored_lambda).is_some() {
+            return self.with_checkpoint(|ev| {
+                ev.tail_call_composition(stored_lambda, evaluated_args, data)
+            });
+        }
+        Ok(LambdaResult::TailCall {
+            lambda: stored_lambda,
+            null_input,
+            args: evaluated_args,
+            data: data.clone(),
+        })
+    }
+
+    /// Evaluate `$eval(...)` in tail position against the trampoline's frame
+    /// and input, matching jsonata-js's thunk trampoline.
+    fn tail_call_eval(
+        &mut self,
+        args: &[AstNode],
+        data: &JValue,
+    ) -> Result<LambdaResult, EvaluatorError> {
+        let evaluated_args = self.evaluate_args(args, data)?;
+        let at = self.context.tail_base;
+        let input = self.tail_input(data);
+        let result = self.eval_from_values_at(&evaluated_args, &input, Some(at))?;
+        Ok(LambdaResult::JValue(result))
+    }
+
+    /// Evaluate a builtin in tail position with raw HOF argument handling and
+    /// the trampoline's input under a stack/depth checkpoint.
+    fn call_builtin_in_tail(
+        &mut self,
+        name: &str,
+        args: &[AstNode],
+        data: &JValue,
+    ) -> Result<JValue, EvaluatorError> {
+        let evaluated_args = self.evaluate_args(args, data)?;
+        let input = self.tail_input(data);
+        self.with_checkpoint(|ev| {
+            ev.as_raw_hof(args, &evaluated_args, |ev| {
+                ev.call_builtin_with_values(name, &evaluated_args, &input)
+            })
+        })
+    }
+
+    fn evaluate_function_for_tco(
+        &mut self,
+        node: &AstNode,
+        name: &str,
+        args: &[AstNode],
+        data: &JValue,
+    ) -> Result<LambdaResult, EvaluatorError> {
+        // A `?` argument makes a partial application, not a call: the
+        // non-TCO path builds it.
+        let has_placeholder = args.iter().any(|a| matches!(a, AstNode::Placeholder));
+        // A call to a lambda value (user function), or `$eval` as a
+        // tail call: jsonata-js makes that a thunk too, which its
+        // trampoline applies in the environment it was entered from,
+        // so it reads and binds there, not in this body's scope.
+        let (tail_lambda, tail_eval, is_unbound) = if has_placeholder {
+            (None, false, false)
+        } else {
+            match self.context.lookup(name) {
+                Some(value @ JValue::Lambda(_)) => (tail_call_target(value), false, false),
+                Some(JValue::Builtin { name: b }) => (None, &**b == "eval", false),
+                None => (None, name == "eval", true),
+                Some(_) => (None, false, false),
+            }
+        };
+        if let Some((stored_lambda, null_input)) = tail_lambda {
+            return self.tail_call_lambda(stored_lambda, null_input, args, data);
+        }
+
+        let unshadowed_builtin = is_unbound && self.builtin_unshadowed(name, None);
+
+        // A builtin given a function with tail calls, as a tail call:
+        // jsonata-js passes it the function unwrapped, and applies it
+        // in the trampoline's environment, so that function's own
+        // chain of tail calls begins there. Not `$sort`: jsonata-js
+        // 2.2.2 fails such a call with "comp is not a function", so
+        // there is no chain to match, and the usual path keeps the
+        // fast path for an inline comparator.
+        if unshadowed_builtin
+            && name != "sort"
+            && is_hof_builtin(name)
+            && self.has_thunk_function_arg(args)
+        {
+            // It applies them over the frame of its value arguments.
+            let height = self.context.scope_stack.len() + 1;
+            let outer = self
+                .context
+                .callback_base
+                .replace((self.context.tail_base, height));
+            let result = self.call_builtin_in_tail(name, args, data);
+            self.context.callback_base = outer;
+            return Ok(LambdaResult::JValue(result?));
+        }
+
+        if tail_eval && self.builtin_unshadowed("eval", None) {
+            return self.tail_call_eval(args, data);
+        }
+
+        // A builtin that would read the context (its signature's `-`
+        // parameter left without an argument) reads the trampoline's
+        // input, not this body's, as jsonata-js's `applyInner` passes
+        // `apply`'s input to `validateArguments` and as `this.input`.
+        if unshadowed_builtin
+            && self.tail_apply_input.is_some()
+            && crate::builtins::builtin_may_read_context(name, args.len())
+        {
+            return self
+                .call_builtin_in_tail(name, args, data)
+                .map(LambdaResult::JValue);
+        }
+
+        // Not a thunk lambda: a builtin (or a function without tail
+        // calls). jsonata-js runs it from its trampoline with
+        // `applyInner`, whose result is never passed through
+        // `evaluate`'s generic unwrap, so the function returns the
+        // builtin's raw result: `$keys({})` is an empty sequence, not
+        // undefined, and `$map([1,2], function(){ $keys({}) })` is
+        // `[[], []]` (#250). A direct call `$f()` still unwraps it,
+        // as its own call node does.
+        // A builtin applies the functions it is given raw here (see
+        // `ApplyMode::Raw`).
+        let result = if unshadowed_builtin && is_hof_builtin(name) {
+            self.as_raw_hof(args, &[], |ev| ev.evaluate_unwrapped_later(node, data))?
+        } else {
+            // The trampoline evaluates a tail call's arguments, so a
+            // function among them is not wrapped (#254).
+            self.tail_call_args = true;
+            let result = self.evaluate_unwrapped_later(node, data);
+            self.tail_call_args = false;
+            result?
+        };
+        Ok(LambdaResult::JValue(result))
+    }
+
+    fn evaluate_call_for_tco(
+        &mut self,
+        node: &AstNode,
+        procedure: &AstNode,
+        args: &[AstNode],
+        data: &JValue,
+    ) -> Result<LambdaResult, EvaluatorError> {
+        // A `?` argument makes a partial application, not a call: the
+        // non-TCO path builds it.
+        if args.iter().any(|a| matches!(a, AstNode::Placeholder)) {
+            return self.evaluate_internal(node, data).map(LambdaResult::JValue);
+        }
+        // Evaluate the procedure to get the callable
+        let callable = self.evaluate_internal(procedure, data)?;
+
+        // Check if it's a lambda with TCO
+        if let Some((stored_lambda, null_input)) = tail_call_target(&callable) {
+            return self.tail_call_lambda(stored_lambda, null_input, args, data);
+        }
+        // `($eval)(...)` as a tail call, as `$eval(...)` above.
+        if matches!(&callable, JValue::Builtin { name } if &**name == "eval")
+            && self.builtin_unshadowed("eval", None)
+        {
+            return self.tail_call_eval(args, data);
+        }
+        // Not a thunk - apply the value already evaluated, so the
+        // callee is not evaluated a second time. A builtin runs with
+        // the trampoline's input, as above. This is the one way out of
+        // the trampoline body into a call that does not pass through
+        // `evaluate_internal`: a partial application (`$f($n-1, ?)()`)
+        // or a builtin value (`($map)(xs, $f)`) applied here can call
+        // straight back into a thunk lambda's trampoline. Without the
+        // checkpoint that recursion grew the native stack with no depth
+        // or stack guard and crashed the process at about 2,000 levels
+        // (#255).
+        let result = self.with_checkpoint(|ev| {
+            if matches!(callable, JValue::Builtin { .. }) {
+                let input = ev.tail_input(data);
+                let evaluated_args = ev.evaluate_args(args, data)?;
+                ev.call_function_value(&callable, &evaluated_args, &input)
+            } else {
+                // Not wrapped, as above (#254).
+                ev.tail_call_args = true;
+                let result = ev.apply_call_value(callable, procedure, args, data);
+                ev.tail_call_args = false;
+                result
+            }
+        })?;
+        Ok(LambdaResult::JValue(result))
     }
 
     /// Apply the value of a called expression to `args`, as jsonata-js
