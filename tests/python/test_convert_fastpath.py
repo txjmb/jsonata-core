@@ -156,6 +156,19 @@ data = []
 data.extend([Hook(lambda: data.append(7)), 2])
 print(json.dumps([jsonatapy.compile("$").evaluate(data)]))
 """,
+    "int_fastpath_breakout_cleared": """
+data = []
+data.extend([10, 20, Hook(data.clear), 30, 40])
+print(json.dumps([
+    jsonatapy.compile("$").evaluate(data),
+    jsonatapy.JsonataData(data) is not None,
+]))
+""",
+    "dict_fastpath_breakout_cleared": """
+data = []
+data.extend([{"a": 1}, {"a": 2}, Hook(data.clear), {"a": 3}])
+print(json.dumps([jsonatapy.compile("$").evaluate(data)]))
+""",
 }
 
 _MUTATION_EXPECTED = {
@@ -165,6 +178,9 @@ _MUTATION_EXPECTED = {
     "inner_list_dropped_by_parent": [501],
     # Elements appended during conversion are read too.
     "list_grown_while_read": [[1, 2, 7]],
+    # Fast loop converts leading ints/dicts then hands off safely to the general loop.
+    "int_fastpath_breakout_cleared": [[10, 20, 1], True],
+    "dict_fastpath_breakout_cleared": [[{"a": 1}, {"a": 2}, 1]],
 }
 
 
@@ -181,3 +197,79 @@ def test_list_mutated_by_conversion_hook_is_memory_safe(case):
     )
     assert proc.returncode == 0, f"exit {proc.returncode}: {proc.stderr[-2000:]}"
     assert json.loads(proc.stdout) == _MUTATION_EXPECTED[case]
+
+
+def test_homogeneous_list_fast_paths_and_breakout():
+    # Pure homogeneous lists + mixed breakouts (verifying flat flag & exact values).
+    assert both_paths({"x": [1, 2, 3, 4]}) == [1, 2, 3, 4]
+    assert both_paths({"x": [1.5, 2.5, 3.5]}) == [1.5, 2.5, 3.5]
+    assert both_paths({"x": [1, 2, "three", [4, 5]]}) == [1, 2, "three", [4, 5]]
+    assert both_paths({"x": [1.5, 2.5, None, True]}) == [1.5, 2.5, None, True]
+    assert both_paths({"x": [{"a": 1}, {"a": 2}, [3]]}) == [{"a": 1}, {"a": 2}, [3]]
+    # Overflow inside homogeneous list[int] must surface cleanly on both routes.
+    with pytest.raises((TypeError, OverflowError)):
+        X_EXPR.evaluate({"x": [1, 2, 2**70]})
+    with pytest.raises((TypeError, OverflowError)):
+        jsonatapy.JsonataData({"x": [1, 2, 2**70]})
+
+
+def test_dict_subclass_lazy_and_eager_parity():
+    class SubDict(dict):
+        pass
+
+    rows = [SubDict(real=i, nested=SubDict(v=i * 2)) for i in range(5)]
+    data = SubDict(rows=rows, present="yes")
+    for expr_src in ["rows.real", "rows.nested.v", "$exists(present)", "$exists(absent)"]:
+        expr = jsonatapy.compile(expr_src)
+        assert expr.evaluate(data) == expr.evaluate_with_data(jsonatapy.JsonataData(data))
+
+
+def test_scoped_key_cache_reentrancy_and_overflow():
+    inner = jsonatapy.compile("items.v")
+    outer = jsonatapy.compile("$map(rows, function($r) { $nested($r.sub) + $r.v })")
+    outer.register("nested", lambda sub: sum(inner.evaluate({"items": sub})))
+
+    payload = {"rows": [{"v": i, "sub": [{"v": 1}, {"v": 2}]} for i in range(10)]}
+    assert outer.evaluate(payload) == [i + 3 for i in range(10)]
+
+    # Re-entrant call that raises inside a custom dict key's __eq__ must not
+    # panic on RefCell borrow or corrupt the outer key cache.
+    boom_inner = jsonatapy.compile("x")
+
+    class CollidingKey:
+        def __hash__(self):
+            return hash("target")
+
+        def __eq__(self, other):
+            assert boom_inner.evaluate({"x": 7}) == 7
+            return False
+
+    tricky = {CollidingKey(): 1, "target": 42}
+    assert jsonatapy.compile("target").evaluate(tricky) == 42
+
+    # More than MAX_CACHED_KEYS (32) distinct repeated keys in one evaluation.
+    keys = [f"k{i}" for i in range(45)]
+    expr_src = " + ".join(f"$sum(rows.{k})" for k in keys)
+    rows = [dict.fromkeys(keys, 1) for _ in range(4)]
+    assert jsonatapy.compile(expr_src).evaluate({"rows": rows}) == 45 * 4
+
+
+def test_lazy_field_cache_small_to_map_promotion_and_materialization():
+    # Access > SMALL_FIELD_CACHE_LIMIT (16) heap-typed fields on one dict,
+    # triggering Empty -> Small -> Map promotion, then re-read and materialize.
+    fields = {f"s{i}": f"val{i}" for i in range(24)}
+    read_twice = " & ".join(f"s{i}" for i in range(24))
+    expr = jsonatapy.compile(f"({read_twice}) = ({read_twice}) and $count($keys($)) = 24")
+    assert expr.evaluate(fields) is True
+
+
+def test_output_pylist_direct_construction_and_surrogates():
+    # Homogeneous object array, heterogeneous object array, and scalar array.
+    hom = [{"a": i, "b": f"s{i}"} for i in range(20)]
+    assert jsonatapy.compile('items.{"a": a, "b": b}').evaluate({"items": hom}) == hom
+
+    het = [{"a": 1}, {"b": 2}, {"c": 3}, {"d": 4}]
+    assert jsonatapy.compile("$").evaluate(het) == het
+
+    nums = list(range(50))
+    assert jsonatapy.compile("values").evaluate({"values": nums}) == nums

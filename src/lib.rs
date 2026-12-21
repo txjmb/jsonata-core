@@ -214,7 +214,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 #[cfg(feature = "python")]
-use pyo3::types::{PyDict, PyList, PyString};
+use pyo3::types::{PyDict, PyString};
 
 /// Pre-converted data handle for efficient repeated evaluation.
 ///
@@ -388,6 +388,7 @@ impl JsonataExpression {
         max_stack_depth: Option<usize>,
         max_sequence_length: Option<usize>,
     ) -> PyResult<Py<PyAny>> {
+        let _key_cache = lazy::ScopedKeyCache::enter(py);
         let json_data = lazy::convert(data.bind(py), true)?;
         let options = self.merged_options(timeout, max_stack_depth, max_sequence_length);
         json_to_python(py, &self.run_eval(py, &json_data, bindings, options)?)
@@ -709,6 +710,20 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
         JValue::String(s) => Ok(str_to_python(py, s)?.into_any().unbind()),
 
         JValue::Array(arr) => value::with_stack(|| {
+            // Allocate the target Python list directly and steal each converted
+            // item reference with `PyList_SET_ITEM`, avoiding an intermediate
+            // `Vec<Py<PyAny>>` and redundant incref/decref traffic. On error,
+            // `Bound` drops the partially populated list cleanly because
+            // `PyList_New` zero-initializes all slots.
+            let list = unsafe {
+                let list_ptr = pyo3::ffi::PyList_New(arr.len() as pyo3::ffi::Py_ssize_t);
+                if list_ptr.is_null() {
+                    return Err(PyErr::fetch(py));
+                }
+                Bound::from_owned_ptr(py, list_ptr)
+            };
+            let list_ptr = list.as_ptr();
+
             // Array of objects with shared keys: intern first object's keys as
             // Python strings to avoid repeated UTF-8 -> PyString conversion.
             // If the objects turn out to be heterogeneous (low key overlap),
@@ -730,9 +745,8 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
                         .map(|k| Ok((k.as_str(), str_to_python(py, k)?.unbind())))
                         .collect::<PyResult<_>>()?;
 
-                    let mut items: Vec<Py<PyAny>> = Vec::with_capacity(arr.len());
                     let mut use_interning = true;
-                    for item in arr.iter() {
+                    for (i, item) in arr.iter().enumerate() {
                         let obj = match item {
                             JValue::Object(obj) => obj,
                             _ => unreachable!(),
@@ -768,18 +782,34 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
                                 dict.set_item(str_to_python(py, key)?, json_to_python(py, value)?)?;
                             }
                         }
-                        items.push(dict.unbind().into());
+                        // SAFETY: `i < arr.len()`, `list_ptr` is a freshly allocated
+                        // PyList, and `into_ptr()` transfers ownership to the slot.
+                        unsafe {
+                            pyo3::ffi::PyList_SET_ITEM(
+                                list_ptr,
+                                i as pyo3::ffi::Py_ssize_t,
+                                dict.unbind().into_ptr(),
+                            );
+                        }
                     }
-                    return Ok(PyList::new(py, &items)?.unbind().into());
+                    return Ok(list.unbind());
                 }
             }
 
-            // General array: batch construction
-            let items: Vec<Py<PyAny>> = arr
-                .iter()
-                .map(|item| json_to_python(py, item))
-                .collect::<PyResult<Vec<_>>>()?;
-            Ok(PyList::new(py, &items)?.unbind().into())
+            // General array: populate list slots directly.
+            for (i, item) in arr.iter().enumerate() {
+                let py_item = json_to_python(py, item)?;
+                // SAFETY: `i < arr.len()`, `list_ptr` is a freshly allocated
+                // PyList, and `into_ptr()` transfers ownership to the slot.
+                unsafe {
+                    pyo3::ffi::PyList_SET_ITEM(
+                        list_ptr,
+                        i as pyo3::ffi::Py_ssize_t,
+                        py_item.into_ptr(),
+                    );
+                }
+            }
+            Ok(list.unbind())
         }),
 
         JValue::Object(obj) => value::with_stack(|| {
