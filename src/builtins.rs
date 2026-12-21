@@ -437,6 +437,800 @@ fn numeric_aggregate(
     Ok(JValue::Number(result))
 }
 
+/// Shared body for `$uppercase` and `$lowercase`.
+fn unary_string_case(
+    name: &str,
+    args: &[JValue],
+    f: fn(&str) -> Result<JValue, crate::functions::FunctionError>,
+) -> Result<JValue, EvaluatorError> {
+    match args.first() {
+        Some(JValue::String(s)) => Ok(f(s)?),
+        Some(JValue::Undefined) | None => Ok(JValue::Undefined),
+        _ => Err(EvaluatorError::TypeError(format!(
+            "T0410: Argument 1 of function {name} does not match function signature"
+        ))),
+    }
+}
+
+/// Shared body for `$substringBefore` and `$substringAfter`.
+fn substring_around(
+    name: &str,
+    args: &[JValue],
+    f: fn(&str, &str) -> Result<JValue, crate::functions::FunctionError>,
+) -> Result<JValue, EvaluatorError> {
+    if args.len() != 2 {
+        return Err(EvaluatorError::TypeError(format!(
+            "T0411: Context value is not a compatible type with argument 2 of function {name}"
+        )));
+    }
+    match (&args[0], &args[1]) {
+        (JValue::String(s), JValue::String(sep)) => Ok(f(s, sep)?),
+        (JValue::String(s), JValue::Undefined) => Ok(f(s, JS_UNDEFINED_AS_STRING)?),
+        // Undefined propagates; null is a type error.
+        (JValue::Undefined, _) => Ok(JValue::Undefined),
+        _ => Err(EvaluatorError::TypeError(format!(
+            "T0410: Argument 1 of function {name} does not match function signature"
+        ))),
+    }
+}
+
+/// Shared body for unary numeric builtins (`$floor`, `$ceil`, `$abs`, `$sqrt`).
+fn unary_numeric(
+    name: &str,
+    args: &[JValue],
+    f: fn(f64) -> Result<JValue, crate::functions::FunctionError>,
+) -> Result<JValue, EvaluatorError> {
+    match args.first() {
+        Some(JValue::Null | JValue::Undefined) | None => Ok(JValue::Null),
+        Some(JValue::Number(n)) => Ok(f(*n)?),
+        _ => Err(EvaluatorError::TypeError(format!(
+            "{name}() requires a number argument"
+        ))),
+    }
+}
+
+/// Borrow an optional string argument at `index`, returning `Ok(None)` when
+/// absent or `Undefined`, or invoking `err` for any non-string value.
+fn optional_string_arg(
+    args: &[JValue],
+    index: usize,
+    err: impl FnOnce() -> EvaluatorError,
+) -> Result<Option<&str>, EvaluatorError> {
+    match args.get(index) {
+        None | Some(JValue::Undefined) => Ok(None),
+        Some(JValue::String(s)) => Ok(Some(s)),
+        Some(_) => Err(err()),
+    }
+}
+
+fn builtin_string(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    // Validate the optional prettify argument: must be a boolean.
+    let prettify = match args.get(1) {
+        None => None,
+        Some(JValue::Bool(b)) => Some(*b),
+        Some(_) => {
+            return Err(EvaluatorError::TypeError(
+                "string() prettify parameter must be a boolean".to_string(),
+            ));
+        }
+    };
+    let arg = args.first().unwrap_or(&JValue::Null);
+    Ok(crate::functions::string::string(arg, prettify)?)
+}
+
+fn builtin_substring(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    if args.len() < 2 {
+        return Err(EvaluatorError::EvaluationError(
+            "substring() requires at least 2 arguments".to_string(),
+        ));
+    }
+    let JValue::String(s) = &args[0] else {
+        return Err(EvaluatorError::TypeError(
+            "T0410: Argument 1 of function substring does not match function signature".to_string(),
+        ));
+    };
+    // An undefined start or length reaches jsonata-js's body (the
+    // signature admits a missing argument in any slot). An undefined
+    // start is NaN in its arithmetic, so since jsonata-js 2.3.2 the
+    // result is `""` with or without a length (2.3.1 gave the whole
+    // string when there was no length). An undefined length means
+    // "to the end".
+    let start = match &args[1] {
+        JValue::Number(n) => *n,
+        JValue::Undefined => f64::NAN,
+        _ => {
+            return Err(EvaluatorError::TypeError(
+                "T0410: Argument 2 of function substring does not match function signature"
+                    .to_string(),
+            ));
+        }
+    };
+    let length = match args.get(2) {
+        None | Some(JValue::Undefined) => None,
+        Some(JValue::Number(l)) => Some(*l),
+        Some(_) => {
+            return Err(EvaluatorError::TypeError(
+                "T0410: Argument 3 of function substring does not match function signature"
+                    .to_string(),
+            ));
+        }
+    };
+    Ok(crate::functions::string::substring_js(s, start, length))
+}
+
+fn builtin_contains(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    if args.len() != 2 {
+        return Err(EvaluatorError::EvaluationError(
+            "contains() requires exactly 2 arguments".to_string(),
+        ));
+    }
+    // jsonata-js #809: $contains returns undefined when either argument
+    // (the string OR the pattern) is undefined.
+    if args[0].is_undefined() || args[1].is_undefined() {
+        return Ok(JValue::Undefined);
+    }
+    match &args[0] {
+        JValue::Null => Ok(JValue::Null),
+        JValue::String(s) => Ok(crate::functions::string::contains(s, &args[1])?),
+        _ => Err(EvaluatorError::TypeError(
+            "contains() requires a string as the first argument".to_string(),
+        )),
+    }
+}
+
+#[inline(never)]
+fn builtin_split(args: &[JValue], options: &EvaluatorOptions) -> Result<JValue, EvaluatorError> {
+    if args.len() < 2 {
+        return Err(EvaluatorError::EvaluationError(
+            "split() requires at least 2 arguments".to_string(),
+        ));
+    }
+    match &args[0] {
+        // "undefined inputs always return undefined" (jsonata-js
+        // `split`), not null: `[$split(nothing, " ")]` is `[]` and a
+        // callback returning it adds nothing to `$map` (#250).
+        // Validation has already rejected an explicit null.
+        JValue::Undefined => Ok(JValue::Undefined),
+        // An undefined separator gives undefined too (jsonata-js 2.3.0, #831).
+        JValue::String(_) if args[1].is_undefined() => Ok(JValue::Undefined),
+        JValue::String(s) => {
+            // Validate the optional limit argument — must be a positive number.
+            let limit = match args.get(2) {
+                None => None,
+                Some(JValue::Number(n)) => {
+                    if *n < 0.0 {
+                        return Err(EvaluatorError::EvaluationError(
+                            "D3020: Third argument of split function must be a positive number"
+                                .to_string(),
+                        ));
+                    }
+                    Some(n.floor() as usize)
+                }
+                Some(_) => {
+                    return Err(EvaluatorError::TypeError(
+                        "split() limit must be a number".to_string(),
+                    ));
+                }
+            };
+            Ok(crate::functions::string::split_with_limits(
+                s,
+                &args[1],
+                limit,
+                options.max_sequence_length,
+            )?)
+        }
+        _ => Err(EvaluatorError::TypeError(
+            "split() requires a string as the first argument".to_string(),
+        )),
+    }
+}
+
+#[inline(never)]
+fn builtin_join(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    if args.is_empty() {
+        return Err(EvaluatorError::TypeError(
+            "T0410: Argument 1 of function $join does not match function signature".to_string(),
+        ));
+    }
+    match &args[0] {
+        // Signature `<a<s>s?:s>` rejects an explicit null before this
+        // arm is reached (a scalar Null fails the array's element-type
+        // check, T0412), so this branch is dead in practice via any
+        // validated call path -- kept for defensiveness. Undefined
+        // must propagate as Undefined, not Null.
+        JValue::Undefined => Ok(JValue::Undefined),
+        JValue::Null => Ok(JValue::Null),
+        JValue::Array(arr) => {
+            // All elements must be strings.
+            for item in arr.iter() {
+                if !matches!(item, JValue::String(_)) {
+                    return Err(EvaluatorError::TypeError(
+                        "T0412: Argument 1 of function $join must be an array of String"
+                            .to_string(),
+                    ));
+                }
+            }
+            // Validate separator: must be a string if provided.
+            let separator = optional_string_arg(args, 1, || {
+                EvaluatorError::TypeError(
+                    "T0410: Argument 2 of function $join does not match function signature (expected String)"
+                        .to_string(),
+                )
+            })?;
+            Ok(crate::functions::string::join(arr, separator)?)
+        }
+        JValue::String(s) => Ok(JValue::String(s.clone())),
+        // Signature: <a<s>s?:s> — first arg must be an array of strings.
+        _ => Err(EvaluatorError::TypeError(
+            "T0412: Argument 1 of function $join must be an array of String".to_string(),
+        )),
+    }
+}
+
+#[inline(never)]
+fn builtin_pad(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    if args.is_empty() || args.len() > 3 {
+        return Err(EvaluatorError::EvaluationError(
+            "pad() requires 2 or 3 arguments".to_string(),
+        ));
+    }
+
+    // First argument: string to pad
+    let string = match &args[0] {
+        JValue::String(s) => s,
+        JValue::Null => return Ok(JValue::Null),
+        JValue::Undefined => return Ok(JValue::Undefined),
+        _ => {
+            return Err(EvaluatorError::TypeError(
+                "pad() first argument must be a string".to_string(),
+            ));
+        }
+    };
+
+    // Second argument: width (negative = left pad, positive = right pad).
+    //
+    // An undefined width survives validation (`<s-ns?:s>` admits a
+    // missing argument in any slot) and reaches jsonata-js's body,
+    // where `Math.trunc(undefined)` is NaN and the padding length
+    // is therefore NaN too. `NaN > 0` is false, so the reference
+    // skips padding entirely and returns the string unchanged --
+    // whatever pad character was given.
+    //
+    // The width is kept as an f64 (truncated, as `Math.trunc` does)
+    // so a huge width is not silently saturated by an integer cast
+    // before the D2016 size check below.
+    let width = match args.get(1) {
+        Some(JValue::Number(n)) => n.trunc(),
+        Some(JValue::Undefined) | None => return Ok(JValue::String(Rc::clone(string))),
+        _ => {
+            return Err(EvaluatorError::TypeError(
+                "pad() second argument must be a number".to_string(),
+            ));
+        }
+    };
+
+    // Third argument: padding string (optional, defaults to space)
+    let pad_string: &str = match args.get(2) {
+        Some(JValue::String(s)) if !s.is_empty() => s,
+        _ => " ",
+    };
+
+    // Count Unicode characters (code points), not bytes
+    let char_count = string.chars().count();
+    let pad_length = width.abs() - char_count as f64;
+
+    // NaN (from a NaN width) compares false here too, matching
+    // jsonata-js, which then returns the string unchanged.
+    if pad_length.is_nan() || pad_length <= 0.0 {
+        // String is already long enough
+        return Ok(JValue::String(Rc::clone(string)));
+    }
+
+    // jsonata-js 2.3.0 (#832) caps the padding at ten million
+    // characters, the same limit as the range operator (D2014).
+    if pad_length > 1e7 {
+        return Err(EvaluatorError::EvaluationError(format!(
+            "D2016: The size of the string requested by the $pad function must not exceed 1e7.  Attempted to allocate {}.",
+            if pad_length.is_finite() {
+                crate::value::js_number_to_string(pad_length)
+            } else {
+                "Infinity".to_string()
+            }
+        )));
+    }
+
+    let padding_needed = pad_length as usize;
+
+    // Exactly the padding needed, cycling through the pad string's
+    // characters, and no copy of the pad string itself, so memory is
+    // proportional to the result (jsonata-js 2.3.2,
+    // GHSA-5x6m-5jx3-q68p). The bound above keeps the result itself
+    // under ten million characters.
+    let padding = pad_string.chars().cycle().take(padding_needed);
+    let mut result = String::with_capacity(string.len() + padding_needed);
+    if width < 0.0 {
+        // Left pad (negative width)
+        result.extend(padding);
+        result.push_str(string);
+    } else {
+        // Right pad (positive width)
+        result.push_str(string);
+        result.extend(padding);
+    }
+
+    Ok(JValue::string(result))
+}
+
+fn builtin_power(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    if args.len() != 2 {
+        return Err(EvaluatorError::EvaluationError(
+            "power() requires exactly 2 arguments".to_string(),
+        ));
+    }
+    if args[0].is_null() {
+        return Ok(JValue::Null);
+    }
+    if args[0].is_undefined() {
+        return Ok(JValue::Undefined);
+    }
+    match (&args[0], &args[1]) {
+        (JValue::Number(base), JValue::Number(exp)) => {
+            Ok(crate::functions::numeric::power(*base, *exp)?)
+        }
+        // The signature `<n-n:n>` has already rejected a non-number,
+        // and an undefined base returned above, so the only value
+        // left here is an undefined exponent -- which JavaScript
+        // evaluates to NaN and the reference reports as D3061.
+        (base, exp) => Err(EvaluatorError::EvaluationError(format!(
+            "D3061: The power function has resulted in a value that cannot be \
+             represented as a JSON number: base={}, exponent={}",
+            describe_operand(base),
+            describe_operand(exp),
+        ))),
+    }
+}
+
+#[inline(never)]
+fn builtin_format_number(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    if args.len() < 2 || args.len() > 3 {
+        return Err(EvaluatorError::EvaluationError(
+            "formatNumber() requires 2 or 3 arguments".to_string(),
+        ));
+    }
+    if args[0].is_null() {
+        return Ok(JValue::Null);
+    }
+    if args[0].is_undefined() {
+        return Ok(JValue::Undefined);
+    }
+    match (&args[0], &args[1]) {
+        (JValue::Number(num), JValue::String(picture)) => Ok(
+            crate::functions::numeric::format_number(*num, picture, args.get(2))?,
+        ),
+        _ => Err(EvaluatorError::TypeError(
+            "formatNumber() requires a number and a string".to_string(),
+        )),
+    }
+}
+
+#[inline(never)]
+fn builtin_format_base(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(EvaluatorError::EvaluationError(
+            "formatBase() requires 1 or 2 arguments".to_string(),
+        ));
+    }
+    // Handle undefined input
+    if args[0].is_null() {
+        return Ok(JValue::Null);
+    }
+    if args[0].is_undefined() {
+        return Ok(JValue::Undefined);
+    }
+    match &args[0] {
+        JValue::Number(num) => {
+            let radix = match args.get(1) {
+                Some(JValue::Number(r)) => {
+                    Some(crate::functions::numeric::round_half_even_f64(*r) as i64)
+                }
+                Some(_) => {
+                    return Err(EvaluatorError::TypeError(
+                        "formatBase() radix must be a number".to_string(),
+                    ));
+                }
+                None => None,
+            };
+            Ok(crate::functions::numeric::format_base(*num, radix)?)
+        }
+        _ => Err(EvaluatorError::TypeError(
+            "formatBase() requires a number".to_string(),
+        )),
+    }
+}
+
+fn builtin_append(args: &[JValue], options: &EvaluatorOptions) -> Result<JValue, EvaluatorError> {
+    if args.len() != 2 {
+        return Err(EvaluatorError::EvaluationError(
+            "append() requires exactly 2 arguments".to_string(),
+        ));
+    }
+    let first = &args[0];
+    let second = &args[1];
+    // Only a *missing* operand is skipped; an explicit null is a value
+    // and gets appended. Mirrors the tree-walker arm.
+    if matches!(second, JValue::Undefined) {
+        return Ok(first.clone());
+    }
+    if matches!(first, JValue::Undefined) {
+        return Ok(second.clone());
+    }
+    let first_slice = match first {
+        JValue::Array(a) => a.as_slice(),
+        other => std::slice::from_ref(other),
+    };
+    let second_len = match second {
+        JValue::Array(a) => a.len(),
+        _ => 1,
+    };
+    crate::evaluator::check_sequence_length(first_slice.len().saturating_add(second_len), options)?;
+    Ok(crate::functions::array::append(first_slice, second)?)
+}
+
+#[inline(never)]
+fn builtin_zip(
+    args: &[JValue],
+    options: &EvaluatorOptions,
+    start_time: Option<std::time::Instant>,
+) -> Result<JValue, EvaluatorError> {
+    if args.is_empty() {
+        return Err(EvaluatorError::EvaluationError(
+            "zip() requires at least 1 argument".to_string(),
+        ));
+    }
+
+    // Determine min_len without cloning inputs up front; if any
+    // argument is null/undefined or an empty array, return [].
+    let mut min_len = usize::MAX;
+    for arg in args {
+        match arg {
+            JValue::Array(arr) => {
+                if arr.is_empty() {
+                    return Ok(JValue::array(vec![]));
+                }
+                min_len = min_len.min(arr.len());
+            }
+            JValue::Null | JValue::Undefined => {
+                return Ok(JValue::array(vec![]));
+            }
+            _ => {
+                min_len = min_len.min(1);
+            }
+        }
+    }
+
+    if min_len == 0 || min_len == usize::MAX {
+        return Ok(JValue::array(vec![]));
+    }
+    crate::evaluator::check_sequence_length(min_len, options)?;
+
+    // Zip the arrays together
+    let mut result = Vec::with_capacity(min_len);
+    for i in 0..min_len {
+        crate::evaluator::check_loop_timeout(options, start_time)?;
+        let mut tuple = Vec::with_capacity(args.len());
+        for arg in args {
+            match arg {
+                JValue::Array(arr) => tuple.push(arr[i].clone()),
+                other => tuple.push(other.clone()),
+            }
+        }
+        result.push(JValue::array(tuple));
+    }
+
+    Ok(JValue::array(result))
+}
+
+#[inline(never)]
+fn builtin_keys(
+    args: &[JValue],
+    options: &EvaluatorOptions,
+    start_time: Option<std::time::Instant>,
+) -> Result<JValue, EvaluatorError> {
+    match args.first() {
+        // jsonata-js's $keys returns undefined whenever there are no keys to
+        // report -- a missing/undefined argument, an explicit null, a
+        // non-container scalar, a function value, or a container (object or
+        // array-of-objects) that yields an empty key list (issue #112). Only
+        // an object (or array containing at least one object) with at least
+        // one key produces a value.
+        //
+        // The keys are a sequence (`this.createSequence()`): the generic
+        // unwrap at the expression boundary makes no keys undefined and
+        // one key that key. Where there is no such unwrap (a function's
+        // tail call, as a `$map` callback), the empty sequence stays a
+        // value: `$map([1], function(){ $keys(nothing) })` is `[[]]`,
+        // as jsonata-js's `keys` starts from `createSequence()` for an
+        // undefined argument too (#250).
+        None | Some(JValue::Undefined) => crate::evaluator::hof_result_sequence(vec![], options),
+        Some(JValue::Object(obj)) => {
+            crate::evaluator::check_sequence_length(obj.len(), options)?;
+            let keys: Vec<JValue> = obj.keys().map(|k| JValue::string(k.as_str())).collect();
+            crate::evaluator::hof_result_sequence(keys, options)
+        }
+        Some(JValue::Array(arr)) => {
+            let mut seen: std::collections::HashSet<Rc<str>> = std::collections::HashSet::new();
+            let mut all_keys: Vec<JValue> = Vec::new();
+            for item in arr.iter() {
+                let normalized_item = crate::evaluator::normalize_lazy(item)?;
+                if let JValue::Object(obj) = &normalized_item {
+                    for key in obj.keys() {
+                        crate::evaluator::check_loop_timeout(options, start_time)?;
+                        if !seen.contains(key.as_str()) {
+                            crate::evaluator::check_sequence_length(
+                                all_keys.len().saturating_add(1),
+                                options,
+                            )?;
+                            let key_rc: Rc<str> = Rc::from(key.as_str());
+                            seen.insert(Rc::clone(&key_rc));
+                            all_keys.push(JValue::String(key_rc));
+                        }
+                    }
+                }
+            }
+            crate::evaluator::hof_result_sequence(all_keys, options)
+        }
+        // An explicit null, a function value, or any other non-container
+        // scalar all produce zero keys, an empty sequence like the arms
+        // above.
+        _ => crate::evaluator::hof_result_sequence(vec![], options),
+    }
+}
+
+fn builtin_lookup(args: &[JValue], options: &EvaluatorOptions) -> Result<JValue, EvaluatorError> {
+    if args.len() != 2 {
+        return Err(EvaluatorError::EvaluationError(
+            "lookup() requires exactly 2 arguments".to_string(),
+        ));
+    }
+    // jsonata-js's $lookup has no null-vs-undefined subject distinction:
+    // any non-object subject (including an explicit null) yields
+    // undefined, since the field lookup below finds nothing in it
+    // either way.
+    if args[0].is_null() || args[0].is_undefined() {
+        return Ok(JValue::Undefined);
+    }
+
+    let key = match &args[1] {
+        JValue::String(k) => &**k,
+        // jsonata-js looks the key up with `hasOwnProperty`, which
+        // stringifies an undefined key to "undefined" instead of
+        // rejecting it -- so `$lookup(obj, missing.x)` is undefined
+        // for an ordinary object but 7 for `{"undefined": 7}`.
+        JValue::Undefined => JS_UNDEFINED_AS_STRING,
+        _ => {
+            return Err(EvaluatorError::TypeError(
+                "lookup() requires a string key".to_string(),
+            ));
+        }
+    };
+
+    // jsonata-js `$lookup` is `fn.lookup`, the function that also
+    // evaluates a field name: over an array it looks the key up in each
+    // item, flattening array values one level into a sequence.
+    // Over an array the result is a sequence even when nothing
+    // matched (`createSequence()` in jsonata-js), which a function's
+    // tail call returns as is (#250); the field step itself gives
+    // undefined there, as a path step's result is unwrapped anyway.
+    match crate::evaluator::compiled_field_step(key, &args[0], options)? {
+        JValue::Undefined if matches!(args[0], JValue::Array(_)) => {
+            crate::evaluator::hof_result_sequence(vec![], options)
+        }
+        result => Ok(result),
+    }
+}
+
+#[inline(never)]
+fn builtin_spread(
+    args: &[JValue],
+    options: &EvaluatorOptions,
+    start_time: Option<std::time::Instant>,
+) -> Result<JValue, EvaluatorError> {
+    if args.len() != 1 {
+        return Err(EvaluatorError::EvaluationError(
+            "spread() requires exactly 1 argument".to_string(),
+        ));
+    }
+    match &args[0] {
+        JValue::Null => Ok(JValue::Null),
+        // Not a container - pass through unchanged (e.g. so $string() still
+        // sees the function value and applies its own function->"" rule).
+        function if function.is_function() => Ok(function.clone()),
+        JValue::Object(obj) => {
+            // functions::object::spread() always returns an array with one
+            // element per key (mirrors jsonata-js's push-per-key loop through
+            // this.createSequence()), so it needs the same cap as the
+            // array-fanout branch below and as the "keys" arm's single-object
+            // branch.
+            crate::evaluator::check_sequence_length(obj.len(), options)?;
+            // That loop pushes into a *sequence*, so the usual
+            // sequence rules close over the result: one entry
+            // unwraps and none at all is undefined. Hence
+            // `$spread({"k": 1})` is the object back, not a
+            // one-element array, and `$spread({})` is undefined.
+            let mut result = crate::functions::object::spread(obj)?;
+            result.mark_sequence();
+            Ok(result)
+        }
+        JValue::Array(arr) => {
+            // The array branch does NOT get those sequence rules,
+            // even though it looks symmetrical. jsonata-js folds
+            // each element's spread in with `append`, which ends in
+            // `concat` -- and `concat` returns a plain Array,
+            // dropping the `sequence` flag that `push` preserves.
+            // So `$spread([{"k": 1}])` stays `[{"k": 1}]`. The one
+            // exception is an empty input: the fold never runs, the
+            // sequence created up front survives untouched, and an
+            // empty sequence is undefined.
+            if arr.is_empty() {
+                return crate::evaluator::hof_result_sequence(vec![], options);
+            }
+            spread_array(arr, options, start_time)
+        }
+        // Non-objects are returned unchanged
+        other => Ok(other.clone()),
+    }
+}
+
+fn builtin_type(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    if args.len() != 1 {
+        return Err(EvaluatorError::EvaluationError(
+            "type() requires exactly 1 argument".to_string(),
+        ));
+    }
+    // Return type string
+    // In JavaScript: $type(undefined) returns undefined, $type(null) returns "null"
+    // We use a special marker object to distinguish undefined from null
+    match &args[0] {
+        JValue::Null => Ok(JValue::string("null")),
+        JValue::Bool(_) => Ok(JValue::string("boolean")),
+        // jsonata-js asks `isNumeric`, which raises D1001 for an
+        // infinite number and is false for NaN, so NaN falls through
+        // its checks to "object".
+        JValue::Number(n) if n.is_infinite() => Err(EvaluatorError::EvaluationError(
+            "D1001: Number out of range".to_string(),
+        )),
+        JValue::Number(n) if n.is_nan() => Ok(JValue::string("object")),
+        JValue::Number(_) => Ok(JValue::string("number")),
+        JValue::String(_) => Ok(JValue::string("string")),
+        JValue::Array(_) => Ok(JValue::string("array")),
+        JValue::Object(_) => Ok(JValue::string("object")),
+        JValue::Undefined => Ok(JValue::Undefined),
+        // A regex is a function in jsonata-js (#205).
+        JValue::Lambda { .. } | JValue::Builtin { .. } | JValue::Regex { .. } => {
+            Ok(JValue::string("function"))
+        }
+        #[cfg(feature = "python")]
+        JValue::LazyPyDict(_) => Ok(JValue::string("object")),
+    }
+}
+
+fn builtin_assert(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    // $assert(condition, message) - throw error if condition is false
+    if args.is_empty() || args.len() > 2 {
+        return Err(EvaluatorError::EvaluationError(
+            "assert() requires 1 or 2 arguments".to_string(),
+        ));
+    }
+
+    // The reference tests `if (!condition)`, so anything that is not
+    // `true` fails the assertion -- including an undefined, which the
+    // `<bs?:x>` signature admits because `b` covers `m`. It is a
+    // failed assertion (D3141), not a type error.
+    let condition = matches!(&args[0], JValue::Bool(true));
+
+    if !condition {
+        let message = match args.get(1) {
+            Some(JValue::String(s)) => &**s,
+            _ => "$assert() statement failed",
+        };
+        return Err(EvaluatorError::EvaluationError(format!(
+            "D3141: {}",
+            message
+        )));
+    }
+
+    // jsonata-js: $assert() has no return value on success -- undefined,
+    // not null.
+    Ok(JValue::Undefined)
+}
+
+#[inline(never)]
+fn builtin_now(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    // `$now(picture?, timezone?)`: the time, formatted as
+    // `$fromMillis` formats it, as in jsonata-js.
+    if args.len() > 2 {
+        return Err(EvaluatorError::TypeError(
+            "T0410: Argument 3 of function \"now\" does not match function signature".to_string(),
+        ));
+    }
+    let picture = optional_string_arg(args, 0, || {
+        EvaluatorError::TypeError(
+            "T0410: Argument 1 of function \"now\" does not match function signature (picture)"
+                .to_string(),
+        )
+    })?;
+    let timezone = optional_string_arg(args, 1, || {
+        EvaluatorError::TypeError(
+            "T0410: Argument 2 of function \"now\" does not match function signature (timezone)"
+                .to_string(),
+        )
+    })?;
+    if picture.is_none() && timezone.is_none() {
+        return Ok(crate::datetime::now());
+    }
+    Ok(crate::datetime::from_millis_with_picture(
+        crate::datetime::evaluation_millis() as f64,
+        picture,
+        timezone,
+    )?)
+}
+
+#[inline(never)]
+fn builtin_to_millis(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    // `<s-s?:n>` bounds the arity and rejects a null in either slot.
+    match &args[0] {
+        JValue::String(s) => {
+            // Optional second argument is a picture string for custom parsing
+            if args.len() == 2 {
+                match &args[1] {
+                    JValue::String(picture) => {
+                        // Use custom picture format parsing
+                        Ok(crate::datetime::to_millis_with_picture(s, picture)?)
+                    }
+                    _ => Err(EvaluatorError::TypeError(
+                        "toMillis() second argument must be a string".to_string(),
+                    )),
+                }
+            } else {
+                // Use ISO 8601 partial date parsing
+                Ok(crate::datetime::to_millis(s)?)
+            }
+        }
+        JValue::Undefined => Ok(JValue::Undefined),
+        _ => Err(EvaluatorError::TypeError(
+            "toMillis() requires a string argument".to_string(),
+        )),
+    }
+}
+
+#[inline(never)]
+fn builtin_from_millis(args: &[JValue]) -> Result<JValue, EvaluatorError> {
+    // `<n-s?s?:s>` bounds the arity and rejects a null in any slot.
+    match &args[0] {
+        JValue::Number(n) => {
+            let picture = optional_string_arg(args, 1, || {
+                EvaluatorError::TypeError(
+                    "fromMillis() second argument must be a string".to_string(),
+                )
+            })?;
+            let timezone = optional_string_arg(args, 2, || {
+                EvaluatorError::TypeError(
+                    "fromMillis() third argument must be a string".to_string(),
+                )
+            })?;
+
+            Ok(crate::datetime::from_millis_with_picture(
+                *n, picture, timezone,
+            )?)
+        }
+        JValue::Null => Ok(JValue::Null),
+        JValue::Undefined => Ok(JValue::Undefined),
+        _ => Err(EvaluatorError::TypeError(
+            "fromMillis() requires a number argument".to_string(),
+        )),
+    }
+}
+
 /// `dispatch_pure`, with `context` `None` for a call that takes no argument
 /// from the context (a builtin's partial application, #287): it is then
 /// undefined, and no argument is shifted behind it.
@@ -450,8 +1244,8 @@ pub(crate) fn dispatch_pure_with(
     let validation_context = context;
     let context = context.unwrap_or(&JValue::Undefined);
     // 1. Implicit context insertion. The union of what the two paths used to
-    //    do separately: only the tree-walker had `fromMillis` here and
-    //    `replace` below, which was invisible because neither compiles.
+    //    do separately (only the tree-walker had `fromMillis` here, which was
+    //    invisible because it does not compile).
     let args_storage: Vec<JValue>;
     let args: &[JValue] = if args.is_empty() {
         match name {
@@ -475,7 +1269,7 @@ pub(crate) fn dispatch_pure_with(
         }
     } else if args.len() == 1 {
         match name {
-            "substringBefore" | "substringAfter" | "contains" | "split" | "replace" => {
+            "substringBefore" | "substringAfter" | "contains" | "split" => {
                 if matches!(context, JValue::String(_)) {
                     args_storage = std::iter::once(context.clone())
                         .chain(args.iter().cloned())
@@ -532,20 +1326,7 @@ pub(crate) fn dispatch_pure_with(
 
     match name {
         // ── String functions ────────────────────────────────────────────
-        "string" => {
-            // Validate the optional prettify argument: must be a boolean.
-            let prettify = match args.get(1) {
-                None => None,
-                Some(JValue::Bool(b)) => Some(*b),
-                Some(_) => {
-                    return Err(EvaluatorError::TypeError(
-                        "string() prettify parameter must be a boolean".to_string(),
-                    ))
-                }
-            };
-            let arg = args.first().unwrap_or(&JValue::Null);
-            Ok(functions::string::string(arg, prettify)?)
-        }
+        "string" => builtin_string(args),
         "length" => match args.first() {
             Some(JValue::String(s)) => Ok(functions::string::length(s)?),
             // Undefined input propagates (caught above by the undefined-propagation guard).
@@ -561,22 +1342,8 @@ pub(crate) fn dispatch_pure_with(
                     .to_string(),
             )),
         },
-        "uppercase" => match args.first() {
-            Some(JValue::String(s)) => Ok(functions::string::uppercase(s)?),
-            Some(JValue::Undefined) | None => Ok(JValue::Undefined),
-            _ => Err(EvaluatorError::TypeError(
-                "T0410: Argument 1 of function uppercase does not match function signature"
-                    .to_string(),
-            )),
-        },
-        "lowercase" => match args.first() {
-            Some(JValue::String(s)) => Ok(functions::string::lowercase(s)?),
-            Some(JValue::Undefined) | None => Ok(JValue::Undefined),
-            _ => Err(EvaluatorError::TypeError(
-                "T0410: Argument 1 of function lowercase does not match function signature"
-                    .to_string(),
-            )),
-        },
+        "uppercase" => unary_string_case(name, args, functions::string::uppercase),
+        "lowercase" => unary_string_case(name, args, functions::string::lowercase),
         "trim" => match args.first() {
             // Signature `<s-:s>` rejects an explicit null before this arm is
             // ever reached (Null's type symbol 'l' isn't in the "[sm]" class),
@@ -592,296 +1359,13 @@ pub(crate) fn dispatch_pure_with(
                 "trim() requires a string argument".to_string(),
             )),
         },
-        "substring" => {
-            if args.len() < 2 {
-                return Err(EvaluatorError::EvaluationError(
-                    "substring() requires at least 2 arguments".to_string(),
-                ));
-            }
-            let JValue::String(s) = &args[0] else {
-                return Err(EvaluatorError::TypeError(
-                    "T0410: Argument 1 of function substring does not match function signature"
-                        .to_string(),
-                ));
-            };
-            // An undefined start or length reaches jsonata-js's body (the
-            // signature admits a missing argument in any slot). An undefined
-            // start is NaN in its arithmetic, so since jsonata-js 2.3.2 the
-            // result is `""` with or without a length (2.3.1 gave the whole
-            // string when there was no length). An undefined length means
-            // "to the end".
-            let start =
-                match &args[1] {
-                    JValue::Number(n) => *n,
-                    JValue::Undefined => f64::NAN,
-                    _ => return Err(EvaluatorError::TypeError(
-                        "T0410: Argument 2 of function substring does not match function signature"
-                            .to_string(),
-                    )),
-                };
-            let length =
-                match args.get(2) {
-                    None | Some(JValue::Undefined) => None,
-                    Some(JValue::Number(l)) => Some(*l),
-                    Some(_) => return Err(EvaluatorError::TypeError(
-                        "T0410: Argument 3 of function substring does not match function signature"
-                            .to_string(),
-                    )),
-                };
-            Ok(functions::string::substring_js(s, start, length))
-        }
-        "substringBefore" => {
-            if args.len() != 2 {
-                return Err(EvaluatorError::TypeError(
-                    "T0411: Context value is not a compatible type with argument 2 of function substringBefore".to_string(),
-                ));
-            }
-            match (&args[0], &args[1]) {
-                (JValue::String(s), JValue::String(sep)) => {
-                    Ok(functions::string::substring_before(s, sep)?)
-                }
-                (JValue::String(s), JValue::Undefined) => {
-                    Ok(functions::string::substring_before(s, JS_UNDEFINED_AS_STRING)?)
-                }
-                // Undefined propagates; null is a type error.
-                (JValue::Undefined, _) => Ok(JValue::Undefined),
-                _ => Err(EvaluatorError::TypeError(
-                    "T0410: Argument 1 of function substringBefore does not match function signature".to_string(),
-                )),
-            }
-        }
-        "substringAfter" => {
-            if args.len() != 2 {
-                return Err(EvaluatorError::TypeError(
-                    "T0411: Context value is not a compatible type with argument 2 of function substringAfter".to_string(),
-                ));
-            }
-            match (&args[0], &args[1]) {
-                (JValue::String(s), JValue::String(sep)) => {
-                    Ok(functions::string::substring_after(s, sep)?)
-                }
-                (JValue::String(s), JValue::Undefined) => {
-                    Ok(functions::string::substring_after(s, JS_UNDEFINED_AS_STRING)?)
-                }
-                // Undefined propagates; null is a type error.
-                (JValue::Undefined, _) => Ok(JValue::Undefined),
-                _ => Err(EvaluatorError::TypeError(
-                    "T0410: Argument 1 of function substringAfter does not match function signature".to_string(),
-                )),
-            }
-        }
-        "contains" => {
-            if args.len() != 2 {
-                return Err(EvaluatorError::EvaluationError(
-                    "contains() requires exactly 2 arguments".to_string(),
-                ));
-            }
-            // jsonata-js #809: $contains returns undefined when either argument
-            // (the string OR the pattern) is undefined.
-            if args[0].is_undefined() || args[1].is_undefined() {
-                return Ok(JValue::Undefined);
-            }
-            match &args[0] {
-                JValue::Null => Ok(JValue::Null),
-                JValue::String(s) => Ok(functions::string::contains(s, &args[1])?),
-                _ => Err(EvaluatorError::TypeError(
-                    "contains() requires a string as the first argument".to_string(),
-                )),
-            }
-        }
-        "split" => {
-            if args.len() < 2 {
-                return Err(EvaluatorError::EvaluationError(
-                    "split() requires at least 2 arguments".to_string(),
-                ));
-            }
-            match &args[0] {
-                // "undefined inputs always return undefined" (jsonata-js
-                // `split`), not null: `[$split(nothing, " ")]` is `[]` and a
-                // callback returning it adds nothing to `$map` (#250).
-                // Validation has already rejected an explicit null.
-                JValue::Undefined => Ok(JValue::Undefined),
-                // An undefined separator gives undefined too (jsonata-js 2.3.0, #831).
-                JValue::String(_) if args[1].is_undefined() => Ok(JValue::Undefined),
-                JValue::String(s) => {
-                    // Validate the optional limit argument — must be a positive number.
-                    let limit = match args.get(2) {
-                        None => None,
-                        Some(JValue::Number(n)) => {
-                            if *n < 0.0 {
-                                return Err(EvaluatorError::EvaluationError(
-                                    "D3020: Third argument of split function must be a positive number"
-                                        .to_string(),
-                                ));
-                            }
-                            Some(n.floor() as usize)
-                        }
-                        Some(_) => {
-                            return Err(EvaluatorError::TypeError(
-                                "split() limit must be a number".to_string(),
-                            ))
-                        }
-                    };
-                    Ok(functions::string::split_with_limits(
-                        s,
-                        &args[1],
-                        limit,
-                        options.max_sequence_length,
-                    )?)
-                }
-                _ => Err(EvaluatorError::TypeError(
-                    "split() requires a string as the first argument".to_string(),
-                )),
-            }
-        }
-        "join" => {
-            if args.is_empty() {
-                return Err(EvaluatorError::TypeError(
-                    "T0410: Argument 1 of function $join does not match function signature"
-                        .to_string(),
-                ));
-            }
-            match &args[0] {
-                // Signature `<a<s>s?:s>` rejects an explicit null before this
-                // arm is reached (a scalar Null fails the array's element-type
-                // check, T0412), so this branch is dead in practice via any
-                // validated call path -- kept for defensiveness. Undefined
-                // must propagate as Undefined, not Null.
-                JValue::Undefined => Ok(JValue::Undefined),
-                JValue::Null => Ok(JValue::Null),
-                // Signature: <a<s>s?:s> — first arg must be an array of strings.
-                JValue::Bool(_) | JValue::Number(_) | JValue::Object(_) => {
-                    Err(EvaluatorError::TypeError(
-                        "T0412: Argument 1 of function $join must be an array of String"
-                            .to_string(),
-                    ))
-                }
-                #[cfg(feature = "python")]
-                JValue::LazyPyDict(_) => Err(EvaluatorError::TypeError(
-                    "T0412: Argument 1 of function $join must be an array of String".to_string(),
-                )),
-                JValue::Array(arr) => {
-                    // All elements must be strings.
-                    for item in arr.iter() {
-                        if !matches!(item, JValue::String(_)) {
-                            return Err(EvaluatorError::TypeError(
-                                "T0412: Argument 1 of function $join must be an array of String"
-                                    .to_string(),
-                            ));
-                        }
-                    }
-                    // Validate separator: must be a string if provided.
-                    let separator = match args.get(1) {
-                        None | Some(JValue::Undefined) => None,
-                        Some(JValue::String(s)) => Some(&**s),
-                        Some(_) => {
-                            return Err(EvaluatorError::TypeError(
-                                "T0410: Argument 2 of function $join does not match function signature (expected String)"
-                                    .to_string(),
-                            ))
-                        }
-                    };
-                    Ok(functions::string::join(arr, separator)?)
-                }
-                JValue::String(s) => Ok(JValue::String(s.clone())),
-                _ => Err(EvaluatorError::TypeError(
-                    "T0412: Argument 1 of function $join must be an array of String".to_string(),
-                )),
-            }
-        }
-
-        "pad" => {
-            if args.is_empty() || args.len() > 3 {
-                return Err(EvaluatorError::EvaluationError(
-                    "pad() requires 2 or 3 arguments".to_string(),
-                ));
-            }
-
-            // First argument: string to pad
-            let string = match &args[0] {
-                JValue::String(s) => s.clone(),
-                JValue::Null => return Ok(JValue::Null),
-                JValue::Undefined => return Ok(JValue::Undefined),
-                _ => {
-                    return Err(EvaluatorError::TypeError(
-                        "pad() first argument must be a string".to_string(),
-                    ))
-                }
-            };
-
-            // Second argument: width (negative = left pad, positive = right pad).
-            //
-            // An undefined width survives validation (`<s-ns?:s>` admits a
-            // missing argument in any slot) and reaches jsonata-js's body,
-            // where `Math.trunc(undefined)` is NaN and the padding length
-            // is therefore NaN too. `NaN > 0` is false, so the reference
-            // skips padding entirely and returns the string unchanged --
-            // whatever pad character was given.
-            //
-            // The width is kept as an f64 (truncated, as `Math.trunc` does)
-            // so a huge width is not silently saturated by an integer cast
-            // before the D2016 size check below.
-            let width = match &args.get(1) {
-                Some(JValue::Number(n)) => n.trunc(),
-                Some(JValue::Undefined) | None => return Ok(JValue::string(string)),
-                _ => {
-                    return Err(EvaluatorError::TypeError(
-                        "pad() second argument must be a number".to_string(),
-                    ))
-                }
-            };
-
-            // Third argument: padding string (optional, defaults to space)
-            let pad_string = match args.get(2) {
-                Some(JValue::String(s)) if !s.is_empty() => s.clone(),
-                _ => Rc::from(" "),
-            };
-
-            // Count Unicode characters (code points), not bytes
-            let char_count = string.chars().count();
-            let pad_length = width.abs() - char_count as f64;
-
-            // NaN (from a NaN width) compares false here too, matching
-            // jsonata-js, which then returns the string unchanged.
-            if pad_length.is_nan() || pad_length <= 0.0 {
-                // String is already long enough
-                return Ok(JValue::string(string));
-            }
-
-            // jsonata-js 2.3.0 (#832) caps the padding at ten million
-            // characters, the same limit as the range operator (D2014).
-            if pad_length > 1e7 {
-                return Err(EvaluatorError::EvaluationError(format!(
-                    "D2016: The size of the string requested by the $pad function must not exceed 1e7.  Attempted to allocate {}.",
-                    if pad_length.is_finite() {
-                        crate::value::js_number_to_string(pad_length)
-                    } else {
-                        "Infinity".to_string()
-                    }
-                )));
-            }
-
-            let padding_needed = pad_length as usize;
-
-            // Exactly the padding needed, cycling through the pad string's
-            // characters, and no copy of the pad string itself, so memory is
-            // proportional to the result (jsonata-js 2.3.2,
-            // GHSA-5x6m-5jx3-q68p). The bound above keeps the result itself
-            // under ten million characters.
-            let padding = pad_string.chars().cycle().take(padding_needed);
-            let mut result = String::with_capacity(string.len() + padding_needed);
-            if width < 0.0 {
-                // Left pad (negative width)
-                result.extend(padding);
-                result.push_str(&string);
-            } else {
-                // Right pad (positive width)
-                result.push_str(&string);
-                result.extend(padding);
-            }
-
-            Ok(JValue::string(result))
-        }
+        "substring" => builtin_substring(args),
+        "substringBefore" => substring_around(name, args, functions::string::substring_before),
+        "substringAfter" => substring_around(name, args, functions::string::substring_after),
+        "contains" => builtin_contains(args),
+        "split" => builtin_split(args, options),
+        "join" => builtin_join(args),
+        "pad" => builtin_pad(args),
 
         // ── Numeric functions ───────────────────────────────────────────
         "number" => match args.first() {
@@ -890,29 +1374,14 @@ pub(crate) fn dispatch_pure_with(
                 "number() requires at least 1 argument".to_string(),
             )),
         },
-        "floor" => match args.first() {
-            Some(JValue::Null | JValue::Undefined) | None => Ok(JValue::Null),
-            Some(JValue::Number(n)) => Ok(functions::numeric::floor(*n)?),
-            _ => Err(EvaluatorError::TypeError(
-                "floor() requires a number argument".to_string(),
-            )),
-        },
-        "ceil" => match args.first() {
-            Some(JValue::Null | JValue::Undefined) | None => Ok(JValue::Null),
-            Some(JValue::Number(n)) => Ok(functions::numeric::ceil(*n)?),
-            _ => Err(EvaluatorError::TypeError(
-                "ceil() requires a number argument".to_string(),
-            )),
-        },
+        "floor" => unary_numeric(name, args, functions::numeric::floor),
+        "ceil" => unary_numeric(name, args, functions::numeric::ceil),
         "round" => match args.first() {
             Some(JValue::Null | JValue::Undefined) | None => Ok(JValue::Null),
             Some(JValue::Number(n)) => {
-                let precision = args.get(1).and_then(|v| {
-                    if let JValue::Number(p) = v {
-                        Some(*p as i32)
-                    } else {
-                        None
-                    }
+                let precision = args.get(1).and_then(|v| match v {
+                    JValue::Number(p) => Some(*p as i32),
+                    _ => None,
                 });
                 Ok(functions::numeric::round(*n, precision)?)
             }
@@ -920,140 +1389,32 @@ pub(crate) fn dispatch_pure_with(
                 "round() requires a number argument".to_string(),
             )),
         },
-        "abs" => match args.first() {
-            Some(JValue::Null | JValue::Undefined) | None => Ok(JValue::Null),
-            Some(JValue::Number(n)) => Ok(functions::numeric::abs(*n)?),
-            _ => Err(EvaluatorError::TypeError(
-                "abs() requires a number argument".to_string(),
-            )),
-        },
-        "sqrt" => match args.first() {
-            Some(JValue::Null | JValue::Undefined) | None => Ok(JValue::Null),
-            Some(JValue::Number(n)) => Ok(functions::numeric::sqrt(*n)?),
-            _ => Err(EvaluatorError::TypeError(
-                "sqrt() requires a number argument".to_string(),
-            )),
-        },
-
-        "power" => {
-            if args.len() != 2 {
-                return Err(EvaluatorError::EvaluationError(
-                    "power() requires exactly 2 arguments".to_string(),
-                ));
-            }
-            if args[0].is_null() {
-                return Ok(JValue::Null);
-            }
-            if args[0].is_undefined() {
-                return Ok(JValue::Undefined);
-            }
-            match (&args[0], &args[1]) {
-                (JValue::Number(base), JValue::Number(exp)) => {
-                    Ok(functions::numeric::power(*base, *exp)?)
-                }
-                // The signature `<n-n:n>` has already rejected a non-number,
-                // and an undefined base returned above, so the only value
-                // left here is an undefined exponent -- which JavaScript
-                // evaluates to NaN and the reference reports as D3061.
-                (base, exp) => Err(EvaluatorError::EvaluationError(format!(
-                    "D3061: The power function has resulted in a value that cannot be \
-                     represented as a JSON number: base={}, exponent={}",
-                    describe_operand(base),
-                    describe_operand(exp),
-                ))),
-            }
-        }
-        "formatNumber" => {
-            if args.len() < 2 || args.len() > 3 {
-                return Err(EvaluatorError::EvaluationError(
-                    "formatNumber() requires 2 or 3 arguments".to_string(),
-                ));
-            }
-            if args[0].is_null() {
-                return Ok(JValue::Null);
-            }
-            if args[0].is_undefined() {
-                return Ok(JValue::Undefined);
-            }
-            match (&args[0], &args[1]) {
-                (JValue::Number(num), JValue::String(picture)) => {
-                    let fmt_options = if args.len() == 3 {
-                        Some(&args[2])
-                    } else {
-                        None
-                    };
-                    Ok(functions::numeric::format_number(
-                        *num,
-                        picture,
-                        fmt_options,
-                    )?)
-                }
-                _ => Err(EvaluatorError::TypeError(
-                    "formatNumber() requires a number and a string".to_string(),
-                )),
-            }
-        }
-        "formatBase" => {
-            if args.is_empty() || args.len() > 2 {
-                return Err(EvaluatorError::EvaluationError(
-                    "formatBase() requires 1 or 2 arguments".to_string(),
-                ));
-            }
-            // Handle undefined input
-            if args[0].is_null() {
-                return Ok(JValue::Null);
-            }
-            if args[0].is_undefined() {
-                return Ok(JValue::Undefined);
-            }
-            match &args[0] {
-                JValue::Number(num) => {
-                    let radix = if args.len() == 2 {
-                        match &args[1] {
-                            JValue::Number(r) => {
-                                Some(functions::numeric::round_half_even_f64(*r) as i64)
-                            }
-                            _ => {
-                                return Err(EvaluatorError::TypeError(
-                                    "formatBase() radix must be a number".to_string(),
-                                ))
-                            }
-                        }
-                    } else {
-                        None
-                    };
-                    Ok(functions::numeric::format_base(*num, radix)?)
-                }
-                _ => Err(EvaluatorError::TypeError(
-                    "formatBase() requires a number".to_string(),
-                )),
-            }
-        }
-        "formatInteger" => {
+        "abs" => unary_numeric(name, args, functions::numeric::abs),
+        "sqrt" => unary_numeric(name, args, functions::numeric::sqrt),
+        "power" => builtin_power(args),
+        "formatNumber" => builtin_format_number(args),
+        "formatBase" => builtin_format_base(args),
+        "formatInteger" => match (&args[0], &args[1]) {
             // `<n-s:s>` fixes the arity at two and rejects a null in either
             // slot as T0410; an undefined first argument still reaches here.
-            match (&args[0], &args[1]) {
-                (JValue::Number(n), JValue::String(picture)) => {
-                    Ok(crate::datetime::format_integer(*n, picture)?)
-                }
-                (JValue::Undefined, _) => Ok(JValue::Undefined),
-                _ => Err(EvaluatorError::TypeError(
-                    "formatInteger() requires a number and a string".to_string(),
-                )),
+            (JValue::Number(n), JValue::String(picture)) => {
+                Ok(crate::datetime::format_integer(*n, picture)?)
             }
-        }
-        "parseInteger" => {
+            (JValue::Undefined, _) => Ok(JValue::Undefined),
+            _ => Err(EvaluatorError::TypeError(
+                "formatInteger() requires a number and a string".to_string(),
+            )),
+        },
+        "parseInteger" => match (&args[0], &args[1]) {
             // `<s-s:n>`: same as $formatInteger above.
-            match (&args[0], &args[1]) {
-                (JValue::String(value), JValue::String(picture)) => {
-                    Ok(crate::datetime::parse_integer(value, picture)?)
-                }
-                (JValue::Undefined, _) => Ok(JValue::Undefined),
-                _ => Err(EvaluatorError::TypeError(
-                    "parseInteger() requires a string and a string".to_string(),
-                )),
+            (JValue::String(value), JValue::String(picture)) => {
+                Ok(crate::datetime::parse_integer(value, picture)?)
             }
-        }
+            (JValue::Undefined, _) => Ok(JValue::Undefined),
+            _ => Err(EvaluatorError::TypeError(
+                "parseInteger() requires a string and a string".to_string(),
+            )),
+        },
 
         // ── Aggregation functions ───────────────────────────────────────
         "count" => match args.first() {
@@ -1078,37 +1439,7 @@ pub(crate) fn dispatch_pure_with(
         },
 
         // ── Array functions ─────────────────────────────────────────────
-        "append" => {
-            if args.len() != 2 {
-                return Err(EvaluatorError::EvaluationError(
-                    "append() requires exactly 2 arguments".to_string(),
-                ));
-            }
-            let first = &args[0];
-            let second = &args[1];
-            // Only a *missing* operand is skipped; an explicit null is a value
-            // and gets appended. Mirrors the tree-walker arm.
-            if matches!(second, JValue::Undefined) {
-                return Ok(first.clone());
-            }
-            if matches!(first, JValue::Undefined) {
-                return Ok(second.clone());
-            }
-            let first_len = match first {
-                JValue::Array(a) => a.len(),
-                _ => 1,
-            };
-            let second_len = match second {
-                JValue::Array(a) => a.len(),
-                _ => 1,
-            };
-            crate::evaluator::check_sequence_length(first_len.saturating_add(second_len), options)?;
-            let arr = match first {
-                JValue::Array(a) => a.to_vec(),
-                other => vec![other.clone()],
-            };
-            Ok(functions::array::append(&arr, second)?)
-        }
+        "append" => builtin_append(args, options),
         "reverse" => match args.first() {
             // Signature `<a:a>` has no element-type constraint, so a scalar
             // explicit null is wrapped into `[null]` by signature coercion
@@ -1143,7 +1474,6 @@ pub(crate) fn dispatch_pure_with(
             // `if(!Array.isArray(arr) || arr.length <= 1) return arr;`)
             Some(other) => Ok(other.clone()),
         },
-
         "shuffle" => {
             if args.len() != 1 {
                 return Err(EvaluatorError::EvaluationError(
@@ -1163,54 +1493,7 @@ pub(crate) fn dispatch_pure_with(
                 )),
             }
         }
-        "zip" => {
-            if args.is_empty() {
-                return Err(EvaluatorError::EvaluationError(
-                    "zip() requires at least 1 argument".to_string(),
-                ));
-            }
-
-            // Determine min_len without cloning inputs up front; if any
-            // argument is null/undefined or an empty array, return [].
-            let mut min_len = usize::MAX;
-            for arg in args {
-                match arg {
-                    JValue::Array(arr) => {
-                        if arr.is_empty() {
-                            return Ok(JValue::array(vec![]));
-                        }
-                        min_len = min_len.min(arr.len());
-                    }
-                    JValue::Null | JValue::Undefined => {
-                        return Ok(JValue::array(vec![]));
-                    }
-                    _ => {
-                        min_len = min_len.min(1);
-                    }
-                }
-            }
-
-            if min_len == 0 || min_len == usize::MAX {
-                return Ok(JValue::array(vec![]));
-            }
-            crate::evaluator::check_sequence_length(min_len, options)?;
-
-            // Zip the arrays together
-            let mut result = Vec::with_capacity(min_len);
-            for i in 0..min_len {
-                crate::evaluator::check_loop_timeout(options, start_time)?;
-                let mut tuple = Vec::with_capacity(args.len());
-                for arg in args {
-                    match arg {
-                        JValue::Array(arr) => tuple.push(arr[i].clone()),
-                        other => tuple.push(other.clone()),
-                    }
-                }
-                result.push(JValue::array(tuple));
-            }
-
-            Ok(JValue::array(result))
-        }
+        "zip" => builtin_zip(args, options, start_time),
         "exists" => {
             if args.len() != 1 {
                 return Err(EvaluatorError::EvaluationError(
@@ -1235,145 +1518,9 @@ pub(crate) fn dispatch_pure_with(
                     .map_err(|e| EvaluatorError::EvaluationError(format!("clone() failed: {e}")))
             }
         },
-        "keys" => match args.first() {
-            // jsonata-js's $keys returns undefined whenever there are no keys to
-            // report -- a missing/undefined argument, an explicit null, a
-            // non-container scalar, a function value, or a container (object or
-            // array-of-objects) that yields an empty key list (issue #112). Only
-            // an object (or array containing at least one object) with at least
-            // one key produces a value.
-            //
-            // The keys are a sequence (`this.createSequence()`): the generic
-            // unwrap at the expression boundary makes no keys undefined and
-            // one key that key. Where there is no such unwrap (a function's
-            // tail call, as a `$map` callback), the empty sequence stays a
-            // value: `$map([1], function(){ $keys(nothing) })` is `[[]]`,
-            // as jsonata-js's `keys` starts from `createSequence()` for an
-            // undefined argument too (#250).
-            None | Some(JValue::Undefined) => {
-                crate::evaluator::hof_result_sequence(vec![], options)
-            }
-            Some(JValue::Object(obj)) => {
-                crate::evaluator::check_sequence_length(obj.len(), options)?;
-                let keys: Vec<JValue> = obj.keys().map(|k| JValue::string(k.clone())).collect();
-                crate::evaluator::hof_result_sequence(keys, options)
-            }
-            Some(JValue::Array(arr)) => {
-                let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-                let mut all_keys: Vec<JValue> = Vec::new();
-                for item in arr.iter() {
-                    let normalized_item = crate::evaluator::normalize_lazy(item)?;
-                    if let JValue::Object(obj) = &normalized_item {
-                        for key in obj.keys() {
-                            crate::evaluator::check_loop_timeout(options, start_time)?;
-                            if seen.insert(key.clone()) {
-                                crate::evaluator::check_sequence_length(
-                                    all_keys.len().saturating_add(1),
-                                    options,
-                                )?;
-                                all_keys.push(JValue::string(key.clone()));
-                            }
-                        }
-                    }
-                }
-                crate::evaluator::hof_result_sequence(all_keys, options)
-            }
-            // An explicit null, a function value, or any other non-container
-            // scalar all produce zero keys, an empty sequence like the arms
-            // above.
-            _ => crate::evaluator::hof_result_sequence(vec![], options),
-        },
-        "lookup" => {
-            if args.len() != 2 {
-                return Err(EvaluatorError::EvaluationError(
-                    "lookup() requires exactly 2 arguments".to_string(),
-                ));
-            }
-            // jsonata-js's $lookup has no null-vs-undefined subject distinction:
-            // any non-object subject (including an explicit null) yields
-            // undefined, since the field lookup below finds nothing in it
-            // either way.
-            if args[0].is_null() || args[0].is_undefined() {
-                return Ok(JValue::Undefined);
-            }
-
-            let key = match &args[1] {
-                JValue::String(k) => &**k,
-                // jsonata-js looks the key up with `hasOwnProperty`, which
-                // stringifies an undefined key to "undefined" instead of
-                // rejecting it -- so `$lookup(obj, missing.x)` is undefined
-                // for an ordinary object but 7 for `{"undefined": 7}`.
-                JValue::Undefined => JS_UNDEFINED_AS_STRING,
-                _ => {
-                    return Err(EvaluatorError::TypeError(
-                        "lookup() requires a string key".to_string(),
-                    ))
-                }
-            };
-
-            // jsonata-js `$lookup` is `fn.lookup`, the function that also
-            // evaluates a field name: over an array it looks the key up in each
-            // item, flattening array values one level into a sequence.
-            // Over an array the result is a sequence even when nothing
-            // matched (`createSequence()` in jsonata-js), which a function's
-            // tail call returns as is (#250); the field step itself gives
-            // undefined there, as a path step's result is unwrapped anyway.
-            match crate::evaluator::compiled_field_step(key, &args[0], options)? {
-                JValue::Undefined if matches!(args[0], JValue::Array(_)) => {
-                    crate::evaluator::hof_result_sequence(vec![], options)
-                }
-                result => Ok(result),
-            }
-        }
-        "spread" => {
-            if args.len() != 1 {
-                return Err(EvaluatorError::EvaluationError(
-                    "spread() requires exactly 1 argument".to_string(),
-                ));
-            }
-            match &args[0] {
-                JValue::Null => Ok(JValue::Null),
-                // Not a container - pass through unchanged (e.g. so $string() still
-                // sees the function value and applies its own function->"" rule).
-                function if function.is_function() => Ok(function.clone()),
-                JValue::Object(obj) => {
-                    // functions::object::spread() always returns an array with one
-                    // element per key (mirrors jsonata-js's push-per-key loop through
-                    // this.createSequence()), so it needs the same cap as the
-                    // array-fanout branch below and as the "keys" arm's single-object
-                    // branch.
-                    crate::evaluator::check_sequence_length(obj.len(), options)?;
-                    // That loop pushes into a *sequence*, so the usual
-                    // sequence rules close over the result: one entry
-                    // unwraps and none at all is undefined. Hence
-                    // `$spread({"k": 1})` is the object back, not a
-                    // one-element array, and `$spread({})` is undefined.
-                    match functions::object::spread(obj)? {
-                        JValue::Array(entries) => {
-                            crate::evaluator::hof_result_sequence(entries.to_vec(), options)
-                        }
-                        other => Ok(other),
-                    }
-                }
-                JValue::Array(arr) => {
-                    // The array branch does NOT get those sequence rules,
-                    // even though it looks symmetrical. jsonata-js folds
-                    // each element's spread in with `append`, which ends in
-                    // `concat` -- and `concat` returns a plain Array,
-                    // dropping the `sequence` flag that `push` preserves.
-                    // So `$spread([{"k": 1}])` stays `[{"k": 1}]`. The one
-                    // exception is an empty input: the fold never runs, the
-                    // sequence created up front survives untouched, and an
-                    // empty sequence is undefined.
-                    if arr.is_empty() {
-                        return crate::evaluator::hof_result_sequence(vec![], options);
-                    }
-                    spread_array(arr, options, start_time)
-                }
-                // Non-objects are returned unchanged
-                other => Ok(other.clone()),
-            }
-        }
+        "keys" => builtin_keys(args, options, start_time),
+        "lookup" => builtin_lookup(args, options),
+        "spread" => builtin_spread(args, options, start_time),
         "merge" => match args.len() {
             0 => Err(EvaluatorError::EvaluationError(
                 "merge() requires at least 1 argument".to_string(),
@@ -1396,38 +1543,7 @@ pub(crate) fn dispatch_pure_with(
         },
 
         // ── Type / function introspection ───────────────────────────────
-        "type" => {
-            if args.len() != 1 {
-                return Err(EvaluatorError::EvaluationError(
-                    "type() requires exactly 1 argument".to_string(),
-                ));
-            }
-            // Return type string
-            // In JavaScript: $type(undefined) returns undefined, $type(null) returns "null"
-            // We use a special marker object to distinguish undefined from null
-            match &args[0] {
-                JValue::Null => Ok(JValue::string("null")),
-                JValue::Bool(_) => Ok(JValue::string("boolean")),
-                // jsonata-js asks `isNumeric`, which raises D1001 for an
-                // infinite number and is false for NaN, so NaN falls through
-                // its checks to "object".
-                JValue::Number(n) if n.is_infinite() => Err(EvaluatorError::EvaluationError(
-                    "D1001: Number out of range".to_string(),
-                )),
-                JValue::Number(n) if n.is_nan() => Ok(JValue::string("object")),
-                JValue::Number(_) => Ok(JValue::string("number")),
-                JValue::String(_) => Ok(JValue::string("string")),
-                JValue::Array(_) => Ok(JValue::string("array")),
-                JValue::Object(_) => Ok(JValue::string("object")),
-                JValue::Undefined => Ok(JValue::Undefined),
-                // A regex is a function in jsonata-js (#205).
-                JValue::Lambda { .. } | JValue::Builtin { .. } | JValue::Regex { .. } => {
-                    Ok(JValue::string("function"))
-                }
-                #[cfg(feature = "python")]
-                JValue::LazyPyDict(_) => Ok(JValue::string("object")),
-            }
-        }
+        "type" => builtin_type(args),
 
         // ── Encoding functions ──────────────────────────────────────────
         "base64encode" => unary_string_encoding(name, args, functions::encoding::base64encode),
@@ -1442,91 +1558,23 @@ pub(crate) fn dispatch_pure_with(
         "decodeUrl" => unary_string_encoding(name, args, functions::encoding::decode_url),
 
         // ── Error / assertion functions ─────────────────────────────────
-        "error" => {
-            // $error(message) - throw error with custom message
-            if args.is_empty() {
-                // No message provided
-                return Err(EvaluatorError::EvaluationError(
-                    "D3137: $error() function evaluated".to_string(),
-                ));
+        "error" => match args.first() {
+            // $error(message) - throw error with custom message.
+            // The signature is `<s?:x>` and `s` admits `m`, so an
+            // undefined argument is valid and simply means "no message" --
+            // the reference reaches `message || "$error() function
+            // evaluated"` and raises D3137, not a type error.
+            Some(JValue::String(s)) => {
+                Err(EvaluatorError::EvaluationError(format!("D3137: {}", s)))
             }
-
-            match &args[0] {
-                JValue::String(s) => Err(EvaluatorError::EvaluationError(format!("D3137: {}", s))),
-                // The signature is `<s?:x>` and `s` admits `m`, so an
-                // undefined argument is valid and simply means "no message" --
-                // the reference reaches `message || "$error() function
-                // evaluated"` and raises D3137, not a type error.
-                _ => Err(EvaluatorError::EvaluationError(
-                    "D3137: $error() function evaluated".to_string(),
-                )),
-            }
-        }
-        "assert" => {
-            // $assert(condition, message) - throw error if condition is false
-            if args.is_empty() || args.len() > 2 {
-                return Err(EvaluatorError::EvaluationError(
-                    "assert() requires 1 or 2 arguments".to_string(),
-                ));
-            }
-
-            // The reference tests `if (!condition)`, so anything that is not
-            // `true` fails the assertion -- including an undefined, which the
-            // `<bs?:x>` signature admits because `b` covers `m`. It is a
-            // failed assertion (D3141), not a type error.
-            let condition = matches!(&args[0], JValue::Bool(true));
-
-            if !condition {
-                let message = if args.len() == 2 {
-                    match &args[1] {
-                        JValue::String(s) => s.clone(),
-                        _ => Rc::from("$assert() statement failed"),
-                    }
-                } else {
-                    Rc::from("$assert() statement failed")
-                };
-                return Err(EvaluatorError::EvaluationError(format!(
-                    "D3141: {}",
-                    message
-                )));
-            }
-
-            // jsonata-js: $assert() has no return value on success -- undefined,
-            // not null.
-            Ok(JValue::Undefined)
-        }
+            _ => Err(EvaluatorError::EvaluationError(
+                "D3137: $error() function evaluated".to_string(),
+            )),
+        },
+        "assert" => builtin_assert(args),
 
         // ── Date/time functions ─────────────────────────────────────────
-        "now" => {
-            // `$now(picture?, timezone?)`: the time, formatted as
-            // `$fromMillis` formats it, as in jsonata-js.
-            let text = |i: usize, which: &str| {
-                match args.get(i) {
-                None | Some(JValue::Undefined) => Ok(None),
-                Some(JValue::String(s)) => Ok(Some(s.to_string())),
-                Some(_) => Err(EvaluatorError::TypeError(format!(
-                    "T0410: Argument {} of function \"now\" does not match function signature ({which})",
-                    i + 1
-                ))),
-            }
-            };
-            if args.len() > 2 {
-                return Err(EvaluatorError::TypeError(
-                    "T0410: Argument 3 of function \"now\" does not match function signature"
-                        .to_string(),
-                ));
-            }
-            let picture = text(0, "picture")?;
-            let timezone = text(1, "timezone")?;
-            if picture.is_none() && timezone.is_none() {
-                return Ok(crate::datetime::now());
-            }
-            Ok(crate::datetime::from_millis_with_picture(
-                crate::datetime::evaluation_millis() as f64,
-                picture.as_deref(),
-                timezone.as_deref(),
-            )?)
-        }
+        "now" => builtin_now(args),
         "millis" => {
             if !args.is_empty() {
                 return Err(EvaluatorError::EvaluationError(
@@ -1535,68 +1583,8 @@ pub(crate) fn dispatch_pure_with(
             }
             Ok(crate::datetime::millis())
         }
-        "toMillis" => {
-            // `<s-s?:n>` bounds the arity and rejects a null in either slot.
-            match &args[0] {
-                JValue::String(s) => {
-                    // Optional second argument is a picture string for custom parsing
-                    if args.len() == 2 {
-                        match &args[1] {
-                            JValue::String(picture) => {
-                                // Use custom picture format parsing
-                                Ok(crate::datetime::to_millis_with_picture(s, picture)?)
-                            }
-                            _ => Err(EvaluatorError::TypeError(
-                                "toMillis() second argument must be a string".to_string(),
-                            )),
-                        }
-                    } else {
-                        // Use ISO 8601 partial date parsing
-                        Ok(crate::datetime::to_millis(s)?)
-                    }
-                }
-                JValue::Undefined => Ok(JValue::Undefined),
-                _ => Err(EvaluatorError::TypeError(
-                    "toMillis() requires a string argument".to_string(),
-                )),
-            }
-        }
-        "fromMillis" => {
-            // `<n-s?s?:s>` bounds the arity and rejects a null in any slot.
-            match &args[0] {
-                JValue::Number(n) => {
-                    let picture = match args.get(1) {
-                        None | Some(JValue::Undefined) => None,
-                        Some(JValue::String(s)) => Some(s.to_string()),
-                        Some(_) => {
-                            return Err(EvaluatorError::TypeError(
-                                "fromMillis() second argument must be a string".to_string(),
-                            ))
-                        }
-                    };
-                    let timezone = match args.get(2) {
-                        None | Some(JValue::Undefined) => None,
-                        Some(JValue::String(s)) => Some(s.to_string()),
-                        Some(_) => {
-                            return Err(EvaluatorError::TypeError(
-                                "fromMillis() third argument must be a string".to_string(),
-                            ))
-                        }
-                    };
-
-                    Ok(crate::datetime::from_millis_with_picture(
-                        *n,
-                        picture.as_deref(),
-                        timezone.as_deref(),
-                    )?)
-                }
-                JValue::Null => Ok(JValue::Null),
-                JValue::Undefined => Ok(JValue::Undefined),
-                _ => Err(EvaluatorError::TypeError(
-                    "fromMillis() requires a number argument".to_string(),
-                )),
-            }
-        }
+        "toMillis" => builtin_to_millis(args),
+        "fromMillis" => builtin_from_millis(args),
 
         _ => unreachable!("dispatch_pure called with non-pure builtin: {}", name),
     }
