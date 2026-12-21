@@ -77,6 +77,13 @@ def _scaling_cases():
             list(range(5)),
         )
 
+        yield (
+            f"Sort with index binding ({size})",
+            "products#$i^(>price).$i",
+            {"products": [{"price": i} for i in values]},
+            iterations,
+            values[::-1],
+        )
         for groups, label in [(1, "one group"), (size // 10, "many groups")]:
             products = [{"category": f"g{i % groups}"} for i in values]
             expected = {f"g{i}": values[i::groups] for i in range(groups)}

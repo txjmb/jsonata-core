@@ -87,11 +87,26 @@ def test_lazy_sort_by_field_matches_eager(force_tree_walker):
 
 
 def test_lazy_tuple_stream_matches_eager(force_tree_walker):
-    # "products#$i.name" (index binding / tuple stream): each lazy element
-    # gets wrapped as {"@": <LazyPyDict>, "__tuple__": true, "$i": ...}; the
-    # tuple-unwrap sites must handle a LazyPyDict `@` value, not just Object.
+    # The tuple's focus can be a lazy dict.
     expr = "products#$i.name"
     assert lazy_eval(expr, PRODUCTS) == eager_eval(expr, PRODUCTS)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_tuple_like_keys_cannot_supply_bindings(reverse):
+    row = {"@": {"name": "inner"}, "__tuple__": True, "name": "outer", "$i": 99}
+    if reverse:
+        row = dict(reversed(row.items()))
+    data = {"items": [row]}
+    for evaluate in (lazy_eval, eager_eval):
+        assert evaluate("items.($i)", data) is None
+        assert evaluate('items#$i.{"name":name,"index":$i}', data) == {"name": "outer", "index": 0}
+        assert evaluate("items#$i[__tuple__].name", data) == "outer"
+
+
+def test_tuple_like_object_constructed_inside_indexed_path():
+    result = lazy_eval('items#$i.{"@":name,"__tuple__":true}', {"items": [{"name": "outer"}]})
+    assert result == {"@": "outer", "__tuple__": True}
 
 
 @pytest.mark.parametrize(

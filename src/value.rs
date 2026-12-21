@@ -320,7 +320,12 @@ impl<'a> IntoIterator for &'a JItems {
 /// the array-index keys first in ascending number, then every other key in
 /// insertion order. Building one orders it, and [`JMap::insert`] keeps it so.
 #[derive(Clone, Default, PartialEq)]
-pub struct JMap(IndexMap<String, JValue>);
+pub struct JMap {
+    fields: IndexMap<String, JValue>,
+    // Only the evaluator creates tuples. Neither JSON keys nor their order
+    // can turn an ordinary object into a set of path bindings.
+    tuple: bool,
+}
 
 /// The value of `key` when JavaScript treats it as an array index: `0`, or
 /// digits with no leading zero up to 4294967294.
@@ -356,24 +361,39 @@ fn order_keys(map: &mut IndexMap<String, JValue>) {
 }
 
 impl JMap {
+    /// Start a path tuple with its focus. Cloning the map keeps the tag.
+    pub(crate) fn tuple(focus: JValue) -> Self {
+        let mut fields = IndexMap::new();
+        fields.insert("@".to_owned(), focus);
+        Self {
+            fields,
+            tuple: true,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_tuple(&self) -> bool {
+        self.tuple
+    }
+
     /// Sets `key` to `value` and keeps JavaScript's key order: an existing
     /// key keeps its place, a new array-index key goes to its place among the
     /// index keys, and any other new key goes last. Returns the old value.
     pub fn insert(&mut self, key: String, value: JValue) -> Option<JValue> {
-        if let Some(slot) = self.0.get_mut(&key) {
+        if let Some(slot) = self.fields.get_mut(&key) {
             return Some(std::mem::replace(slot, value));
         }
         match array_index(&key) {
             Some(index) => {
                 let at = self
-                    .0
+                    .fields
                     .keys()
                     .position(|other| array_index(other).is_none_or(|other| other > index))
-                    .unwrap_or(self.0.len());
-                self.0.shift_insert(at, key, value);
+                    .unwrap_or(self.fields.len());
+                self.fields.shift_insert(at, key, value);
             }
             None => {
-                self.0.insert(key, value);
+                self.fields.insert(key, value);
             }
         }
         None
@@ -384,8 +404,8 @@ impl JMap {
     pub fn into_inner(mut self) -> IndexMap<String, JValue> {
         // Leaves an empty map behind, so this `JMap`'s drop has nothing to
         // walk; reusing the hasher avoids seeding a new one.
-        let empty = IndexMap::with_hasher(self.0.hasher().clone());
-        std::mem::replace(&mut self.0, empty)
+        let empty = IndexMap::with_hasher(self.fields.hasher().clone());
+        std::mem::replace(&mut self.fields, empty)
     }
 }
 
@@ -394,14 +414,14 @@ impl Deref for JMap {
 
     #[inline]
     fn deref(&self) -> &IndexMap<String, JValue> {
-        &self.0
+        &self.fields
     }
 }
 
 impl DerefMut for JMap {
     #[inline]
     fn deref_mut(&mut self) -> &mut IndexMap<String, JValue> {
-        &mut self.0
+        &mut self.fields
     }
 }
 
@@ -409,7 +429,10 @@ impl From<IndexMap<String, JValue>> for JMap {
     #[inline]
     fn from(mut map: IndexMap<String, JValue>) -> Self {
         order_keys(&mut map);
-        JMap(map)
+        Self {
+            fields: map,
+            tuple: false,
+        }
     }
 }
 
@@ -433,7 +456,7 @@ impl<'a> IntoIterator for &'a JMap {
 
     #[inline]
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
+        self.fields.iter()
     }
 }
 
@@ -443,21 +466,21 @@ impl<'a> IntoIterator for &'a mut JMap {
 
     #[inline]
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter_mut()
+        self.fields.iter_mut()
     }
 }
 
 /// Prints the map only, as `Rc<IndexMap>` did.
 impl fmt::Debug for JMap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.0, f)
+        fmt::Debug::fmt(&self.fields, f)
     }
 }
 
 impl Drop for JMap {
     #[inline]
     fn drop(&mut self) {
-        let map = &self.0;
+        let map = &self.fields;
         if !frees_only_scalars(map.len(), || map.values().any(frees_container)) {
             self.drop_items();
         }
@@ -469,8 +492,8 @@ impl JMap {
     /// small enough to inline.
     #[inline(never)]
     fn drop_items(&mut self) {
-        if must_drop_flat(|| self.0.values().any(frees_nested)) {
-            drop_deep(self.0.drain(..).map(|(_, value)| value));
+        if must_drop_flat(|| self.fields.values().any(frees_nested)) {
+            drop_deep(self.fields.drain(..).map(|(_, value)| value));
         }
     }
 }
@@ -543,7 +566,7 @@ fn frees_container(value: &JValue) -> bool {
 /// `frees_container` for an object payload.
 #[inline]
 fn frees_map(map: &Rc<JMap>) -> bool {
-    Rc::strong_count(map) == 1 && !map.0.is_empty()
+    Rc::strong_count(map) == 1 && !map.fields.is_empty()
 }
 
 /// True when dropping `value` frees a payload that itself holds a payload to
@@ -566,7 +589,7 @@ fn frees_nested(value: &JValue) -> bool {
 /// `frees_nested` for an object payload.
 #[inline]
 fn frees_nested_map(map: &Rc<JMap>) -> bool {
-    Rc::strong_count(map) == 1 && map.0.values().any(frees_container)
+    Rc::strong_count(map) == 1 && map.fields.values().any(frees_container)
 }
 
 /// The drop of a lazy Python dict wrapper holding containers (see
@@ -599,7 +622,7 @@ fn drop_deep(values: impl Iterator<Item = JValue>) {
             }
             JValue::Object(map) => {
                 if let Some(map) = Rc::get_mut(map) {
-                    pending.extend(map.0.drain(..).map(|(_, value)| value).filter(frees_nested));
+                    pending.extend(map.drain(..).map(|(_, value)| value).filter(frees_nested));
                 }
             }
             #[cfg(feature = "python")]
@@ -837,7 +860,7 @@ impl JValue {
     #[inline]
     pub fn as_object_mut(&mut self) -> Option<&mut IndexMap<String, JValue>> {
         match self {
-            JValue::Object(map) => Some(&mut Rc::make_mut(map).0),
+            JValue::Object(map) => Some(&mut Rc::make_mut(map).fields),
             _ => None,
         }
     }
