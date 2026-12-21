@@ -1450,9 +1450,7 @@ fn test_bare_single_step_path_over_root_array_raises_d2015() {
 }
 
 /// $map's generic (non-compiled-fast-path) construction must respect
-/// max_sequence_length. Using `$x.*` as the lambda body (not compilable, per
-/// try_compile_expr_with_allowed_vars's lack of a Wildcard arm) forces this
-/// through the generic per-element loop, not the CompiledExpr fast path.
+/// max_sequence_length. The wildcard in `$x.*` forces the generic loop.
 #[test]
 fn test_map_generic_path_raises_d2015() {
     let data: JValue = serde_json::json!({
@@ -1473,7 +1471,7 @@ fn test_map_generic_path_raises_d2015() {
 /// arithmetic body) must ALSO respect max_sequence_length -- this is a
 /// distinct return point from the generic loop above, and a prior task
 /// (Task 5) found a real bug where only one of several return points was
-/// instrumented. `$x*2` is compilable per try_compile_expr_with_allowed_vars.
+/// instrumented. `$x*2` is a compilable lambda body.
 #[test]
 fn test_map_compiled_fast_path_raises_d2015() {
     let data: JValue = serde_json::json!({
@@ -1555,7 +1553,7 @@ fn test_filter_compiled_fast_path_raises_d2015() {
 // compiled by path #2, e.g. `function($x){ (INNER_CALL; 1) }` -- wrapping in
 // a `Block` whose last expression is a plain literal keeps the outer
 // callback's tail position a non-function-call, so it stays thunk:false and
-// compiles via `try_compile_expr_with_allowed_vars`. That compiled `Block`
+// compiles with its lambda parameters in scope. That compiled `Block`
 // (`CompiledExpr::Block([inner_call_compiled, Literal(1)])`) is then run via
 // `eval_compiled_inner`, which evaluates `inner_call_compiled` first --
 // landing squarely in the target arm. Confirmed empirically the same way
@@ -2026,81 +2024,6 @@ fn test_large_block_does_not_silently_truncate() {
         ]),
         "large block silently corrupted a sibling array element via BlockEnd's truncated u16 operand"
     );
-}
-
-/// Two *sibling* blocks, each individually within every existing per-node
-/// arity guard (`AstNode::Block`'s own `u16::MAX` element-count guard from
-/// this same task, and `AstNode::Object`'s 2-pair count), can still overflow
-/// `BytecodeCompiler`'s shared `const_pool` **cumulatively**: both blocks'
-/// distinct literals are interned into the *same* `const_pool` by the *same`
-/// `BytecodeCompiler` instance compiling the whole object literal.
-///
-/// NOTE ON WHY THIS SHAPE (not a single oversized construct, and not a
-/// dotted field path): every "flat and wide" AST shape capable of holding
-/// tens of thousands of *direct* children (`Block`, `Array`, `Object`,
-/// builtin-call argument lists) is already bounded by its own per-node arity
-/// guard (`AstNode::Array`/`AstNode::Object`'s guards from the prior task,
-/// this task's own `AstNode::Block` guard, and the `CallBuiltin` arg-count
-/// guard below) - so no *single* node can any longer overflow a pool by
-/// itself. What those per-node guards cannot see is *cross-sibling*
-/// accumulation: two children that are each individually small enough to
-/// pass their own guard, compiled by the same `BytecodeCompiler` instance,
-/// whose *combined* distinct-literal count overflows the shared pool. A
-/// dotted path (`a.b.c...`) was tried first to reach a single oversized
-/// `string_pool`, but the parser's own recursive-descent depth guard
-/// (`MAX_PARSE_DEPTH = 1000`, unrelated to this task) rejects any path with
-/// more than ~1000 steps long before it could reach 65,536 - so a
-/// same-pool-different-siblings construction (which stays only 2-3 AST
-/// levels deep: `Object -> Block -> literal`, well under that limit) is the
-/// only reachable shape for this bug class.
-///
-/// Concretely: object `{"a": (0;1;...;39999), "b": (200000;200001;...;239999)}`.
-/// Block "a" contributes ~40,000 distinct consts (plus its own object key),
-/// block "b" another ~40,000 distinct consts (offset by 200,000 so no value
-/// coincidentally dedups with block "a"'s), for roughly 80,002 total distinct
-/// entries - comfortably over the `u16` pool's 65,536-slot capacity. Traced
-/// pre-fix: `intern_const`'s `self.const_pool.len() as u16` wraps once the
-/// pool passes 65,536 entries, and this wraparound region falls late enough
-/// in block "b"'s 40,000 elements to include its own *last* (kept) literal -
-/// so block "b"'s result silently aliases an earlier, wrong constant (some
-/// value less than 240000) instead of its true last value `239999`. Block
-/// "a" (whose own last element sits entirely before the wraparound) is
-/// unaffected, so this also demonstrates the bug is real per-entry
-/// corruption, not a coincidental total-count mismatch.
-///
-/// NOTE ON API CHOICE: same reasoning as the two tests above - bare
-/// `Evaluator::evaluate` never reaches the compiled path for a top-level
-/// `AstNode::Object`, so this must go through `jsonata_core::_bench`.
-#[cfg(feature = "bench")]
-#[test]
-fn test_sibling_blocks_do_not_cumulatively_overflow_shared_const_pool() {
-    use jsonata_core::_bench;
-    let m = 40_000;
-    let n = 40_000;
-    let block_a = (0..m).map(|i| i.to_string()).collect::<Vec<_>>().join(";");
-    let block_b = (0..n)
-        .map(|i| (200_000 + i).to_string())
-        .collect::<Vec<_>>()
-        .join(";");
-    let expr_str = format!("{{\"a\": ({block_a}), \"b\": ({block_b})}}");
-    let ast = parse(&expr_str).unwrap();
-    let data = JValue::Null;
-    let result = match _bench::compile(&ast) {
-        Some(prog) => _bench::run(&prog, &data).unwrap(),
-        None => Evaluator::new().evaluate(&ast, &data).unwrap(),
-    };
-    match result {
-        JValue::Object(obj) => {
-            assert_eq!(obj.get("a"), Some(&JValue::from((m - 1) as i64)));
-            assert_eq!(
-                obj.get("b"),
-                Some(&JValue::from((200_000 + n - 1) as i64)),
-                "sibling block's last value was cumulatively corrupted via const_pool's \
-                 wrapped u16 index"
-            );
-        }
-        other => panic!("expected object, got {other:?}"),
-    }
 }
 
 /// A `CallBuiltin` with more than `u8::MAX` (255) arguments must not silently

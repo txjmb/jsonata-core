@@ -10,6 +10,15 @@ import jsonatapy
 import pytest
 
 
+def test_field_name_pool_overflow_preserves_both_block_results() -> None:
+    """A 65,537th field name must not wrap around to the first field."""
+    left = ";".join(f"f{i}" for i in range(32_768))
+    right = ";".join(f"f{i}" for i in range(32_768, 65_537))
+    expr = jsonatapy.compile(f"[({left}),({right})]")
+    data = {"f0": "wrong", "f32767": "left", "f65536": "right"}
+    assert expr.evaluate(data) == ["left", "right"]
+
+
 @pytest.mark.parametrize("force_tw", [False, True], ids=["vm", "tree_walker"])
 def test_ieee754_i64_max_boundary_does_not_truncate(force_tw: bool) -> None:
     """2**63 (9223372036854775808.0) must not saturate to i64::MAX (2**63 - 1)."""

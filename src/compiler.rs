@@ -78,8 +78,7 @@ impl BytecodeCompiler {
         self.instrs.len()
     }
 
-    /// Intern a `JValue` constant and return its pool index, or `None` if the
-    /// constant pool exceeds `u16::MAX`.
+    /// Reuse an existing constant even when every index is taken.
     fn intern_const(&mut self, v: JValue) -> Option<u16> {
         if let Some(key) = ConstKey::from_value(&v) {
             if let Some(&idx) = self.const_intern.get(&key) {
@@ -95,8 +94,7 @@ impl BytecodeCompiler {
         Some(idx)
     }
 
-    /// Intern a string and return its pool index, or `None` if the string pool
-    /// exceeds `u16::MAX`.
+    /// Reuse an existing string even when every index is taken.
     fn intern_str(&mut self, s: &str) -> Option<u16> {
         if let Some(&idx) = self.string_intern.get(s) {
             return Some(idx);
@@ -396,8 +394,6 @@ impl BytecodeCompiler {
                 for (i, e) in exprs.iter().enumerate() {
                     self.compile_expr(e)?;
                     if i + 1 < n {
-                        // Discard intermediate block values immediately instead
-                        // of retaining them on the operand stack until BlockEnd.
                         self.emit(Instr::Pop);
                     }
                 }
@@ -434,8 +430,9 @@ impl BytecodeCompiler {
     // ── Public interface ─────────────────────────────────────────────────
 
     /// Compile a `CompiledExpr` tree into a `BytecodeProgram`.
-    /// Returns `None` if any pool or jump offset overflows its encoding,
-    /// allowing the caller to fall back cleanly to the tree-walking evaluator.
+    /// Each program checks new pool indices as it emits instructions. Reused
+    /// entries and subprograms with their own pools make a node count unreliable.
+    /// An unencodable index, operand or jump returns `None` for tree-walker fallback.
     pub(crate) fn compile(expr: &CompiledExpr) -> Option<BytecodeProgram> {
         let mut c = BytecodeCompiler::new();
         c.compile_expr(expr)?;
