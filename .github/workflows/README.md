@@ -152,7 +152,11 @@ Results appear in the Security tab and as the `CodeQL` check on pull requests.
 - Spell checking (codespell)
 - File size limits (<500KB)
 - TODO/FIXME detection in main branch
-- Code coverage reporting
+- Rust line coverage (Tarpaulin's LLVM engine, default features plus `cli`).
+  Find the percentage in the run summary and the HTML and Cobertura XML files
+  in the `coverage-report` artifact for 30 days. Same-repository PRs also get
+  one updated comment, except for Dependabot. Failed tests or missing reports
+  fail **Code Coverage** independently of **Lint Summary**.
 
 **Usage:**
 ```bash

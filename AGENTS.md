@@ -145,7 +145,7 @@ submodule on a `sync/*` branch, runs the tests and opens a PR.
 | Workflow | Runs on | What it does |
 |---|---|---|
 | `test.yml` (Test Suite) | push to main/develop/`sync/**`, PRs | minimum Rust version check (default, no default and all features, plus the CLI), Rust tests (Linux, Windows), Python 3.11 to 3.15 matrix, reference suite with VM and forced tree-walker, macOS allocator check. Gate job: **All Tests Passed** |
-| `lint.yml` (Code Quality) | push to main, PRs | rustfmt, clippy, ruff, mypy, commit messages, codespell, file sizes, reference-stats check, TODO scan, coverage. Gate job: **Lint Summary** (blocks on fmt, clippy, ruff; mypy, spelling and file size only warn) |
+| `lint.yml` (Code Quality) | push to main, PRs | rustfmt, clippy, ruff, mypy, commit messages, codespell, file sizes, reference-stats check, TODO scan. **Lint Summary** checks fmt, clippy, ruff and reference stats. **Code Coverage** runs separately with the CLI enabled and requires XML and HTML reports |
 | `security.yml` | push, PRs, daily | cargo-audit, cargo-deny, pip-audit, dependency review, gitleaks. CodeQL runs separately via GitHub default setup |
 | `capi.yml` | changes to `src/capi.rs`, `bindings/c/` | C ABI tests and C/C++ smoke build |
 | `playground.yml` | changes to `src/`, `bindings/wasm/`, `playground/` | builds WASM for every version in `playground/versions.json`, checks examples, deploys on main |

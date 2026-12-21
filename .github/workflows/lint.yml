@@ -395,71 +395,96 @@ jobs:
     name: Code Coverage
     runs-on: ubuntu-latest
     timeout-minutes: 30
-
-    permissions:
-      contents: read
-      pull-requests: write
+    outputs:
+      percent: ${{ steps.report.outputs.percent }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Tarpaulin
+        run: cargo install cargo-tarpaulin --version 0.39.0 --locked
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install tarpaulin
-        run: cargo install cargo-tarpaulin
-
+      # LLVM avoids ptrace stops that can exhaust the host callback timeout
+      # before the first call. The CLI fixtures need the jsonata binary.
       - name: Generate coverage
-        continue-on-error: true
         run: |
-          cargo tarpaulin \
-            --out xml \
-            --out html \
-            --output-dir coverage \
-            --exclude-files "target/*" \
-            --timeout 300
+          cargo tarpaulin --locked --engine llvm --features cli \
+            --out xml html --output-dir coverage \
+            --exclude-files "target/*" --timeout 300
+
+      - name: Validate and summarize coverage
+        id: report
+        run: |
+          test -s coverage/tarpaulin-report.html
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse("coverage/cobertura.xml").getroot()
+          covered = int(root.attrib["lines-covered"])
+          total = int(root.attrib["lines-valid"])
+          if root.tag != "coverage" or not 0 < covered <= total:
+              raise SystemExit(f"Invalid line coverage counts {covered}/{total}")
+          percent = f"{100 * covered / total:.2f}"
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"percent={percent}", file=output)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"Rust line coverage **{percent}%** ({covered:,} of {total:,} lines)", file=summary)
+          PY
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-report
-          path: coverage/
+          path: |
+            coverage/cobertura.xml
+            coverage/tarpaulin-report.html
+          if-no-files-found: error
           retention-days: 30
 
-      - name: Comment coverage on PR
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const fs = require('fs');
-
-            // Read coverage XML and extract percentage (simplified)
-            try {
-              const xml = fs.readFileSync('coverage/cobertura.xml', 'utf8');
-              const match = xml.match(/line-rate="([0-9.]+)"/);
-              const coverage = match ? (parseFloat(match[1]) * 100).toFixed(2) : 'N/A';
-
-              const body = `## 📊 Code Coverage
-
-              **Coverage:** ${coverage}%
-
-              Full coverage report available in workflow artifacts.`;
-
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: context.issue.number,
-                body: body
-              });
-            } catch (e) {
-              console.log('Could not read coverage data');
-            }
+  # Keep write access out of the job that runs PR code.
+  coverage-comment:
+    name: Comment coverage on PR
+    needs: code-coverage
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Update the coverage comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PERCENT: ${{ needs.code-coverage.outputs.percent }}
+        run: |
+          set -euo pipefail
+          [[ "$PERCENT" =~ ^[0-9]{1,3}\.[0-9]{2}$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          current=$(gh api "$repo/pulls/$PR" --jq .head.sha)
+          if [[ "$current" != "$HEAD_SHA" ]]; then
+            echo "A newer revision is already on the PR."
+            exit 0
+          fi
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body="<!-- rust-line-coverage -->
+          Rust line coverage **$PERCENT%** on ${HEAD_SHA:0:7} · [HTML and XML reports]($run#artifacts)"
+          id=$(gh api --paginate "$repo/issues/$PR/comments" --jq '
+            .[] | select(.user.login == "github-actions[bot]" and
+              (.body | startswith("<!-- rust-line-coverage -->"))) | .id')
+          if [[ -n "$id" ]]; then
+            gh api --silent -X PATCH "$repo/issues/comments/$id" -f body="$body"
+          else
+            gh api --silent "$repo/issues/$PR/comments" -f body="$body"
+          fi
 
   lint-summary:
     name: Lint Summary
