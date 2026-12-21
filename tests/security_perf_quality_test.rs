@@ -386,3 +386,198 @@ fn test_timeout_triggers_after_slow_host_function_calls() {
         );
     }
 }
+
+#[test]
+fn test_sort_single_and_multi_term_fast_paths() {
+    // Mixed key orders (forces positional shape-cache miss & update) + missing field
+    // (undefined must sort last in both ascending and descending directions).
+    let mixed: JValue = json!({
+        "a": [
+            {"id": 1, "v": 3},
+            {"extra": true, "id": 2},
+            {"v": 1, "id": 3},
+            {"id": 4, "v": 2}
+        ]
+    })
+    .into();
+    assert_eq!(
+        eval_both("a^(<v).id", &mixed),
+        JValue::from(json!([3, 4, 1, 2]))
+    );
+    assert_eq!(
+        eval_both("a^(>v).id", &mixed),
+        JValue::from(json!([1, 4, 3, 2]))
+    );
+
+    // Tuple-stream single-term sort preserves outer `$i` binding.
+    let tuple_data: JValue = json!({"a": [{"v": 1}, {"v": 3}, {"v": 2}]}).into();
+    assert_eq!(
+        eval_both(
+            r#"($i := 99; $r := a#$i^(>v).$i; {"r": $r, "i": $i})"#,
+            &tuple_data
+        ),
+        JValue::from(json!({"r": [1, 2, 0], "i": 99}))
+    );
+
+    // Multi-term simple fields, mixed simple + complex, and complex tuple-stream sort.
+    let multi: JValue = json!({
+        "a": [
+            {"id": 1, "c": "b", "v": 1, "q": 1},
+            {"id": 2, "c": "a", "v": 2, "q": 3},
+            {"id": 3, "c": "a", "v": 5, "q": 2},
+            {"id": 4, "v": 10, "q": 1}
+        ]
+    })
+    .into();
+    assert_eq!(
+        eval_both("a^(c, >v).id", &multi),
+        JValue::from(json!([3, 2, 1, 4]))
+    );
+    assert_eq!(
+        eval_both("a^(c, >(v * q)).id", &multi),
+        JValue::from(json!([3, 2, 1, 4]))
+    );
+
+    let tuple_multi: JValue = json!({"a": [{"v": 30}, {"v": 10}, {"v": 20}, {"v": 5}]}).into();
+    assert_eq!(
+        eval_both("a#$i^(>($i % 2), <v).$i", &tuple_multi),
+        JValue::from(json!([3, 1, 2, 0]))
+    );
+
+    // Explicit null and mixed key types still raise T2008 / T2007.
+    let with_null: JValue = json!({"a": [{"v": 1}, {"v": null}]}).into();
+    eval_both_err("a^(v)", &with_null, EvaluatorOptions::default(), "T2008");
+
+    let mixed_types: JValue = json!({"a": [{"v": 1}, {"v": "two"}]}).into();
+    eval_both_err("a^(v)", &mixed_types, EvaluatorOptions::default(), "T2007");
+
+    let array_field: JValue = json!({"a": [{"v": [1, 2]}, {"v": [3]}]}).into();
+    eval_both_err("a^(v)", &array_field, EvaluatorOptions::default(), "T2008");
+
+    // Complex sort term failing mid-sort must restore outer `$` and tuple bindings.
+    let mut ctx = Context::new();
+    ctx.bind("i".to_string(), JValue::Number(77.0));
+    ctx.bind("$".to_string(), JValue::String("outer".into()));
+    let mut ev = Evaluator::with_context(ctx);
+    let ast = parse("a#$i^($error('boom'))").unwrap();
+    let err = ev
+        .evaluate(&ast, &tuple_data)
+        .expect_err("expected $error to abort sort");
+    assert!(err.to_string().contains("D3137"), "got: {err}");
+    let check_ast = parse("[$i, $]").unwrap();
+    assert_eq!(
+        ev.evaluate(&check_ast, &JValue::Null).unwrap(),
+        JValue::from(json!([77, "outer"]))
+    );
+}
+
+#[test]
+fn test_tuple_projection_and_index_stage_fast_paths() {
+    let data: JValue = json!({
+        "x": [10, 20],
+        "a": ["x", "y"],
+        "items": [
+            {"name": "first", "tags": ["a", "b"]},
+            {"other": 1, "name": "second"},
+            {"tags": ["c"]}
+        ]
+    })
+    .into();
+
+    // Final variable projection: fallback to outer var, builtin, non-cons array flatten,
+    // cons array preservation, and max_stack_depth fallback parity.
+    assert_eq!(
+        eval_both("($v := 42; x#$i.$v)", &data),
+        JValue::from(json!([42, 42]))
+    );
+    assert_eq!(
+        eval_both("($arr := [1, 2]; x#$i.$arr)", &data),
+        JValue::from(json!([1, 2, 1, 2]))
+    );
+    assert_eq!(
+        eval_both("x.[1, 2]@$arr.$arr", &data),
+        JValue::from(json!([[1, 2], [1, 2]]))
+    );
+    assert_eq!(
+        eval_both("$count(x#$i.$string)", &data),
+        JValue::Number(2.0)
+    );
+    assert_eq!(eval_both("x#$i.$missing", &data), JValue::Undefined);
+
+    // Depth-tracked path must match untracked fast path.
+    let depth_opts = EvaluatorOptions {
+        max_stack_depth: Some(64),
+        ..Default::default()
+    };
+    let compiled = Expression::compile_with_options("x#$i.$i", depth_opts).unwrap();
+    assert_eq!(
+        compiled.evaluate(&data).unwrap(),
+        JValue::from(json!([0, 1]))
+    );
+
+    // Final field projection over tuple stream: mixed shapes + array flattening + D2015.
+    assert_eq!(
+        eval_both("items#$i.name", &data),
+        JValue::from(json!(["first", "second"]))
+    );
+    assert_eq!(
+        eval_both("items#$i.tags", &data),
+        JValue::from(json!(["a", "b", "c"]))
+    );
+    let seq_opts = EvaluatorOptions {
+        max_sequence_length: Some(2),
+        ..Default::default()
+    };
+    eval_both_err("items#$i.tags", &data, seq_opts, "D2015");
+
+    // Stage::Index on repeated tuples must clone-on-write via Rc::make_mut so each
+    // duplicate tuple receives its own post-filter index.
+    assert_eq!(
+        eval_both(r#"a#$i[[0,0]]#$j.($i & ":" & $j)"#, &data),
+        JValue::from(json!(["0:0", "0:1"]))
+    );
+}
+
+#[test]
+fn test_group_expression_fast_paths_and_cancellation() {
+    use jsonata_core::evaluator::CancelToken;
+
+    let data: JValue = json!({
+        "a": [
+            {"c": "x", "v": 1},
+            {"v": 2, "c": "x"},
+            {"c": "y", "v": 5},
+            {"v": 9}
+        ]
+    })
+    .into();
+    assert_eq!(
+        eval_both("a{c: $sum(v)}", &data),
+        JValue::from(json!({"x": 3, "y": 5}))
+    );
+    assert_eq!(
+        eval_both("a#$i{c: $i}", &data),
+        JValue::from(json!({"x": [0, 1], "y": 2}))
+    );
+    // Variable not present on tuple falls back to outer binding cleanly.
+    assert_eq!(
+        eval_both("($outer := 99; a#$i{c: $outer})", &data),
+        JValue::from(json!({"x": 99, "y": 99}))
+    );
+
+    // Non-string key (T1003) and duplicate key across pattern entries (D1009).
+    let bad_key: JValue = json!({"a": [{"c": 123}]}).into();
+    eval_both_err("a{c: $}", &bad_key, EvaluatorOptions::default(), "T1003");
+    eval_both_err("a{c: v, c: v}", &data, EvaluatorOptions::default(), "D1009");
+
+    // Pre-cancelled token triggers U1003 in simple-field sort, grouping, and projection.
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let opts = EvaluatorOptions {
+        cancel: Some(cancel),
+        ..Default::default()
+    };
+    for expr in ["a^(>v)", "a#$i{c: $i}", "a#$i.$i", "a#$i.c"] {
+        eval_both_err(expr, &data, opts.clone(), "U1003");
+    }
+}
