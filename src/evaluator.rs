@@ -3865,6 +3865,486 @@ impl TupleKeyBindings {
     }
 }
 
+/// Input to `Evaluator::create_tuple_stream`: either an owned tuple stream
+/// from the previous path step (preserving `Rc::strong_count == 1` for
+/// in-place tuple updates) or a borrowed plain value.
+enum TupleInput<'a> {
+    Stream(Vec<JValue>),
+    Value(&'a JValue),
+}
+
+/// Compact inline positional slot for `TuplePred` map lookups (`u32::MAX` = uncached).
+struct TupleSlot(std::cell::Cell<u32>);
+
+impl TupleSlot {
+    const EMPTY: u32 = u32::MAX;
+
+    #[inline]
+    fn empty() -> Self {
+        Self(std::cell::Cell::new(Self::EMPTY))
+    }
+
+    #[inline]
+    fn get<'a>(&self, map: &'a JMap, key: &str) -> Option<&'a JValue> {
+        let idx = self.0.get();
+        if idx != Self::EMPTY {
+            if let Some((k, v)) = map.get_index(idx as usize) {
+                if k == key {
+                    return Some(v);
+                }
+            }
+        }
+        match map.get_full(key) {
+            Some((idx, _, v)) => {
+                if let Ok(compact) = u32::try_from(idx) {
+                    if compact != Self::EMPTY {
+                        self.0.set(compact);
+                    }
+                }
+                Some(v)
+            }
+            None => None,
+        }
+    }
+}
+
+/// Compiled filter predicate for `Evaluator::apply_tuple_stages`.
+///
+/// Evaluates predicates over tuple rows (`[%.price > 50]`, `[$p.inStock]`,
+/// `[$i < 5]`, `[$l.isbn = $b.isbn]`, etc.) directly against the tuple `JMap`
+/// without mutating `Evaluator::context` via `bind_tuple_keys`/`restore`,
+/// without walking the AST per row, and without cloning intermediate `JValue`s.
+enum TuplePred {
+    Literal(JValue),
+    Focus,
+    FocusField {
+        field: String,
+        from_dollar: bool,
+        slot: TupleSlot,
+    },
+    NestedFocusField(String, String, TupleSlot, TupleSlot),
+    TupleKey {
+        tuple_key: String,
+        outer_name: String,
+        slot: TupleSlot,
+    },
+    TupleKeyField {
+        tuple_key: String,
+        outer_name: String,
+        field: String,
+        key_slot: TupleSlot,
+        field_slot: TupleSlot,
+    },
+    Compare {
+        op: CompiledCmp,
+        lhs: Box<TuplePred>,
+        rhs: Box<TuplePred>,
+    },
+    Arithmetic {
+        op: CompiledArithOp,
+        lhs: Box<TuplePred>,
+        rhs: Box<TuplePred>,
+    },
+    And(Box<TuplePred>, Box<TuplePred>),
+    Or(Box<TuplePred>, Box<TuplePred>),
+    Not(Box<TuplePred>),
+    Negate(Box<TuplePred>),
+}
+
+impl TuplePred {
+    const MAX_DEPTH: usize = 64;
+
+    fn compile(node: &AstNode, ev: &Evaluator) -> Option<Self> {
+        Self::compile_inner(node, ev, 0)
+    }
+
+    fn is_plain_step(step: &PathStep) -> bool {
+        step.stages.is_empty()
+            && step.focus.is_none()
+            && step.index_var.is_none()
+            && step.ancestor_label.is_none()
+            && !step.is_tuple
+            && !step.inner_tuple
+    }
+
+    fn compile_inner(node: &AstNode, ev: &Evaluator, depth: usize) -> Option<Self> {
+        use crate::ast::{BinaryOp, UnaryOp};
+        if depth > Self::MAX_DEPTH {
+            return None;
+        }
+        match node {
+            AstNode::String(s) => Some(Self::Literal(JValue::string(s.clone()))),
+            AstNode::Number(n) => Some(Self::Literal(JValue::Number(*n))),
+            AstNode::Boolean(b) => Some(Self::Literal(JValue::Bool(*b))),
+            AstNode::Null => Some(Self::Literal(JValue::Null)),
+            AstNode::Name(field) => Some(Self::FocusField {
+                field: field.clone(),
+                from_dollar: false,
+                slot: TupleSlot::empty(),
+            }),
+            AstNode::Variable(var) if var.is_empty() => Some(Self::Focus),
+            AstNode::Variable(var) if !ev.is_function_name(var) => Some(Self::TupleKey {
+                tuple_key: format!("${var}"),
+                outer_name: var.clone(),
+                slot: TupleSlot::empty(),
+            }),
+            AstNode::Parent(label) => Some(Self::TupleKey {
+                tuple_key: label.clone(),
+                outer_name: label.clone(),
+                slot: TupleSlot::empty(),
+            }),
+            AstNode::Path { steps } => match steps.as_slice() {
+                [s0] if Self::is_plain_step(s0) => Self::compile_inner(&s0.node, ev, depth + 1),
+                [s0, s1] if Self::is_plain_step(s0) && Self::is_plain_step(s1) => {
+                    let AstNode::Name(field) = &s1.node else {
+                        return None;
+                    };
+                    match &s0.node {
+                        AstNode::Parent(label) => Some(Self::TupleKeyField {
+                            tuple_key: label.clone(),
+                            outer_name: label.clone(),
+                            field: field.clone(),
+                            key_slot: TupleSlot::empty(),
+                            field_slot: TupleSlot::empty(),
+                        }),
+                        AstNode::Variable(var) if var.is_empty() => Some(Self::FocusField {
+                            field: field.clone(),
+                            from_dollar: true,
+                            slot: TupleSlot::empty(),
+                        }),
+                        AstNode::Variable(var) if !ev.is_function_name(var) => {
+                            Some(Self::TupleKeyField {
+                                tuple_key: format!("${var}"),
+                                outer_name: var.clone(),
+                                field: field.clone(),
+                                key_slot: TupleSlot::empty(),
+                                field_slot: TupleSlot::empty(),
+                            })
+                        }
+                        AstNode::Name(outer) => Some(Self::NestedFocusField(
+                            outer.clone(),
+                            field.clone(),
+                            TupleSlot::empty(),
+                            TupleSlot::empty(),
+                        )),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            AstNode::Block(exprs) if exprs.len() == 1 => {
+                Self::compile_inner(&exprs[0], ev, depth + 1)
+            }
+            AstNode::Binary { op, lhs, rhs } => {
+                let l = Box::new(Self::compile_inner(lhs, ev, depth + 1)?);
+                let r = Box::new(Self::compile_inner(rhs, ev, depth + 1)?);
+                match op {
+                    BinaryOp::Equal => Some(Self::Compare {
+                        op: CompiledCmp::Eq,
+                        lhs: l,
+                        rhs: r,
+                    }),
+                    BinaryOp::NotEqual => Some(Self::Compare {
+                        op: CompiledCmp::Ne,
+                        lhs: l,
+                        rhs: r,
+                    }),
+                    BinaryOp::LessThan => Some(Self::Compare {
+                        op: CompiledCmp::Lt,
+                        lhs: l,
+                        rhs: r,
+                    }),
+                    BinaryOp::LessThanOrEqual => Some(Self::Compare {
+                        op: CompiledCmp::Le,
+                        lhs: l,
+                        rhs: r,
+                    }),
+                    BinaryOp::GreaterThan => Some(Self::Compare {
+                        op: CompiledCmp::Gt,
+                        lhs: l,
+                        rhs: r,
+                    }),
+                    BinaryOp::GreaterThanOrEqual => Some(Self::Compare {
+                        op: CompiledCmp::Ge,
+                        lhs: l,
+                        rhs: r,
+                    }),
+                    BinaryOp::Add => Some(Self::Arithmetic {
+                        op: CompiledArithOp::Add,
+                        lhs: l,
+                        rhs: r,
+                    }),
+                    BinaryOp::Subtract => Some(Self::Arithmetic {
+                        op: CompiledArithOp::Sub,
+                        lhs: l,
+                        rhs: r,
+                    }),
+                    BinaryOp::Multiply => Some(Self::Arithmetic {
+                        op: CompiledArithOp::Mul,
+                        lhs: l,
+                        rhs: r,
+                    }),
+                    BinaryOp::Divide => Some(Self::Arithmetic {
+                        op: CompiledArithOp::Div,
+                        lhs: l,
+                        rhs: r,
+                    }),
+                    BinaryOp::Modulo => Some(Self::Arithmetic {
+                        op: CompiledArithOp::Mod,
+                        lhs: l,
+                        rhs: r,
+                    }),
+                    BinaryOp::And => Some(Self::And(l, r)),
+                    BinaryOp::Or => Some(Self::Or(l, r)),
+                    _ => None,
+                }
+            }
+            AstNode::Unary { op, operand } => {
+                let inner = Box::new(Self::compile_inner(operand, ev, depth + 1)?);
+                match op {
+                    UnaryOp::Not => Some(Self::Not(inner)),
+                    UnaryOp::Negate => Some(Self::Negate(inner)),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn lookup_key<'a>(
+        tuple_obj: &'a JMap,
+        at: &'a JValue,
+        ev: &'a Evaluator,
+        tuple_key: &str,
+        outer_name: &str,
+        slot: &TupleSlot,
+    ) -> Option<&'a JValue> {
+        if let Some(v) = slot.get(tuple_obj, tuple_key) {
+            return Some(v);
+        }
+        if let Some(v) = ev.context.lookup(outer_name) {
+            return Some(v);
+        }
+        if let JValue::Object(inner) = at {
+            if inner.is_tuple() {
+                return inner.get(tuple_key);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn lookup_field<'a>(
+        target: &'a JValue,
+        field: &str,
+        slot: &TupleSlot,
+        from_dollar: bool,
+        ev: &Evaluator,
+    ) -> Result<Cow<'a, JValue>, EvaluatorError> {
+        match target {
+            JValue::Object(obj) if !obj.is_tuple() => Ok(slot
+                .get(obj, field)
+                .map_or(Cow::Owned(JValue::Undefined), Cow::Borrowed)),
+            #[cfg(feature = "python")]
+            JValue::LazyPyDict(lazy) => Ok(Cow::Owned(lazy.get_field(field)?)),
+            JValue::Array(_) | JValue::Object(_) => {
+                let step = CompiledStep {
+                    field: field.to_owned(),
+                    filter: None,
+                    run_on_nothing: false,
+                };
+                Ok(Cow::Owned(
+                    compiled_eval_field_path(
+                        std::slice::from_ref(&step),
+                        from_dollar,
+                        target,
+                        None,
+                        None,
+                        &ev.options,
+                        ev.start_time,
+                    )?
+                    .unwrap_sequence(),
+                ))
+            }
+            _ => Ok(Cow::Owned(JValue::Undefined)),
+        }
+    }
+
+    fn eval<'a>(
+        &'a self,
+        tuple_obj: &'a JMap,
+        at: &'a JValue,
+        ev: &'a Evaluator,
+    ) -> Result<Cow<'a, JValue>, EvaluatorError> {
+        match self {
+            Self::Literal(v) => Ok(Cow::Borrowed(v)),
+            Self::Focus => Ok(match at {
+                JValue::Object(o) if o.is_tuple() => {
+                    Cow::Borrowed(o.get("@").unwrap_or(&JValue::Undefined))
+                }
+                JValue::Array(a) if a.outer_wrapper => Cow::Owned(at.bare()),
+                _ => Cow::Borrowed(at),
+            }),
+            Self::FocusField {
+                field,
+                from_dollar,
+                slot,
+            } => Self::lookup_field(at, field, slot, *from_dollar, ev),
+            Self::NestedFocusField(outer, inner, outer_slot, inner_slot) => match at {
+                JValue::Object(obj) if !obj.is_tuple() => match outer_slot.get(obj, outer) {
+                    Some(mid) => Self::lookup_field(mid, inner, inner_slot, false, ev),
+                    None => Ok(Cow::Owned(JValue::Undefined)),
+                },
+                #[cfg(feature = "python")]
+                JValue::LazyPyDict(lazy) => {
+                    let mid = lazy.get_field(outer)?;
+                    match mid {
+                        JValue::Object(nested) if !nested.is_tuple() => Ok(Cow::Owned(
+                            inner_slot
+                                .get(&nested, inner)
+                                .cloned()
+                                .unwrap_or(JValue::Undefined),
+                        )),
+                        JValue::LazyPyDict(nested) => Ok(Cow::Owned(nested.get_field(inner)?)),
+                        JValue::Array(_) | JValue::Object(_) => {
+                            let steps = [
+                                CompiledStep {
+                                    field: outer.clone(),
+                                    filter: None,
+                                    run_on_nothing: false,
+                                },
+                                CompiledStep {
+                                    field: inner.clone(),
+                                    filter: None,
+                                    run_on_nothing: false,
+                                },
+                            ];
+                            Ok(Cow::Owned(
+                                compiled_eval_field_path(
+                                    &steps,
+                                    false,
+                                    at,
+                                    None,
+                                    None,
+                                    &ev.options,
+                                    ev.start_time,
+                                )?
+                                .unwrap_sequence(),
+                            ))
+                        }
+                        _ => Ok(Cow::Owned(JValue::Undefined)),
+                    }
+                }
+                JValue::Array(_) | JValue::Object(_) => {
+                    let steps = [
+                        CompiledStep {
+                            field: outer.clone(),
+                            filter: None,
+                            run_on_nothing: false,
+                        },
+                        CompiledStep {
+                            field: inner.clone(),
+                            filter: None,
+                            run_on_nothing: false,
+                        },
+                    ];
+                    Ok(Cow::Owned(
+                        compiled_eval_field_path(
+                            &steps,
+                            false,
+                            at,
+                            None,
+                            None,
+                            &ev.options,
+                            ev.start_time,
+                        )?
+                        .unwrap_sequence(),
+                    ))
+                }
+                _ => Ok(Cow::Owned(JValue::Undefined)),
+            },
+            Self::TupleKey {
+                tuple_key,
+                outer_name,
+                slot,
+            } => Ok(
+                Self::lookup_key(tuple_obj, at, ev, tuple_key, outer_name, slot)
+                    .map_or(Cow::Owned(JValue::Undefined), Cow::Borrowed),
+            ),
+            Self::TupleKeyField {
+                tuple_key,
+                outer_name,
+                field,
+                key_slot,
+                field_slot,
+            } => {
+                let Some(root) =
+                    Self::lookup_key(tuple_obj, at, ev, tuple_key, outer_name, key_slot)
+                else {
+                    return Ok(Cow::Owned(JValue::Undefined));
+                };
+                Self::lookup_field(root, field, field_slot, true, ev)
+            }
+            Self::Compare { op, lhs, rhs } => {
+                let l = lhs.eval(tuple_obj, at, ev)?;
+                let r = rhs.eval(tuple_obj, at, ev)?;
+                let res = match op {
+                    CompiledCmp::Eq => compiled_equal(&l, &r)?,
+                    CompiledCmp::Ne => compiled_not_equal(&l, &r)?,
+                    CompiledCmp::Lt => {
+                        compiled_ordered_cmp(&l, &r, "<", |a, b| a < b, |a, b| a < b)?
+                    }
+                    CompiledCmp::Le => {
+                        compiled_ordered_cmp(&l, &r, "<=", |a, b| a <= b, |a, b| a <= b)?
+                    }
+                    CompiledCmp::Gt => {
+                        compiled_ordered_cmp(&l, &r, ">", |a, b| a > b, |a, b| a > b)?
+                    }
+                    CompiledCmp::Ge => {
+                        compiled_ordered_cmp(&l, &r, ">=", |a, b| a >= b, |a, b| a >= b)?
+                    }
+                };
+                Ok(Cow::Owned(res))
+            }
+            Self::Arithmetic { op, lhs, rhs } => {
+                let l = lhs.eval(tuple_obj, at, ev)?;
+                let r = rhs.eval(tuple_obj, at, ev)?;
+                Ok(Cow::Owned(compiled_arithmetic(*op, &l, &r)?))
+            }
+            Self::And(lhs, rhs) => {
+                let l = lhs.eval(tuple_obj, at, ev)?;
+                if !compiled_boolean(&l)? {
+                    return Ok(Cow::Owned(JValue::Bool(false)));
+                }
+                let r = rhs.eval(tuple_obj, at, ev)?;
+                Ok(Cow::Owned(JValue::Bool(compiled_boolean(&r)?)))
+            }
+            Self::Or(lhs, rhs) => {
+                let l = lhs.eval(tuple_obj, at, ev)?;
+                if compiled_boolean(&l)? {
+                    return Ok(Cow::Owned(JValue::Bool(true)));
+                }
+                let r = rhs.eval(tuple_obj, at, ev)?;
+                Ok(Cow::Owned(JValue::Bool(compiled_boolean(&r)?)))
+            }
+            Self::Not(inner) => {
+                let v = inner.eval(tuple_obj, at, ev)?;
+                Ok(Cow::Owned(JValue::Bool(!compiled_boolean(&v)?)))
+            }
+            Self::Negate(inner) => {
+                let v = inner.eval(tuple_obj, at, ev)?;
+                match v.as_ref() {
+                    JValue::Number(n) => Ok(Cow::Owned(JValue::Number(-n))),
+                    val if val.is_undefined() => Ok(Cow::Owned(JValue::Undefined)),
+                    _ => Err(EvaluatorError::TypeError(
+                        "D1002: Cannot negate non-number value".to_string(),
+                    )),
+                }
+            }
+        }
+    }
+}
+
 /// A handle that stops an evaluation from another thread.
 ///
 /// Clones share one flag. Put a clone in [`EvaluatorOptions::cancel`] and call
@@ -6878,12 +7358,12 @@ impl Evaluator {
                     continue;
                 }
                 let source = match tuples.take() {
-                    Some(stream) => JValue::array(stream),
-                    None if index == 0 => data.clone(),
-                    None => result.clone(),
+                    Some(stream) => TupleInput::Stream(stream),
+                    None if index == 0 => TupleInput::Value(data),
+                    None => TupleInput::Value(&result),
                 };
                 let starts_dotted = index == 0 && (dotted || steps.len() > 1);
-                let stream = self.create_tuple_stream(step, &source, index == 0, starts_dotted)?;
+                let stream = self.create_tuple_stream(step, source, index == 0, starts_dotted)?;
                 tuples = Some(stream);
                 continue;
             }
@@ -8396,7 +8876,7 @@ impl Evaluator {
     fn create_tuple_stream(
         &mut self,
         step: &PathStep,
-        input: &JValue,
+        input: TupleInput<'_>,
         is_first_path_step: bool,
         dotted: bool,
     ) -> Result<Vec<JValue>, EvaluatorError> {
@@ -8410,10 +8890,11 @@ impl Evaluator {
             self.mark_tuple_probe(step);
         }
 
-        let is_tuple_input = matches!(
-            input,
-            JValue::Array(arr) if starts_with_tuple(arr)
-        );
+        let is_tuple_input = match &input {
+            TupleInput::Stream(stream) => starts_with_tuple(stream),
+            TupleInput::Value(JValue::Array(arr)) => starts_with_tuple(arr),
+            TupleInput::Value(_) => false,
+        };
 
         // A sort step in a tuple stream orders the WHOLE stream (not per element)
         // and re-tuples with the index = sorted position, mirroring jsonata-js
@@ -8424,6 +8905,11 @@ impl Evaluator {
             terms,
         } = &step.node
         {
+            let input_val: Cow<'_, JValue> = match input {
+                TupleInput::Stream(stream) => Cow::Owned(JValue::array(stream)),
+                TupleInput::Value(v) => Cow::Borrowed(v),
+            };
+            let input = input_val.as_ref();
             // A sort of a tuple stream keeps its tuples' bindings and adds no
             // index; jsonata-js numbers only a sort that starts a stream.
             let keeps_tuples = is_tuple_input
@@ -8494,9 +8980,34 @@ impl Evaluator {
             return self.apply_tuple_stages(result, &step.stages);
         }
 
-        // Gather the incoming tuple bindings.
-        let incoming: Vec<Rc<JMap>> = if is_tuple_input {
-            match input {
+        // Gather the incoming tuple bindings. Moving an owned `TupleInput::Stream`
+        // keeps each `Rc<JMap>` unique (`strong_count == 1`) so single-value
+        // steps can update tuples in place without reallocating.
+        let incoming: Vec<Rc<JMap>> = match input {
+            TupleInput::Stream(stream) if is_tuple_input => stream
+                .into_iter()
+                .filter_map(|t| match t {
+                    JValue::Object(o) => Some(o),
+                    _ => None,
+                })
+                .collect(),
+            TupleInput::Stream(stream) => {
+                let arr_val = JValue::array(stream);
+                if is_first_path_step
+                    && matches!(&step.node, AstNode::Variable(_))
+                    && step.index_var.is_some()
+                {
+                    vec![Rc::new(JMap::tuple(arr_val))]
+                } else if let JValue::Array(arr) = arr_val {
+                    arr.into_vec()
+                        .into_iter()
+                        .map(|item| Rc::new(JMap::tuple(item)))
+                        .collect()
+                } else {
+                    unreachable!()
+                }
+            }
+            TupleInput::Value(input) if is_tuple_input => match input {
                 JValue::Array(arr) => arr
                     .iter()
                     .filter_map(|t| match t {
@@ -8505,9 +9016,8 @@ impl Evaluator {
                     })
                     .collect(),
                 _ => unreachable!(),
-            }
-        } else {
-            match input {
+            },
+            TupleInput::Value(input) => match input {
                 // The top-level array's wrapper holds one item, the bare
                 // array, which a first step that is not a variable maps over
                 // as a whole (jsonata-js `outerWrapper`). An empty one keeps
@@ -8545,7 +9055,7 @@ impl Evaluator {
                         .collect()
                 }
                 single => vec![Rc::new(JMap::tuple(single.clone()))],
-            }
+            },
         };
 
         let focus_key = step.focus.as_deref().map(|v| format!("${v}"));
@@ -8577,7 +9087,7 @@ impl Evaluator {
                 }
             }
             let mut new_tuple = if simple_replace {
-                JMap::tuple_with_capacity(value, 1 + extra_keys)
+                JMap::tuple_with_capacity(value, (1 + extra_keys).max(2))
             } else if let Some(key) = &focus_key {
                 // Focus binding keeps `@` as this step's INPUT (already carried
                 // in the cloned tuple) and binds the result to `$focus`,
@@ -8603,36 +9113,133 @@ impl Evaluator {
             result.push(JValue::Object(Rc::new(new_tuple)));
         };
 
-        for tuple_obj in incoming {
-            // Bind every carried tuple key into a real scope frame so the step
-            // expression can see prior focus/index/ancestor bindings, mirroring
-            // createFrameFromTuple's "for every key in tuple, frame.bind(...)".
-            // Saves/restores rather than blindly unbinding, so a tuple key
-            // whose name collides with a live outer `:=` binding doesn't get
-            // deleted once this tuple row's evaluation is done.
-            // A field step can't see the bindings, so it needs no frame; its
-            // stages, which can, run on the built stream below.
-            let tuple_bindings =
-                (!matches!(step.node, AstNode::Name(_))).then(|| self.bind_tuple_keys(&tuple_obj));
+        // Fast path for a single output value per incoming tuple: mutate the
+        // unique `Rc<JMap>` in place instead of cloning the map and allocating
+        // a fresh `Rc`.
+        let push_single_in_place =
+            |result: &mut Vec<JValue>, mut tuple_obj: Rc<JMap>, value: JValue| {
+                if value.is_undefined() {
+                    return;
+                }
+                if !matches!(&value, JValue::Object(inner) if inner.is_tuple()) {
+                    if let Some(map) = Rc::get_mut(&mut tuple_obj) {
+                        if let Some(key) = &focus_key {
+                            let ancestor_val = step
+                                .ancestor_label
+                                .as_ref()
+                                .map(|_| map.get("@").cloned().unwrap_or(JValue::Undefined));
+                            map.insert_tuple_key(key.clone(), value);
+                            if let Some(ikey) = &index_key {
+                                map.insert_tuple_key(ikey.clone(), JValue::from(0_i64));
+                            }
+                            if let (Some(label), Some(anc)) = (&step.ancestor_label, ancestor_val) {
+                                map.insert_tuple_key(label.clone(), anc);
+                            }
+                        } else {
+                            let old_focus = map.replace_tuple_focus(value);
+                            if let Some(ikey) = &index_key {
+                                map.insert_tuple_key(ikey.clone(), JValue::from(0_i64));
+                            }
+                            if let Some(label) = &step.ancestor_label {
+                                map.insert_tuple_key(
+                                    label.clone(),
+                                    old_focus.unwrap_or(JValue::Undefined),
+                                );
+                            }
+                        }
+                        result.push(JValue::Object(tuple_obj));
+                        return;
+                    }
+                }
+                let actual_data = tuple_obj.get("@").unwrap_or(&JValue::Undefined);
+                let simple_replace =
+                    focus_key.is_none() && tuple_obj.len() == 1 && tuple_obj.contains_key("@");
+                push_tuple_row(result, &tuple_obj, actual_data, simple_replace, 0, value);
+            };
 
-            let actual_data = tuple_obj.get("@").unwrap_or(&JValue::Undefined);
-            // A block step whose inner path a `%` resolves through keeps that
-            // path's tuples, so their bindings merge into this stream, as
-            // jsonata-js does for a `tuple` path.
-            let saved_keep = self.keep_tuple_stream;
-            if step.inner_tuple {
-                self.keep_tuple_stream = true;
+        let tracks_depth = self.options.tracks_depth();
+        let direct_name = match &step.node {
+            AstNode::Name(field) if !tracks_depth && !step.inner_tuple => Some(field.as_str()),
+            _ => None,
+        };
+        let direct_var = match &step.node {
+            AstNode::Variable(var) if !var.is_empty() && !tracks_depth && !step.inner_tuple => {
+                let outer = self.context.lookup(var).cloned();
+                let builtin = if outer.is_none() && self.is_function_name(var) {
+                    Some(JValue::builtin(var.as_str()))
+                } else {
+                    None
+                };
+                Some((format!("${var}"), outer, builtin))
             }
-            let step_value = self.evaluate_step_node(&step.node, actual_data);
-            self.keep_tuple_stream = saved_keep;
+            _ => None,
+        };
+        let mut field_pos: Option<usize> = None;
+        let mut var_pos: Option<usize> = None;
 
-            if let Some(bindings) = tuple_bindings {
-                bindings.restore(self);
+        for (row_idx, tuple_obj) in incoming.into_iter().enumerate() {
+            if (row_idx & 0xFF) == 0 {
+                check_loop_timeout(&self.options, self.start_time)?;
             }
-            let step_value = step_value?;
 
-            let simple_replace =
-                focus_key.is_none() && tuple_obj.len() == 1 && tuple_obj.contains_key("@");
+            let step_value = if let Some(field) = direct_name {
+                let actual_data = tuple_obj.get("@").unwrap_or(&JValue::Undefined);
+                match actual_data {
+                    JValue::Object(obj) if !obj.is_tuple() => {
+                        object_field_ref_cached(obj, field, &mut field_pos)
+                            .cloned()
+                            .unwrap_or(JValue::Undefined)
+                    }
+                    #[cfg(feature = "python")]
+                    JValue::LazyPyDict(lazy) => lazy.get_field(field)?,
+                    _ => self.evaluate_step_node(&step.node, actual_data)?,
+                }
+            } else if let Some((tuple_key, outer, builtin)) = &direct_var {
+                if let Some(v) = object_field_ref_cached(&tuple_obj, tuple_key, &mut var_pos) {
+                    v.clone()
+                } else if let Some(v) = outer {
+                    v.clone()
+                } else if let Some(JValue::Object(inner)) = tuple_obj.get("@") {
+                    if inner.is_tuple() {
+                        inner
+                            .get(tuple_key)
+                            .cloned()
+                            .or_else(|| builtin.clone())
+                            .unwrap_or(JValue::Undefined)
+                    } else {
+                        builtin.clone().unwrap_or(JValue::Undefined)
+                    }
+                } else {
+                    builtin.clone().unwrap_or(JValue::Undefined)
+                }
+            } else {
+                // Bind every carried tuple key into a real scope frame so the step
+                // expression can see prior focus/index/ancestor bindings, mirroring
+                // createFrameFromTuple's "for every key in tuple, frame.bind(...)".
+                // Saves/restores rather than blindly unbinding, so a tuple key
+                // whose name collides with a live outer `:=` binding doesn't get
+                // deleted once this tuple row's evaluation is done.
+                // A field step can't see the bindings, so it needs no frame; its
+                // stages, which can, run on the built stream below.
+                let tuple_bindings = (!matches!(step.node, AstNode::Name(_)))
+                    .then(|| self.bind_tuple_keys(&tuple_obj));
+
+                let actual_data = tuple_obj.get("@").unwrap_or(&JValue::Undefined);
+                // A block step whose inner path a `%` resolves through keeps that
+                // path's tuples, so their bindings merge into this stream, as
+                // jsonata-js does for a `tuple` path.
+                let saved_keep = self.keep_tuple_stream;
+                if step.inner_tuple {
+                    self.keep_tuple_stream = true;
+                }
+                let step_value = self.evaluate_step_node(&step.node, actual_data);
+                self.keep_tuple_stream = saved_keep;
+
+                if let Some(bindings) = tuple_bindings {
+                    bindings.restore(self);
+                }
+                step_value?
+            };
 
             match step_value {
                 JValue::Undefined => continue,
@@ -8652,38 +9259,31 @@ impl Evaluator {
                     // The flag travels with the value, as on jsonata-js's
                     // array, so a later `.$` keeps it whole too.
                     arr.cons = true;
-                    push_tuple_row(
-                        &mut result,
-                        &tuple_obj,
-                        actual_data,
-                        simple_replace,
-                        0,
-                        JValue::Array(arr),
-                    );
+                    push_single_in_place(&mut result, tuple_obj, JValue::Array(arr));
                 }
                 JValue::Array(arr) => {
-                    let row = arr.into_vec();
-                    result.reserve(row.len());
-                    for (position, value) in row.into_iter().enumerate() {
-                        push_tuple_row(
-                            &mut result,
-                            &tuple_obj,
-                            actual_data,
-                            simple_replace,
-                            position,
-                            value,
-                        );
+                    if arr.len() == 1 {
+                        push_single_in_place(&mut result, tuple_obj, arr[0].clone());
+                    } else if !arr.is_empty() {
+                        let actual_data = tuple_obj.get("@").unwrap_or(&JValue::Undefined);
+                        let simple_replace = focus_key.is_none()
+                            && tuple_obj.len() == 1
+                            && tuple_obj.contains_key("@");
+                        result.reserve(arr.len());
+                        for (position, value) in arr.iter().enumerate() {
+                            push_tuple_row(
+                                &mut result,
+                                &tuple_obj,
+                                actual_data,
+                                simple_replace,
+                                position,
+                                value.clone(),
+                            );
+                        }
                     }
                 }
                 other => {
-                    push_tuple_row(
-                        &mut result,
-                        &tuple_obj,
-                        actual_data,
-                        simple_replace,
-                        0,
-                        other,
-                    );
+                    push_single_in_place(&mut result, tuple_obj, other);
                 }
             }
         }
@@ -8714,6 +9314,41 @@ impl Evaluator {
                         continue;
                     }
                     let len = tuples.len();
+                    if len >= 2 && !self.options.tracks_depth() {
+                        if let Some(compiled) = TuplePred::compile(pred, self) {
+                            let mut kept = Vec::with_capacity(len);
+                            for (index, tup) in tuples.into_iter().enumerate() {
+                                if (index & 0xFF) == 0 {
+                                    check_loop_timeout(&self.options, self.start_time)?;
+                                }
+                                let JValue::Object(obj) = &tup else {
+                                    continue;
+                                };
+                                let at = obj.get("@").unwrap_or(&JValue::Undefined);
+                                let selector = compiled.eval(obj, at, self)?;
+                                let repeats = match predicate_index_match(
+                                    reject_infinite(selector.as_ref())?,
+                                    index,
+                                    len,
+                                ) {
+                                    Some(n) => n,
+                                    None => usize::from(compiled_is_truthy(selector.as_ref())),
+                                };
+                                match repeats {
+                                    0 => {}
+                                    1 => kept.push(tup),
+                                    n => {
+                                        for _ in 1..n {
+                                            kept.push(tup.clone());
+                                        }
+                                        kept.push(tup);
+                                    }
+                                }
+                            }
+                            tuples = kept;
+                            continue;
+                        }
+                    }
                     let mut kept = Vec::with_capacity(len);
                     for (index, tup) in tuples.into_iter().enumerate() {
                         let JValue::Object(obj) = &tup else {

@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Eliminated per-row `Vec` and redundant tuple/scope allocations in sort (`^`), tuple-stream creation/projection (`#`, `@`, `%`), and grouping (`{}`), using contiguous sort keys, positional field caching, single-column tuple reduction, and direct final-step projection.
   - Compile `$var.field`, `$var.a.b`, and filtered `$var.a[pred].b` paths inside higher-order function callbacks and reuse compiled callbacks in `$sort`, `$single`, `$each`, and `$sift` in addition to `$map`, `$filter`, and `$reduce`.
   - Reduced Python boundary overhead with an inline `Empty`/`Small`/`Map` `LazyPyDict` field cache, a GIL-scoped 2-hit `PyString` field-key cache using `PyDict_GetItemWithError`, homogeneous `list[int]`/`list[float]`/`list[dict]` conversion loops, and direct `PyList_New`/`PyList_SET_ITEM` output construction.
+  - Accelerated parent (`%`), focus (`@`), and index (`#`) tuple streams with compiled zero-allocation tuple filter predicates (`TuplePred`), owned-stream in-place `Rc<JMap>` focus updates, direct positional-cached field/variable step evaluation, and zero-copy array fan-out iteration.
 
 ### Deprecated
 

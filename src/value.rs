@@ -411,6 +411,19 @@ impl JMap {
         self.fields.insert(key, value);
     }
 
+    /// Replace `"@"` in place and return the previous focus value, avoiding
+    /// both `IndexMap` reallocation and cloning when moving focus into an
+    /// ancestor binding.
+    #[inline]
+    pub(crate) fn replace_tuple_focus(&mut self, new_focus: JValue) -> Option<JValue> {
+        if let Some(slot) = self.fields.get_mut("@") {
+            Some(std::mem::replace(slot, new_focus))
+        } else {
+            self.fields.insert("@".to_owned(), new_focus);
+            None
+        }
+    }
+
     #[inline]
     pub(crate) fn is_tuple(&self) -> bool {
         self.tuple
