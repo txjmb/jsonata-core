@@ -982,7 +982,8 @@ fn compiled_path_map_object_and_expr_steps_parity() {
         "D1009",
     );
 
-    // Sequence length limit (direct items and flattened array results) raises D2015.
+    // Sequence length limit (direct items, flattened array results, and single-item array result)
+    // raises D2015.
     let seq_opts = EvaluatorOptions {
         max_sequence_length: Some(3),
         ..Default::default()
@@ -991,8 +992,47 @@ fn compiled_path_map_object_and_expr_steps_parity() {
     eval_both_err(
         "a.([1, 2])",
         &JValue::from(json!({"a": [1, 2]})),
+        seq_opts.clone(),
+        "D2015",
+    );
+    eval_both_err(
+        "a.(b)",
+        &JValue::from(json!({"a": [{"b": [1, 2, 3, 4, 5]}]})),
         seq_opts,
         "D2015",
+    );
+
+    // Filtered `$var.a[pred].{...}` and `$.a[pred].{...}` must not evaluate `pred`
+    // when `$var` / `$` is undefined or an empty array, while still raising on `null`/`{}`.
+    assert_eq!(
+        eval_both(
+            r#"($f := function($x) { $x.a["s" * 1].{"k": b} }; $f())"#,
+            &JValue::from(json!({}))
+        ),
+        JValue::Undefined
+    );
+    assert_eq!(
+        eval_both(
+            r#"($f := function($x) { $x.a["s" * 1].{"k": b} }; $f([]))"#,
+            &JValue::from(json!({}))
+        ),
+        JValue::Undefined
+    );
+    assert_eq!(
+        eval_both(r#"$.a["s" * 1].{"k": b}"#, &JValue::from(json!([]))),
+        JValue::Undefined
+    );
+    eval_both_err(
+        r#"($f := function($x) { $x.a["s" * 1].{"k": b} }; $f(null))"#,
+        &JValue::from(json!({})),
+        EvaluatorOptions::default(),
+        "T2001",
+    );
+    eval_both_err(
+        r#"($f := function($x) { $x.a["s" * 1].{"k": b} }; $f({}))"#,
+        &JValue::from(json!({})),
+        EvaluatorOptions::default(),
+        "T2001",
     );
 
     // Cancellation raises U1003.

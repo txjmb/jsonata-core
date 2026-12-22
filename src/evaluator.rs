@@ -1503,7 +1503,11 @@ fn eval_compiled_node(
             };
             if let [single] = items {
                 let val = eval_compiled_inner(body, single, vars, ctx, options, start_time)?;
-                return Ok(collect_single_step_result(val, true));
+                let out = collect_single_step_result(val, true);
+                if let JValue::Array(arr) = &out {
+                    check_sequence_length(arr.len(), options)?;
+                }
+                return Ok(out);
             }
             let cap = match options.max_sequence_length {
                 Some(max) => items.len().min(max),
@@ -2204,6 +2208,10 @@ fn compiled_eval_field_path(
     options: &EvaluatorOptions,
     start_time: Option<Instant>,
 ) -> Result<JValue, EvaluatorError> {
+    if from_dollar && (data.is_undefined() || matches!(data, JValue::Array(arr) if arr.is_empty()))
+    {
+        return Ok(JValue::Undefined);
+    }
     let per_item = matches!(data, JValue::Array(arr) if from_dollar || !arr.outer_wrapper);
     let (start, mut result) = if per_item {
         (0, JValue::Undefined)
