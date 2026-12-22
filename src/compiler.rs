@@ -161,11 +161,11 @@ impl BytecodeCompiler {
                     self.emit(Instr::GetVar(idx));
                 }
             }
-            CompiledExpr::FieldLookup(field) => {
+            CompiledExpr::FieldLookup(field, _) => {
                 let fidx = self.intern_str(field)?;
                 self.emit(Instr::GetDataField(fidx));
             }
-            CompiledExpr::NestedFieldLookup(outer, inner) => {
+            CompiledExpr::NestedFieldLookup(outer, inner, _, _) => {
                 let oidx = self.intern_str(outer)?;
                 self.emit(Instr::GetDataField(oidx));
                 let iidx = self.intern_str(inner)?;
@@ -425,7 +425,8 @@ impl BytecodeCompiler {
             // benefiting from compile-once lambda body compilation.
             CompiledExpr::MapCall { .. }
             | CompiledExpr::FilterCall { .. }
-            | CompiledExpr::ReduceCall { .. } => {
+            | CompiledExpr::ReduceCall { .. }
+            | CompiledExpr::PathMap { .. } => {
                 let idx = self.add_fallback(expr.clone())?;
                 self.emit(Instr::EvalFallback(idx));
             }

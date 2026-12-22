@@ -794,3 +794,273 @@ fn test_compiled_callbacks_for_sort_single_each_sift() {
         eval_both_err(expr, input, opts.clone(), "U1003");
     }
 }
+
+#[test]
+fn compiled_path_map_object_and_expr_steps_parity() {
+    let shop: JValue = json!({
+        "products": [
+            {"name": "a", "price": 10, "inStock": true, "vendor": {"name": "v1"}},
+            {"price": 80, "name": "b", "vendor": {"name": "v2"}, "inStock": true},
+            {"inStock": false, "vendor": {"name": "v3"}, "name": "c", "price": 90},
+            {"name": "d", "price": 60, "inStock": true, "vendor": {"name": "v4"}}
+        ],
+        "empty": []
+    })
+    .into();
+
+    // Trailing object constructor with mixed key orderings (exercises FieldSlot miss/update)
+    // and filtered prefix with NestedFieldLookup.
+    assert_eq!(
+        eval_both(r#"products.{"n": name, "p": price}"#, &shop),
+        JValue::from(json!([
+            {"n": "a", "p": 10},
+            {"n": "b", "p": 80},
+            {"n": "c", "p": 90},
+            {"n": "d", "p": 60}
+        ]))
+    );
+    assert_eq!(
+        eval_both(
+            r#"products[price > 50 and inStock].{"name": name, "price": price, "vendor": vendor.name}"#,
+            &shop
+        ),
+        JValue::from(json!([
+            {"name": "b", "price": 80, "vendor": "v2"},
+            {"name": "d", "price": 60, "vendor": "v4"}
+        ]))
+    );
+    assert_eq!(
+        eval_both(r#"products[vendor.name = "v2"].{"name": name}"#, &shop),
+        JValue::from(json!({"name": "b"}))
+    );
+
+    // Missing/empty prefix, all-undefined object fields, and `$.{...}` top-level edge cases.
+    assert_eq!(eval_both(r#"missing.{"a": 1}"#, &shop), JValue::Undefined);
+    assert_eq!(eval_both(r#"empty.{"a": 1}"#, &shop), JValue::Undefined);
+    assert_eq!(
+        eval_both(
+            r#"a.{"n": missing}"#,
+            &JValue::from(json!({"a": [{"x": 1}, {"x": 2}]}))
+        ),
+        JValue::from(json!([{}, {}]))
+    );
+    assert_eq!(
+        eval_both(
+            r#"$.{"n": name}"#,
+            &JValue::from(json!([{"name": "Alice"}, {"name": "Bob"}]))
+        ),
+        JValue::from(json!([{"n": "Alice"}, {"n": "Bob"}]))
+    );
+    assert_eq!(
+        eval_both(
+            r#"$.{"n": name}"#,
+            &JValue::from(json!([{"name": "Alice"}]))
+        ),
+        JValue::from(json!({"n": "Alice"}))
+    );
+    assert_eq!(
+        eval_both(r#"$.{"n": name}"#, &JValue::from(json!([]))),
+        JValue::Undefined
+    );
+    assert_eq!(
+        eval_both(r#"$.{"n": name}"#, &JValue::Null),
+        JValue::from(json!({}))
+    );
+    assert_eq!(
+        eval_both(
+            r#"a.{"k": b}"#,
+            &JValue::from(json!({"a": [[{"b": 1}, {"b": 2}], [{"b": 3}]]}))
+        ),
+        JValue::from(json!([{"k": [1, 2]}, {"k": 3}]))
+    );
+
+    // Trailing `.(expr)` steps: arithmetic, array flattening, singleton unwrap, chaining, blocks.
+    assert_eq!(
+        eval_both("products.(price * 2)", &shop),
+        JValue::from(json!([20, 160, 180, 120]))
+    );
+    assert_eq!(
+        eval_both("a.($ * 2)", &JValue::from(json!({"a": [1, 2, 3]}))),
+        JValue::from(json!([2, 4, 6]))
+    );
+    assert_eq!(
+        eval_both("a.([])", &JValue::from(json!({"a": [{"x": 1}]}))),
+        JValue::from(json!([]))
+    );
+    assert_eq!(
+        eval_both("a.([])", &JValue::from(json!({"a": [{"x": 1}, {"x": 2}]}))),
+        JValue::Undefined
+    );
+    assert_eq!(
+        eval_both("a.([]).($)", &JValue::from(json!({"a": [{"x": 1}]}))),
+        JValue::Undefined
+    );
+    assert_eq!(
+        eval_both("a.([1])", &JValue::from(json!({"a": [{"x": 1}]}))),
+        JValue::from(json!([1]))
+    );
+    assert_eq!(
+        eval_both("a.([1])", &JValue::from(json!({"a": [{"x": 1}, {"x": 2}]}))),
+        JValue::from(json!([1, 1]))
+    );
+    assert_eq!(
+        eval_both("a.([1])", &JValue::from(json!({"a": {"x": 1}}))),
+        JValue::from(json!([1]))
+    );
+    assert_eq!(
+        eval_both("a.(b.c)", &JValue::from(json!({"a": [{"b": [{"c": 1}]}]}))),
+        JValue::Number(1.0)
+    );
+    assert_eq!(
+        eval_both(
+            "a.(b.c)",
+            &JValue::from(json!({"a": [{"b": [{"c": 1}]}, {"b": [{"c": 2}]}]}))
+        ),
+        JValue::from(json!([1, 2]))
+    );
+    assert_eq!(
+        eval_both(
+            r#"a.{"v": x * 2}.(v + 1)"#,
+            &JValue::from(json!({"a": [{"x": 1}, {"x": 5}]}))
+        ),
+        JValue::from(json!([3, 11]))
+    );
+    assert_eq!(
+        eval_both(
+            "a.([1, 2]).($ + 1)",
+            &JValue::from(json!({"a": [{"x": 1}]}))
+        ),
+        JValue::from(json!([2, 3]))
+    );
+    assert_eq!(
+        eval_both(
+            r#"xs.($.{"v": $})"#,
+            &JValue::from(json!({"xs": [[1, 2], [3, 4]]}))
+        ),
+        JValue::from(json!([{"v": 1}, {"v": 2}, {"v": 3}, {"v": 4}]))
+    );
+    assert_eq!(
+        eval_both("a.(1; 2)", &JValue::from(json!({"a": [10, 20]}))),
+        JValue::from(json!([2, 2]))
+    );
+    assert_eq!(
+        eval_both("a.()", &JValue::from(json!({"a": [10, 20]}))),
+        JValue::Undefined
+    );
+
+    // Trailing map step inside HOF callback and with shadowed builtins.
+    let orders: JValue = json!({
+        "orders": [
+            {"tax": 2, "items": [{"price": 10}, {"price": 20}]},
+            {"tax": 3, "items": [{"price": 5}]}
+        ]
+    })
+    .into();
+    assert_eq!(
+        eval_both(
+            r#"$map(orders, function($o) { $o.items.{"p": price, "t": $o.tax, "self": $} })"#,
+            &orders
+        ),
+        JValue::from(json!([
+            [{"p": 10, "t": 2, "self": {"price": 10}}, {"p": 20, "t": 2, "self": {"price": 20}}],
+            {"p": 5, "t": 3, "self": {"price": 5}}
+        ]))
+    );
+    assert_eq!(
+        eval_both(
+            r#"function($string) { a.{"s": $string(x)} }(function($v) { "z" })"#,
+            &JValue::from(json!({"a": [{"x": 1}, {"x": 2}]}))
+        ),
+        JValue::from(json!([{"s": "z"}, {"s": "z"}]))
+    );
+
+    // Duplicate literal key raises D1009 via tree-walker fallback.
+    eval_both_err(
+        r#"products.{"k": 1, "k": 2}"#,
+        &shop,
+        EvaluatorOptions::default(),
+        "D1009",
+    );
+
+    // Sequence length limit (direct items, flattened array results, and single-item array result)
+    // raises D2015.
+    let seq_opts = EvaluatorOptions {
+        max_sequence_length: Some(3),
+        ..Default::default()
+    };
+    eval_both_err(r#"products.{"n": name}"#, &shop, seq_opts.clone(), "D2015");
+    eval_both_err(
+        "a.([1, 2])",
+        &JValue::from(json!({"a": [1, 2]})),
+        seq_opts.clone(),
+        "D2015",
+    );
+    eval_both_err(
+        "a.(b)",
+        &JValue::from(json!({"a": [{"b": [1, 2, 3, 4, 5]}]})),
+        seq_opts,
+        "D2015",
+    );
+
+    // Filtered `$var.a[pred].{...}` and `$.a[pred].{...}` must not evaluate `pred`
+    // when `$var` / `$` is undefined or an empty array, while still raising on `null`/`{}`.
+    assert_eq!(
+        eval_both(
+            r#"($f := function($x) { $x.a["s" * 1].{"k": b} }; $f())"#,
+            &JValue::from(json!({}))
+        ),
+        JValue::Undefined
+    );
+    assert_eq!(
+        eval_both(
+            r#"($f := function($x) { $x.a["s" * 1].{"k": b} }; $f([]))"#,
+            &JValue::from(json!({}))
+        ),
+        JValue::Undefined
+    );
+    assert_eq!(
+        eval_both(r#"$.a["s" * 1].{"k": b}"#, &JValue::from(json!([]))),
+        JValue::Undefined
+    );
+    eval_both_err(
+        r#"($f := function($x) { $x.a["s" * 1].{"k": b} }; $f(null))"#,
+        &JValue::from(json!({})),
+        EvaluatorOptions::default(),
+        "T2001",
+    );
+    eval_both_err(
+        r#"($f := function($x) { $x.a["s" * 1].{"k": b} }; $f({}))"#,
+        &JValue::from(json!({})),
+        EvaluatorOptions::default(),
+        "T2001",
+    );
+
+    // Cancellation raises U1003.
+    let cancel = jsonata_core::evaluator::CancelToken::new();
+    cancel.cancel();
+    let cancel_opts = EvaluatorOptions {
+        cancel: Some(cancel),
+        ..Default::default()
+    };
+    eval_both_err(
+        r#"products.{"n": name}"#,
+        &shop,
+        cancel_opts.clone(),
+        "U1003",
+    );
+    eval_both_err("products.(price * 2)", &shop, cancel_opts, "U1003");
+
+    // Tight stack depth falls back cleanly with parity.
+    let deep_expr = Expression::compile(r#"products.{"n": name, "p": price}"#).unwrap();
+    let tight = EvaluatorOptions {
+        max_stack_depth: Some(2),
+        ..Default::default()
+    };
+    let vm_res = deep_expr.evaluate_with_options(&shop, tight.clone());
+    let tw_res = Evaluator::with_options(jsonata_core::evaluator::Context::new(), tight)
+        .evaluate(deep_expr.ast(), &shop);
+    assert_eq!(vm_res.is_err(), tw_res.is_err());
+    if let (Err(e1), Err(e2)) = (&vm_res, &tw_res) {
+        assert_eq!(e1.code(), e2.code());
+    }
+}
