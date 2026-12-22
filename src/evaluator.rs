@@ -1331,12 +1331,20 @@ fn eval_compiled_node(
             let Some(root) = vars.and_then(|scope| scope.get(var)) else {
                 return Ok(JValue::Undefined);
             };
+            // A direct lookup gets the last-step rule, as the tree-walker's
+            // `$var.field` does (see `compiled_eval_field_path`).
             match root {
-                JValue::Object(obj) if !obj.is_tuple() => Ok(cached_field_get(obj, field, slot)
-                    .cloned()
-                    .unwrap_or(JValue::Undefined)),
+                JValue::Object(obj) if !obj.is_tuple() => Ok(collect_single_step_result(
+                    cached_field_get(obj, field, slot)
+                        .cloned()
+                        .unwrap_or(JValue::Undefined),
+                    true,
+                )),
                 #[cfg(feature = "python")]
-                JValue::LazyPyDict(lazy) => Ok(lazy.get_field(field.as_str())?),
+                JValue::LazyPyDict(lazy) => Ok(collect_single_step_result(
+                    lazy.get_field(field.as_str())?,
+                    true,
+                )),
                 JValue::Array(_) | JValue::Object(_) => {
                     let step = CompiledStep {
                         field: field.clone(),
@@ -1358,7 +1366,13 @@ fn eval_compiled_node(
         }
 
         CompiledExpr::VarFieldPath { var, steps } => {
-            let Some(root) = vars.and_then(|scope| scope.get(var)) else {
+            // An undefined `$var` ends the path, as jsonata-js's empty
+            // variable step does: no step's filter runs, not even for its
+            // errors (`run_on_nothing` is for items without the field).
+            let Some(root) = vars
+                .and_then(|scope| scope.get(var))
+                .filter(|root| !root.is_undefined())
+            else {
                 return Ok(JValue::Undefined);
             };
             compiled_eval_field_path(steps, true, root, vars, ctx, options, start_time)
@@ -2222,7 +2236,10 @@ fn compiled_eval_field_path(
         }
     };
     if start == steps.len() {
-        return Ok(result);
+        // The last-step rule, as `evaluate_path_steps` applies it: a stored
+        // `[]` result (a keep-singleton sequence) comes out as a plain
+        // sequence, so a one-item one unwraps like jsonata-js's.
+        return Ok(collect_single_step_result(result, true));
     }
     for (index, step) in steps.iter().enumerate().skip(start) {
         let previous;
