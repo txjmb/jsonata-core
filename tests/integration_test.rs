@@ -5978,6 +5978,11 @@ fn test_compiled_var_field_paths_match_jsonata_js() {
             r#"($f := function($x){ $x.a["s" * 1] }; $exists($f($nothing)))"#,
             "Ok(false)",
         ),
+        // A projection over the filtered path (compiled from #407 on).
+        (
+            r#"($f := function($x){ $x.a["s" * 1].{"k": b} }; $exists($f()))"#,
+            "Ok(false)",
+        ),
     ] {
         let (tree_walker, default) =
             eval_both_engines_with(expr, EvaluatorOptions::default(), &data);
