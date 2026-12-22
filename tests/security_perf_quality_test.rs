@@ -1064,3 +1064,136 @@ fn compiled_path_map_object_and_expr_steps_parity() {
         assert_eq!(e1.code(), e2.code());
     }
 }
+
+#[test]
+fn tuple_stream_fast_path_and_compiled_filter_parity() {
+    let shop: JValue = json!({
+        "products": [
+            {"name": "a", "price": 10, "inStock": true, "vendor": {"name": "v1", "tier": 1}},
+            {"price": 80, "name": "b", "vendor": {"tier": 2, "name": "v2"}, "inStock": true},
+            {"inStock": false, "vendor": {"name": "v3", "tier": 3}, "name": "c", "price": 90},
+            {"name": "d", "price": 60, "inStock": true, "vendor": {"name": "v4", "tier": 2}}
+        ]
+    })
+    .into();
+
+    // Parent (%), Focus bind (@), Index bind (#), compound predicates, and heterogeneous key orderings.
+    assert_eq!(
+        eval_both("products.vendor[%.price > 50].name", &shop),
+        JValue::from(json!(["v2", "v3", "v4"]))
+    );
+    assert_eq!(
+        eval_both(
+            "products.vendor[%.price > 50 and %.inStock and tier = 2].name",
+            &shop
+        ),
+        JValue::from(json!(["v2", "v4"]))
+    );
+    assert_eq!(
+        eval_both("products@$p[$p.inStock].$p.name", &shop),
+        JValue::from(json!(["a", "b", "d"]))
+    );
+    assert_eq!(
+        eval_both(
+            "products@$p[$p.price > 50 and $p.inStock = false].$p.name",
+            &shop
+        ),
+        JValue::from(json!("c"))
+    );
+    assert_eq!(
+        eval_both("products#$i[$i < 2].name", &shop),
+        JValue::from(json!(["a", "b"]))
+    );
+    assert_eq!(
+        eval_both("products#$i[$i % 2 = 1].name", &shop),
+        JValue::from(json!(["b", "d"]))
+    );
+
+    // Outer `:=` binding referenced inside a compiled tuple filter alongside tuple keys,
+    // and outer `:=` binding with the same name as a tuple key is preserved after filtering.
+    assert_eq!(
+        eval_both(
+            "($limit := 65; products.vendor[%.price > $limit].name)",
+            &shop
+        ),
+        JValue::from(json!(["v2", "v3"]))
+    );
+    assert_eq!(
+        eval_both(
+            "($p := 99; [products@$p[$p.price > 70].$p.name, $p])",
+            &shop
+        ),
+        JValue::from(json!(["b", "c", 99]))
+    );
+
+    // Dynamic numeric selector in tuple filter (selects by position).
+    assert_eq!(
+        eval_both("products#$i[$i].name", &shop),
+        JValue::from(json!(["a", "b", "c", "d"]))
+    );
+    assert_eq!(
+        eval_both("products#$i[-($i + 1)].name", &shop),
+        JValue::Undefined
+    );
+
+    // Re-binding the same focus variable across chained steps (`a@$p.$p.b@$p`).
+    assert_eq!(
+        eval_both("products@$p.$p.vendor@$p[$p.tier >= 2].$p.name", &shop),
+        JValue::from(json!(["v2", "v3", "v4"]))
+    );
+
+    // Array-valued carried binding inside `$p.field` tuple filter (must unwrap singleton sequence
+    // and preserve array values cleanly).
+    let nested: JValue = json!({
+        "groups": [
+            {"id": 1, "items": [{"v": 10}]},
+            {"id": 2, "items": [{"v": 20}, {"v": 30}]}
+        ]
+    })
+    .into();
+    assert_eq!(
+        eval_both("groups@$g[$g.items.v = 10].$g.id", &nested),
+        JValue::Number(1.0)
+    );
+
+    // Focus `$` and `$.field` inside tuple filters.
+    assert_eq!(
+        eval_both("products.vendor[$.tier > 1 and %.inStock].name", &shop),
+        JValue::from(json!(["v2", "v4"]))
+    );
+
+    // Cancellation raises U1003 in both create_tuple_stream and apply_tuple_stages.
+    let cancel = jsonata_core::evaluator::CancelToken::new();
+    cancel.cancel();
+    let cancel_opts = EvaluatorOptions {
+        cancel: Some(cancel),
+        ..Default::default()
+    };
+    for expr in [
+        "products.vendor[%.price > 50].name",
+        "products@$p[$p.inStock].$p.name",
+        "products#$i[$i < 2].name",
+    ] {
+        eval_both_err(expr, &shop, cancel_opts.clone(), "U1003");
+    }
+
+    // Tight stack depth falls back cleanly with parity.
+    for expr_src in [
+        "products.vendor[%.price > 50].name",
+        "products@$p[$p.inStock].$p.name",
+        "products#$i[$i < 2].name",
+    ] {
+        let expr = Expression::compile(expr_src).unwrap();
+        let tight = EvaluatorOptions {
+            max_stack_depth: Some(2),
+            ..Default::default()
+        };
+        let vm_res = expr.evaluate_with_options(&shop, tight.clone());
+        let tw_res = Evaluator::with_options(jsonata_core::evaluator::Context::new(), tight)
+            .evaluate(expr.ast(), &shop);
+        assert_eq!(vm_res.is_err(), tw_res.is_err(), "{expr_src}");
+        if let (Err(e1), Err(e2)) = (&vm_res, &tw_res) {
+            assert_eq!(e1.code(), e2.code(), "{expr_src}");
+        }
+    }
+}
