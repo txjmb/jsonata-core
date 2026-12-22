@@ -134,43 +134,49 @@ fn try_specialize_sort_comparator(
 // a tight loop with no recursion tracking, no scope management, and no AstNode
 // pattern matching.
 
-/// Shape cache: maps field names to their positional index in an IndexMap.
-/// When all objects in an array share the same key ordering (extremely common
-/// in JSON data), field lookups become O(1) Vec index access via `get_index()`
-/// instead of O(1)-amortized hash lookups.
-type ShapeCache = HashMap<String, usize>;
+/// Compact 4-byte inline positional slot cache for `CompiledExpr` field lookups.
+///
+/// Mirrors `BytecodeProgram::shape_cache`: stores the last-seen `IndexMap`
+/// entry index (`u32::MAX` = uncached) so homogeneous object arrays read
+/// fields in O(1) via `get_index` + key equality with zero heap allocations
+/// and no `HashMap` lookup. On a shape mismatch it falls back to `get_full`
+/// and updates the slot.
+#[derive(Clone, Debug)]
+pub(crate) struct FieldSlot(std::cell::Cell<u32>);
 
-/// `obj[field]`, read at the position the shape cache gives when the object
-/// has the field there, else by hash lookup: an array's objects need not all
-/// order their keys like the first.
+impl FieldSlot {
+    const EMPTY: u32 = u32::MAX;
+
+    #[inline]
+    fn empty() -> Self {
+        Self(std::cell::Cell::new(Self::EMPTY))
+    }
+}
+
 #[inline]
-fn shaped_get<'a>(
+fn cached_field_get<'a>(
     obj: &'a IndexMap<String, JValue>,
     field: &str,
-    shape: Option<&ShapeCache>,
+    slot: &FieldSlot,
 ) -> Option<&'a JValue> {
-    if let Some(&idx) = shape.and_then(|shape| shape.get(field)) {
-        if let Some((key, value)) = obj.get_index(idx) {
+    let idx = slot.0.get();
+    if idx != FieldSlot::EMPTY {
+        if let Some((key, value)) = obj.get_index(idx as usize) {
             if key == field {
                 return Some(value);
             }
         }
     }
-    obj.get(field)
-}
-
-/// Build a shape cache from the first object in an array.
-/// Returns None if the data is not an object.
-fn build_shape_cache(first_element: &JValue) -> Option<ShapeCache> {
-    match first_element {
-        JValue::Object(obj) => {
-            let mut cache = HashMap::with_capacity(obj.len());
-            for (idx, (key, _)) in obj.iter().enumerate() {
-                cache.insert(key.clone(), idx);
+    match obj.get_full(field) {
+        Some((idx, _, value)) => {
+            if let Ok(compact) = u32::try_from(idx) {
+                if compact != FieldSlot::EMPTY {
+                    slot.0.set(compact);
+                }
             }
-            Some(cache)
+            Some(value)
         }
-        _ => None,
+        None => None,
     }
 }
 
@@ -207,16 +213,16 @@ pub(crate) enum CompiledExpr {
     Literal(JValue),
     /// Single-level field lookup on the current object: `obj.get("field")`.
     /// Over an array it follows the general path rules (`FieldPath`).
-    FieldLookup(String),
+    FieldLookup(String, FieldSlot),
     /// Two-level nested field lookup: `obj.get("a")?.get("b")`. Over an
     /// array, at either level, it follows the general path rules.
-    NestedFieldLookup(String, String),
+    NestedFieldLookup(String, String, FieldSlot, FieldSlot),
     /// Variable lookup from enclosing scope (e.g. `$var`).
     /// Resolved against the innermost matching parameter at evaluation time.
     VariableLookup(String),
     /// Single-level field lookup rooted at a compiled lambda parameter: `$var.field`.
     /// Falls back to general path rules when `$var` evaluates to an array.
-    VarFieldLookup(String, String),
+    VarFieldLookup(String, String, FieldSlot),
     /// Multi-step or filtered field path rooted at a compiled lambda parameter:
     /// `$var.a.b` or `$var.a[pred].b`.
     VarFieldPath {
@@ -279,6 +285,15 @@ pub(crate) enum CompiledExpr {
     FieldPath {
         steps: Vec<CompiledStep>,
         from_dollar: bool,
+    },
+
+    /// Trailing per-item map step: `prefix.{...}` or `prefix.(expr)`.
+    /// Evaluates `input`, then maps `body` over each item with a shared
+    /// `ShapeCache` across homogeneous objects and combines results using the
+    /// path last-step rule.
+    PathMap {
+        input: Box<CompiledExpr>,
+        body: Box<CompiledExpr>,
     },
 
     /// Call a pure, side-effect-free builtin with compiled arguments.
@@ -357,7 +372,7 @@ fn compiled_builtin_names(expr: &CompiledExpr, out: &mut Vec<&'static str>) {
     };
     match expr {
         CompiledExpr::Literal(_)
-        | CompiledExpr::FieldLookup(_)
+        | CompiledExpr::FieldLookup(..)
         | CompiledExpr::NestedFieldLookup(..)
         | CompiledExpr::VariableLookup(_)
         | CompiledExpr::VarFieldLookup(..) => {}
@@ -403,6 +418,10 @@ fn compiled_builtin_names(expr: &CompiledExpr, out: &mut Vec<&'static str>) {
                     compiled_builtin_names(filter, out);
                 }
             }
+        }
+        CompiledExpr::PathMap { input, body } => {
+            compiled_builtin_names(input, out);
+            compiled_builtin_names(body, out);
         }
         CompiledExpr::BuiltinCall { name, args } => {
             add(name, out);
@@ -644,7 +663,7 @@ fn try_compile_node(node: &AstNode, allowed_vars: Option<&[&str]>) -> Option<Com
         AstNode::Null => Some(CompiledExpr::Literal(JValue::Null)),
 
         // ── Field access ────────────────────────────────────────────────
-        AstNode::Name(field) => Some(CompiledExpr::FieldLookup(field.clone())),
+        AstNode::Name(field) => Some(CompiledExpr::FieldLookup(field.clone(), FieldSlot::empty())),
 
         // ── Variable lookup ─────────────────────────────────────────────
         // $ (empty name) always refers to the current element.
@@ -1037,22 +1056,7 @@ pub(crate) fn eval_compiled(
     start_time: Option<Instant>,
 ) -> Result<JValue, EvaluatorError> {
     let vars = vars.map(CompiledVars::Map);
-    eval_compiled_inner(expr, data, vars.as_ref(), None, None, options, start_time)
-}
-
-/// Like `eval_compiled` but with an optional shape cache for O(1) positional
-/// field access. The shape cache maps field names to their index in the object's
-/// internal Vec, enabling `get_index()` instead of hash lookups.
-#[inline(always)]
-fn eval_compiled_shaped(
-    expr: &CompiledExpr,
-    data: &JValue,
-    vars: Option<&CompiledVars<'_>>,
-    shape: &ShapeCache,
-    options: &EvaluatorOptions,
-    start_time: Option<Instant>,
-) -> Result<JValue, EvaluatorError> {
-    eval_compiled_inner(expr, data, vars, None, Some(shape), options, start_time)
+    eval_compiled_inner(expr, data, vars.as_ref(), None, options, start_time)
 }
 
 /// A compiled callback borrows its arguments and enclosing bindings for
@@ -1096,7 +1100,6 @@ struct CompiledCallback<'a> {
     data: &'a JValue,
     parent: Option<&'a CompiledVars<'a>>,
     ctx: Option<&'a Context>,
-    shape: Option<&'a ShapeCache>,
     options: &'a EvaluatorOptions,
     start_time: Option<Instant>,
 }
@@ -1127,7 +1130,6 @@ impl CompiledCallback<'_> {
             self.data,
             Some(&vars),
             self.ctx,
-            self.shape,
             self.options,
             self.start_time,
         );
@@ -1237,12 +1239,10 @@ fn eval_compiled_inner(
     data: &JValue,
     vars: Option<&CompiledVars<'_>>,
     ctx: Option<&Context>,
-    shape: Option<&ShapeCache>,
     options: &EvaluatorOptions,
     start_time: Option<Instant>,
 ) -> Result<JValue, EvaluatorError> {
-    eval_compiled_node(expr, data, vars, ctx, shape, options, start_time)
-        .map(JValue::unwrap_sequence)
+    eval_compiled_node(expr, data, vars, ctx, options, start_time).map(JValue::unwrap_sequence)
 }
 
 fn eval_compiled_node(
@@ -1250,7 +1250,6 @@ fn eval_compiled_node(
     data: &JValue,
     vars: Option<&CompiledVars<'_>>,
     ctx: Option<&Context>,
-    shape: Option<&ShapeCache>,
     options: &EvaluatorOptions,
     start_time: Option<Instant>,
 ) -> Result<JValue, EvaluatorError> {
@@ -1259,7 +1258,7 @@ fn eval_compiled_node(
     // MapCall/FilterCall/ReduceCall loop bodies, invoke_stored_lambda's compiled fast
     // path, evaluate_function_call's inline $map/$filter fast-path loops, and any future
     // caller -- funnels through this one function (both eval_compiled and
-    // eval_compiled_shaped delegate here), so checking once at entry covers all of them
+    // eval_compiled_inner delegate here), so checking once at entry covers all of them
     // without having to enumerate call sites. Timeout and cancellation only, no depth check:
     // self-recursive lambdas cannot compile to CompiledExpr, so genuine recursion always
     // routes through evaluate_internal's own (already guarded) recursion-depth counter.
@@ -1268,8 +1267,8 @@ fn eval_compiled_node(
         // ── Leaves ──────────────────────────────────────────────────────
         CompiledExpr::Literal(v) => Ok(v.clone()),
 
-        CompiledExpr::FieldLookup(field) => match data {
-            JValue::Object(obj) => Ok(shaped_get(obj, field, shape)
+        CompiledExpr::FieldLookup(field, slot) => match data {
+            JValue::Object(obj) => Ok(cached_field_get(obj, field, slot)
                 .cloned()
                 .unwrap_or(JValue::Undefined)),
             #[cfg(feature = "python")]
@@ -1280,10 +1279,9 @@ fn eval_compiled_node(
             _ => Ok(JValue::Undefined),
         },
 
-        CompiledExpr::NestedFieldLookup(outer, inner) => match data {
-            JValue::Object(obj) => match shaped_get(obj, outer, shape) {
-                Some(JValue::Object(nested)) => Ok(nested
-                    .get(inner.as_str())
+        CompiledExpr::NestedFieldLookup(outer, inner, outer_slot, inner_slot) => match data {
+            JValue::Object(obj) => match cached_field_get(obj, outer, outer_slot) {
+                Some(JValue::Object(nested)) => Ok(cached_field_get(nested, inner, inner_slot)
                     .cloned()
                     .unwrap_or(JValue::Undefined)),
                 #[cfg(feature = "python")]
@@ -1297,8 +1295,7 @@ fn eval_compiled_node(
             JValue::LazyPyDict(lazy) => {
                 let outer_val = lazy.get_field(outer.as_str())?;
                 match outer_val {
-                    JValue::Object(nested) => Ok(nested
-                        .get(inner.as_str())
+                    JValue::Object(nested) => Ok(cached_field_get(&nested, inner, inner_slot)
                         .cloned()
                         .unwrap_or(JValue::Undefined)),
                     JValue::LazyPyDict(nested) => Ok(nested.get_field(inner.as_str())?),
@@ -1330,17 +1327,24 @@ fn eval_compiled_node(
             Ok(JValue::Undefined)
         }
 
-        CompiledExpr::VarFieldLookup(var, field) => {
+        CompiledExpr::VarFieldLookup(var, field, slot) => {
             let Some(root) = vars.and_then(|scope| scope.get(var)) else {
                 return Ok(JValue::Undefined);
             };
+            // A direct lookup gets the last-step rule, as the tree-walker's
+            // `$var.field` does (see `compiled_eval_field_path`).
             match root {
-                JValue::Object(obj) if !obj.is_tuple() => Ok(obj
-                    .get(field.as_str())
-                    .cloned()
-                    .unwrap_or(JValue::Undefined)),
+                JValue::Object(obj) if !obj.is_tuple() => Ok(collect_single_step_result(
+                    cached_field_get(obj, field, slot)
+                        .cloned()
+                        .unwrap_or(JValue::Undefined),
+                    true,
+                )),
                 #[cfg(feature = "python")]
-                JValue::LazyPyDict(lazy) => Ok(lazy.get_field(field.as_str())?),
+                JValue::LazyPyDict(lazy) => Ok(collect_single_step_result(
+                    lazy.get_field(field.as_str())?,
+                    true,
+                )),
                 JValue::Array(_) | JValue::Object(_) => {
                     let step = CompiledStep {
                         field: field.clone(),
@@ -1362,7 +1366,13 @@ fn eval_compiled_node(
         }
 
         CompiledExpr::VarFieldPath { var, steps } => {
-            let Some(root) = vars.and_then(|scope| scope.get(var)) else {
+            // An undefined `$var` ends the path, as jsonata-js's empty
+            // variable step does: no step's filter runs, not even for its
+            // errors (`run_on_nothing` is for items without the field).
+            let Some(root) = vars
+                .and_then(|scope| scope.get(var))
+                .filter(|root| !root.is_undefined())
+            else {
                 return Ok(JValue::Undefined);
             };
             compiled_eval_field_path(steps, true, root, vars, ctx, options, start_time)
@@ -1370,8 +1380,8 @@ fn eval_compiled_node(
 
         // ── Comparison ──────────────────────────────────────────────────
         CompiledExpr::Compare { op, lhs, rhs } => {
-            let left = eval_compiled_inner(lhs, data, vars, ctx, shape, options, start_time)?;
-            let right = eval_compiled_inner(rhs, data, vars, ctx, shape, options, start_time)?;
+            let left = eval_compiled_inner(lhs, data, vars, ctx, options, start_time)?;
+            let right = eval_compiled_inner(rhs, data, vars, ctx, options, start_time)?;
             match op {
                 // compiled_equal normalizes lazy operands (guarded, zero-cost when
                 // neither side is lazy) so conversion failures raise instead of
@@ -1395,15 +1405,15 @@ fn eval_compiled_node(
 
         // ── Arithmetic ──────────────────────────────────────────────────
         CompiledExpr::Arithmetic { op, lhs, rhs } => {
-            let left = eval_compiled_inner(lhs, data, vars, ctx, shape, options, start_time)?;
-            let right = eval_compiled_inner(rhs, data, vars, ctx, shape, options, start_time)?;
+            let left = eval_compiled_inner(lhs, data, vars, ctx, options, start_time)?;
+            let right = eval_compiled_inner(rhs, data, vars, ctx, options, start_time)?;
             compiled_arithmetic(*op, &left, &right)
         }
 
         // ── String concat ───────────────────────────────────────────────
         CompiledExpr::Concat(lhs, rhs) => {
-            let left = eval_compiled_inner(lhs, data, vars, ctx, shape, options, start_time)?;
-            let right = eval_compiled_inner(rhs, data, vars, ctx, shape, options, start_time)?;
+            let left = eval_compiled_inner(lhs, data, vars, ctx, options, start_time)?;
+            let right = eval_compiled_inner(rhs, data, vars, ctx, options, start_time)?;
             let ls = compiled_to_concat_string(&left)?;
             let rs = compiled_to_concat_string(&right)?;
             Ok(JValue::string(format!("{}{}", ls, rs)))
@@ -1411,7 +1421,7 @@ fn eval_compiled_node(
         CompiledExpr::Template(parts) => {
             let mut result = String::new();
             for part in parts {
-                let value = eval_compiled_inner(part, data, vars, ctx, shape, options, start_time)?;
+                let value = eval_compiled_inner(part, data, vars, ctx, options, start_time)?;
                 result.push_str(&compiled_to_concat_string(&value)?);
             }
             Ok(JValue::string(result))
@@ -1419,27 +1429,27 @@ fn eval_compiled_node(
 
         // ── Logical ─────────────────────────────────────────────────────
         CompiledExpr::And(lhs, rhs) => {
-            let left = eval_compiled_inner(lhs, data, vars, ctx, shape, options, start_time)?;
+            let left = eval_compiled_inner(lhs, data, vars, ctx, options, start_time)?;
             if !compiled_boolean(&left)? {
                 return Ok(JValue::Bool(false));
             }
-            let right = eval_compiled_inner(rhs, data, vars, ctx, shape, options, start_time)?;
+            let right = eval_compiled_inner(rhs, data, vars, ctx, options, start_time)?;
             Ok(JValue::Bool(compiled_boolean(&right)?))
         }
         CompiledExpr::Or(lhs, rhs) => {
-            let left = eval_compiled_inner(lhs, data, vars, ctx, shape, options, start_time)?;
+            let left = eval_compiled_inner(lhs, data, vars, ctx, options, start_time)?;
             if compiled_boolean(&left)? {
                 return Ok(JValue::Bool(true));
             }
-            let right = eval_compiled_inner(rhs, data, vars, ctx, shape, options, start_time)?;
+            let right = eval_compiled_inner(rhs, data, vars, ctx, options, start_time)?;
             Ok(JValue::Bool(compiled_boolean(&right)?))
         }
         CompiledExpr::Not(inner) => {
-            let val = eval_compiled_inner(inner, data, vars, ctx, shape, options, start_time)?;
+            let val = eval_compiled_inner(inner, data, vars, ctx, options, start_time)?;
             Ok(JValue::Bool(!compiled_boolean(&val)?))
         }
         CompiledExpr::Negate(inner) => {
-            let val = eval_compiled_inner(inner, data, vars, ctx, shape, options, start_time)?;
+            let val = eval_compiled_inner(inner, data, vars, ctx, options, start_time)?;
             match val {
                 JValue::Number(n) => Ok(JValue::Number(-n)),
                 // Only *undefined* propagates; null is D1002 like any other
@@ -1457,11 +1467,11 @@ fn eval_compiled_node(
             then_expr,
             else_expr,
         } => {
-            let cond = eval_compiled_inner(condition, data, vars, ctx, shape, options, start_time)?;
+            let cond = eval_compiled_inner(condition, data, vars, ctx, options, start_time)?;
             if compiled_boolean(&cond)? {
-                eval_compiled_inner(then_expr, data, vars, ctx, shape, options, start_time)
+                eval_compiled_inner(then_expr, data, vars, ctx, options, start_time)
             } else if let Some(else_e) = else_expr {
-                eval_compiled_inner(else_e, data, vars, ctx, shape, options, start_time)
+                eval_compiled_inner(else_e, data, vars, ctx, options, start_time)
             } else {
                 Ok(JValue::Undefined)
             }
@@ -1472,14 +1482,9 @@ fn eval_compiled_node(
             // Keys are literals, so every item of the input is in each
             // pair's group.
             let context = object_context(data);
-            let shape = match context {
-                Cow::Borrowed(_) => shape,
-                Cow::Owned(_) => None,
-            };
             let mut result = IndexMap::with_capacity(fields.len());
             for (key, expr) in fields {
-                let value =
-                    eval_compiled_inner(expr, &context, vars, ctx, shape, options, start_time)?;
+                let value = eval_compiled_inner(expr, &context, vars, ctx, options, start_time)?;
                 if !value.is_undefined() {
                     result.insert(key.clone(), value);
                 }
@@ -1491,8 +1496,7 @@ fn eval_compiled_node(
         CompiledExpr::ArrayConstruct(elems) => {
             let mut result = Vec::new();
             for (elem_expr, is_nested) in elems {
-                let value =
-                    eval_compiled_inner(elem_expr, data, vars, ctx, shape, options, start_time)?;
+                let value = eval_compiled_inner(elem_expr, data, vars, ctx, options, start_time)?;
                 append_array_element(&mut result, value, *is_nested, options)?;
             }
             Ok(JValue::array(result))
@@ -1503,12 +1507,49 @@ fn eval_compiled_node(
             compiled_eval_field_path(steps, *from_dollar, data, vars, ctx, options, start_time)
         }
 
+        CompiledExpr::PathMap { input, body } => {
+            let input_val = eval_compiled_node(input, data, vars, ctx, options, start_time)?;
+            let items: &[JValue] = match &input_val {
+                JValue::Undefined => return Ok(JValue::Undefined),
+                JValue::Array(arr) if arr.is_empty() => return Ok(JValue::Undefined),
+                JValue::Array(arr) => arr.as_slice(),
+                other => std::slice::from_ref(other),
+            };
+            if let [single] = items {
+                let val = eval_compiled_inner(body, single, vars, ctx, options, start_time)?;
+                let out = collect_single_step_result(val, true);
+                if let JValue::Array(arr) = &out {
+                    check_sequence_length(arr.len(), options)?;
+                }
+                return Ok(out);
+            }
+            let cap = match options.max_sequence_length {
+                Some(max) => items.len().min(max),
+                None => items.len(),
+            };
+            let mut results = Vec::with_capacity(cap);
+            for item in items {
+                let val = eval_compiled_inner(body, item, vars, ctx, options, start_time)?;
+                if !val.is_undefined() {
+                    results.push(val);
+                    if options.max_sequence_length.is_some() {
+                        check_sequence_length(results.len(), options)?;
+                    }
+                }
+            }
+            let out = collect_step_results(results, true);
+            if let JValue::Array(arr) = &out {
+                check_sequence_length(arr.len(), options)?;
+            }
+            Ok(out)
+        }
+
         // BuiltinCall: evaluate all args, dispatch to pure builtin.
         CompiledExpr::BuiltinCall { name, args } => {
             let mut evaled_args = Vec::with_capacity(args.len());
             for arg in args.iter() {
                 evaled_args.push(eval_compiled_inner(
-                    arg, data, vars, ctx, shape, options, start_time,
+                    arg, data, vars, ctx, options, start_time,
                 )?);
             }
             let out =
@@ -1521,7 +1562,7 @@ fn eval_compiled_node(
         CompiledExpr::Block(exprs) => {
             let mut result = JValue::Undefined;
             for expr in exprs.iter() {
-                result = eval_compiled_inner(expr, data, vars, ctx, shape, options, start_time)?;
+                result = eval_compiled_inner(expr, data, vars, ctx, options, start_time)?;
             }
             Ok(result)
         }
@@ -1529,9 +1570,9 @@ fn eval_compiled_node(
         // Coalesce (`??`): return lhs unless it is Undefined; null IS a valid value.
         // JSONata spec: "returns the RHS operand if the LHS operand evaluates to undefined".
         CompiledExpr::Coalesce(lhs, rhs) => {
-            let left = eval_compiled_inner(lhs, data, vars, ctx, shape, options, start_time)?;
+            let left = eval_compiled_inner(lhs, data, vars, ctx, options, start_time)?;
             if left.is_undefined() {
-                eval_compiled_inner(rhs, data, vars, ctx, shape, options, start_time)
+                eval_compiled_inner(rhs, data, vars, ctx, options, start_time)
             } else {
                 Ok(left)
             }
@@ -1554,7 +1595,7 @@ fn eval_compiled_node(
             body,
             ..
         } => {
-            let input = eval_compiled_inner(array, data, vars, ctx, shape, options, start_time)?;
+            let input = eval_compiled_inner(array, data, vars, ctx, options, start_time)?;
             let Some(items) = hof_items(&input) else {
                 return Ok(JValue::Undefined);
             };
@@ -1564,7 +1605,6 @@ fn eval_compiled_node(
                 data,
                 parent: vars,
                 ctx,
-                shape,
                 options,
                 start_time,
             };
@@ -1574,7 +1614,7 @@ fn eval_compiled_node(
                 CompiledExpr::ReduceCall { initial, .. } => {
                     let seed = match initial {
                         Some(init) => {
-                            eval_compiled_inner(init, data, vars, ctx, shape, options, start_time)?
+                            eval_compiled_inner(init, data, vars, ctx, options, start_time)?
                         }
                         None => JValue::Undefined,
                     };
@@ -1972,6 +2012,58 @@ fn try_compile_path(
         return None;
     }
 
+    // Trailing per-item object constructor (`prefix.{...}`) or `.(expr)` step
+    // (`prefix.(expr)`) with no stages or tuple bindings. Peeling from the
+    // right handles filtered prefixes (`products[price > 50].{...}`),
+    // `$.{...}`, `$var.items.{...}`, and chained `a.{...}.(...)` steps.
+    if steps.len() >= 2 {
+        let last = steps.last().expect("steps has at least 2 elements");
+        if last.stages.is_empty()
+            && last.focus.is_none()
+            && last.index_var.is_none()
+            && last.ancestor_label.is_none()
+            && !last.is_tuple
+            && !last.inner_tuple
+        {
+            let body_node = match &last.node {
+                AstNode::Object(_) => Some(&last.node),
+                AstNode::FunctionApplication(inner) => Some(inner.as_ref()),
+                _ => None,
+            };
+            if let Some(body_node) = body_node {
+                // Bound recursive PathMap chaining (`a.($).($)...`) by
+                // MAX_COMPILED_DEPTH so eval_compiled_node stays inside the
+                // red-zone recursion budget.
+                let depth = COMPILE_DEPTH.with(|d| {
+                    let next = d.get() + 1;
+                    d.set(next);
+                    next
+                });
+                struct PathDepthGuard;
+                impl Drop for PathDepthGuard {
+                    fn drop(&mut self) {
+                        COMPILE_DEPTH.with(|d| d.set(d.get() - 1));
+                    }
+                }
+                let _guard = PathDepthGuard;
+                if depth > MAX_COMPILED_DEPTH {
+                    return None;
+                }
+
+                let input = try_compile_path(&steps[..steps.len() - 1], allowed_vars)?;
+                // Compile the per-item step body with `allowed_vars.or(Some(&[]))`
+                // so 1- and 2-step field lookups inside the body compile to
+                // `FieldLookup` / `NestedFieldLookup` (using `ShapeCache`) while
+                // still rejecting unbound `$vars`.
+                let body = try_compile_expr_inner(body_node, allowed_vars.or(Some(&[])))?;
+                return Some(CompiledExpr::PathMap {
+                    input: Box::new(input),
+                    body: Box::new(body),
+                });
+            }
+        }
+    }
+
     // Determine the start of the path:
     //   `$.field...`    → starts from current data (drop the leading `$` step)
     //   `$var.field...` → starts from a compiled lambda parameter in `allowed_vars`
@@ -2000,12 +2092,14 @@ fn try_compile_path(
 
     // Compile a filter predicate. A numeric literal (`[0]`, `[-1]`) selects a
     // single item by position, which the tree-walker's `evaluate_filter`
-    // handles, so it is left uncompiled.
+    // handles, so it is left uncompiled. Passing `allowed_vars.or(Some(&[]))`
+    // lets 1- and 2-step field lookups inside per-item predicates use the
+    // `ShapeCache`-accelerated `FieldLookup` / `NestedFieldLookup` fast paths.
     let compile_filter = |node: &AstNode| -> Option<CompiledExpr> {
         if numeric_literal(node).is_some() {
             return None;
         }
-        try_compile_expr_inner(node, allowed_vars)
+        try_compile_expr_inner(node, allowed_vars.or(Some(&[])))
     };
 
     // Compile each field step: a Name with at most one filter stage.
@@ -2048,6 +2142,7 @@ fn try_compile_path(
             return Some(CompiledExpr::VarFieldLookup(
                 var,
                 compiled_steps.remove(0).field,
+                FieldSlot::empty(),
             ));
         }
         return Some(CompiledExpr::VarFieldPath {
@@ -2061,12 +2156,15 @@ fn try_compile_path(
         return Some(CompiledExpr::VariableLookup(String::new()));
     }
 
-    // Shape-cache optimizations (FieldLookup / NestedFieldLookup) serve HOF
-    // mode (allowed_vars=Some), where data is usually one object element of
-    // an array; they fall back to the path rules on an array.
+    // Inline slot-cache optimizations (FieldLookup / NestedFieldLookup) serve
+    // per-item contexts (allowed_vars=Some), where data is usually one object
+    // element of an array; they fall back to the path rules on an array.
     if allowed_vars.is_some() {
         if compiled_steps.len() == 1 && compiled_steps[0].filter.is_none() {
-            return Some(CompiledExpr::FieldLookup(compiled_steps.remove(0).field));
+            return Some(CompiledExpr::FieldLookup(
+                compiled_steps.remove(0).field,
+                FieldSlot::empty(),
+            ));
         }
         if compiled_steps.len() == 2
             && compiled_steps[0].filter.is_none()
@@ -2074,7 +2172,12 @@ fn try_compile_path(
         {
             let outer = compiled_steps.remove(0).field;
             let inner = compiled_steps.remove(0).field;
-            return Some(CompiledExpr::NestedFieldLookup(outer, inner));
+            return Some(CompiledExpr::NestedFieldLookup(
+                outer,
+                inner,
+                FieldSlot::empty(),
+                FieldSlot::empty(),
+            ));
         }
     }
 
@@ -2119,6 +2222,10 @@ fn compiled_eval_field_path(
     options: &EvaluatorOptions,
     start_time: Option<Instant>,
 ) -> Result<JValue, EvaluatorError> {
+    if from_dollar && (data.is_undefined() || matches!(data, JValue::Array(arr) if arr.is_empty()))
+    {
+        return Ok(JValue::Undefined);
+    }
     let per_item = matches!(data, JValue::Array(arr) if from_dollar || !arr.outer_wrapper);
     let (start, mut result) = if per_item {
         (0, JValue::Undefined)
@@ -2129,7 +2236,10 @@ fn compiled_eval_field_path(
         }
     };
     if start == steps.len() {
-        return Ok(result);
+        // The last-step rule, as `evaluate_path_steps` applies it: a stored
+        // `[]` result (a keep-singleton sequence) comes out as a plain
+        // sequence, so a one-item one unwraps like jsonata-js's.
+        return Ok(collect_single_step_result(result, true));
     }
     for (index, step) in steps.iter().enumerate().skip(start) {
         let previous;
@@ -2153,16 +2263,6 @@ fn compiled_eval_field_path(
             field_values(&step.field, items, options)?
         };
         if let Some(filter) = &step.filter {
-            // One shape cache for the step, from its first object: the
-            // filtered values usually hold objects of one shape.
-            let shape = values
-                .iter()
-                .find_map(|value| match value {
-                    JValue::Array(arr) => arr.first(),
-                    JValue::Undefined => None,
-                    other => Some(other),
-                })
-                .and_then(build_shape_cache);
             let mut filtered = Vec::with_capacity(values.len());
             let mut ran_on_nothing = false;
             for value in values {
@@ -2173,19 +2273,11 @@ fn compiled_eval_field_path(
                     // once per step gives every error it can.
                     if !ran_on_nothing {
                         ran_on_nothing = true;
-                        eval_compiled_inner(filter, &value, vars, ctx, None, options, start_time)?;
+                        eval_compiled_inner(filter, &value, vars, ctx, options, start_time)?;
                     }
                     continue;
                 }
-                let value = compiled_apply_filter(
-                    filter,
-                    &value,
-                    shape.as_ref(),
-                    vars,
-                    ctx,
-                    options,
-                    start_time,
-                )?;
+                let value = compiled_apply_filter(filter, &value, vars, ctx, options, start_time)?;
                 if !value.is_undefined() {
                     filtered.push(value);
                 }
@@ -2347,11 +2439,9 @@ const TRANSFORM_INPUT: &str = "$";
 /// the predicate selects it -- by position when the predicate yields a number
 /// or an array of numbers, by truthiness otherwise. Numeric-literal
 /// predicates (`[0]`) are not compiled; the tree-walker handles them.
-/// `shape` speeds up the predicate's field reads.
 fn compiled_apply_filter(
     filter: &CompiledExpr,
     value: &JValue,
-    shape: Option<&ShapeCache>,
     vars: Option<&CompiledVars<'_>>,
     ctx: Option<&Context>,
     options: &EvaluatorOptions,
@@ -2370,7 +2460,7 @@ fn compiled_apply_filter(
     let mut result = Vec::new();
     for (index, item) in items.iter().enumerate() {
         check_loop_timeout(options, start_time)?;
-        let selector = eval_compiled_inner(filter, item, vars, ctx, shape, options, start_time)?;
+        let selector = eval_compiled_inner(filter, item, vars, ctx, options, start_time)?;
         let repeats = match predicate_index_match(reject_infinite(&selector)?, index, len) {
             Some(n) => n,
             None => usize::from(compiled_is_truthy(&selector)),
@@ -5773,7 +5863,6 @@ impl Evaluator {
                     call_data,
                     Some(&vars),
                     None,
-                    None,
                     &self.options,
                     self.start_time,
                 );
@@ -5841,7 +5930,6 @@ impl Evaluator {
             data,
             parent: None,
             ctx: None,
-            shape: None,
             options: &self.options,
             start_time: self.start_time,
         })
@@ -9612,7 +9700,7 @@ impl Evaluator {
         // Check for filter stage — try CompiledExpr for the predicate
         let filter_compiled = match arr_step.stages.as_slice() {
             [] => None,
-            [Stage::Filter(pred)] => self.compile_in_scope(pred, None),
+            [Stage::Filter(pred)] => self.compile_in_scope(pred, Some(&[])),
             _ => return Ok(None),
         };
         // If filter stage exists but wasn't compilable, bail out
@@ -9620,15 +9708,13 @@ impl Evaluator {
             return Ok(None);
         }
 
-        // Build shape cache for the array
-        let shape = arr.first().and_then(build_shape_cache);
-
         // Fused iteration: filter (optional) + extract + aggregate
         let mut total = 0.0f64;
         let mut count = 0usize;
         let mut max_val = f64::NEG_INFINITY;
         let mut min_val = f64::INFINITY;
         let mut has_any = false;
+        let mut extract_pos: Option<usize> = None;
 
         let len = arr.len();
         for (index, item) in arr.iter().enumerate() {
@@ -9637,18 +9723,8 @@ impl Evaluator {
             // can be selected more than once or not at all.
             let repeats = match filter_compiled {
                 Some(ref compiled) => {
-                    let selector = if let Some(ref s) = shape {
-                        eval_compiled_shaped(
-                            compiled,
-                            item,
-                            None,
-                            s,
-                            &self.options,
-                            self.start_time,
-                        )?
-                    } else {
-                        eval_compiled(compiled, item, None, &self.options, self.start_time)?
-                    };
+                    let selector =
+                        eval_compiled(compiled, item, None, &self.options, self.start_time)?;
                     match predicate_index_match(reject_infinite(&selector)?, index, len) {
                         Some(n) => n,
                         None => usize::from(compiled_is_truthy(&selector)),
@@ -9662,15 +9738,17 @@ impl Evaluator {
 
             // Extract field value
             let val = match item {
-                JValue::Object(obj) => match obj.get(extract_field) {
-                    Some(JValue::Number(n)) => *n,
-                    // A present non-numeric value is a type error (T0412), not
-                    // something to skip. Bail out so the canonical aggregate
-                    // raises it, rather than duplicating the check here.
-                    Some(_) => return Ok(None),
-                    // A missing field is undefined and drops out of the sequence.
-                    None => continue,
-                },
+                JValue::Object(obj) => {
+                    match object_field_ref_cached(obj, extract_field, &mut extract_pos) {
+                        Some(JValue::Number(n)) => *n,
+                        // A present non-numeric value is a type error (T0412), not
+                        // something to skip. Bail out so the canonical aggregate
+                        // raises it, rather than duplicating the check here.
+                        Some(_) => return Ok(None),
+                        // A missing field is undefined and drops out of the sequence.
+                        None => continue,
+                    }
+                }
                 // A non-object element has no fields; it drops out too.
                 _ => continue,
             };
@@ -15165,13 +15243,25 @@ mod tests {
         #[test]
         fn constructor_in_a_function_body_compiles_once_per_evaluator() {
             // Before #197 the step compiled once per call: 200 times per
-            // evaluation. Now once per evaluator, for an inline function and
-            // for a stored one, whose body is a clone with the same step ids.
+            // evaluation. With PathMap compilation, plain `$v.items.{...}`
+            // lambdas compile whole (0 tree-walker step compiles). Adding a
+            // local `:=` keeps the lambda on the tree-walker so `step_bodies`
+            // caching is still exercised for inline and stored functions.
             let data = big(200);
             for src in [
                 r#"$map(big, function($v){ $v.items.{"a": x, "b": y} })"#,
                 r#"( $f := function($v){ $v.items.{"a": x, "b": y} }; $map(big, $f) )"#,
                 r#"( $f := function($v){ $v.items.{"a": x, "b": y} }; $map(big, function($v){ $f($v) }) )"#,
+            ] {
+                let ast = parser::parse(src).unwrap();
+                let before = step_compiles();
+                assert_map_rows(&Evaluator::new().evaluate(&ast, &data).unwrap());
+                assert_eq!(step_compiles() - before, 0, "{src}");
+            }
+            for src in [
+                r#"$map(big, function($v){ ($n := 0; $v.items.{"a": x, "b": y}) })"#,
+                r#"( $f := function($v){ ($n := 0; $v.items.{"a": x, "b": y}) }; $map(big, $f) )"#,
+                r#"( $f := function($v){ ($n := 0; $v.items.{"a": x, "b": y}) }; $map(big, function($v){ $f($v) }) )"#,
             ] {
                 let ast = parser::parse(src).unwrap();
                 for _ in 0..2 {
@@ -15192,10 +15282,11 @@ mod tests {
         #[test]
         fn alternating_steps_each_compile_once() {
             // Two cached steps run in turn, 200 times each: the second one
-            // moves the first out of the last-used slot into the map.
+            // moves the first out of the last-used slot into the map. A local
+            // `:=` keeps the lambda on the tree-walker so `step_bodies` runs.
             let data = big(200);
             let ast = parser::parse(
-                r#"$map(big, function($v){ [$v.items.{"a": x}, $v.items.("b" & y)] })"#,
+                r#"$map(big, function($v){ ($n := 0; [$v.items.{"a": x}, $v.items.("b" & y)]) })"#,
             )
             .unwrap();
             let before = step_compiles();
