@@ -182,8 +182,15 @@ jobs:
           # resolved lockfile too - otherwise a vulnerable pinned dev dependency
           # stays green here while the Security tab fills up.
           uv export --frozen --no-hashes --all-extras --all-groups -o uv-lock-requirements.txt
-          pip-audit -r uv-lock-requirements.txt --desc --format json > pip-audit-lock.json || true
-          pip-audit -r uv-lock-requirements.txt --desc > pip-audit-lock.txt 2>&1 || true
+          # Temporary ignore until Pillow releases a fix for CVE-2026-137940
+          # (GHSA-rr9w-vmjp-9cg9): pillow 13.0.0 is the latest PyPI release with
+          # no fix_versions yet, is only pulled in transitively via matplotlib in
+          # the optional `bench` group, and the CVE only affects PIL.ImageMath
+          # INT32_MIN divide/modulo on mode-I TIFFs (unused here). Remove once
+          # a patched Pillow release is available and locked.
+          IGNORE_FLAGS=(--ignore-vuln CVE-2026-137940)
+          pip-audit -r uv-lock-requirements.txt "${IGNORE_FLAGS[@]}" --desc --format json > pip-audit-lock.json || true
+          pip-audit -r uv-lock-requirements.txt "${IGNORE_FLAGS[@]}" --desc > pip-audit-lock.txt 2>&1 || true
 
       - name: Parse pip-audit results
         if: always()
