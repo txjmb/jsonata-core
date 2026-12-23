@@ -1947,9 +1947,23 @@ revision with the same inputs and dry run disabled.</p>
    during the build, the push fails without creating the tag. Both registries wait
    for this step. The GitHub Release requires both publishers to succeed.</li>
 </ol>
-<p>All release builds, wheel tests and backfills use GitHub-hosted runners.
-If a hosted macOS runner is unavailable, retry the failed jobs when capacity
-returns. Keep the persistent Mac Mini dedicated to benchmarks.</p>
+<p>All release builds, wheel tests and backfills use GitHub-hosted runners by
+default. Hosted macOS ARM64 runners are sometimes too scarce to pick up a job
+before GitHub gives up on it, which cancels the macOS builds and stops the
+release before anything is pushed. When that happens, dispatch again (or
+dispatch <code>release-macos-backfill.yml</code>) with <code>macos_runner: self-hosted</code>. The
+macOS wheels, CLI binary and wheel tests then run on the self-hosted Mac Mini
+(<code>self-hosted, macOS, ARM64</code>), and the run waits for it when it is busy or
+offline.</p>
+<p>On the Mac Mini those jobs get the workflow's read-only token, no secrets and
+no stored Git credentials, and the publish steps stay on hosted Linux. The Mac
+does upload the macOS wheels and CLI binary that those steps publish, and it
+also runs PR benchmark builds. So each of those jobs installs pinned,
+checksummed rustup and uv, and keeps Rust, rustup, uv and its Pythons in fresh
+directories under <code>RUNNER_TEMP</code> instead of the home directory
+(<code>.github/actions/fresh-mac-toolchains</code>; bump its versions and checksums
+together). The jobs still run as the runner's user on a machine that PR code
+has run on, so the hosted default remains the cleaner build environment.</p>
 <h2 id="recover-a-partial-release">Recover a partial release<a class="headerlink" href="#recover-a-partial-release" title="Permanent link">&para;</a></h2>
 <p>Use <strong>Re-run failed jobs</strong> on the original workflow run while its artifacts are
 available. This keeps the original candidate and CI evidence. Registry uploads
