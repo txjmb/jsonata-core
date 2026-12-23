@@ -169,7 +169,8 @@ other 4 are expressions that take about 0.2 µs, now up to 5.4% slower.
   `[]`, not `[[null]]` and `[[1]]`. Direct calls such as
   `$zip([1, 2], null)` were already correct (`[[1, null]]`).
 - Objects with `@` and `__tuple__` fields now keep their values and cannot
-  override path bindings, regardless of key order.
+  override path bindings, regardless of key order (#412). Thanks to
+  @raufer for the report.
 - `$reduce` now uses the first item when its initial value evaluates to
   undefined. A nested `$filter` in tail position preserves an empty result
   for a scalar input inside `$map`.
