@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+'Tis the season for sequels, what with Dune and the Avengers.  Not to be outdone, we put together a
+blockbuster of our own, "Perform-ata, Part 2", with benchmark reviews topping the charta!  Enjoy!
+
 ### Performance compared with 2.3.4
 
 Measured on the project's Mac Mini (Apple Silicon, macOS, Python 3.14) with
