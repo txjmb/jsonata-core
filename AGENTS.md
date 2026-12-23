@@ -164,9 +164,11 @@ Known quirks:
   failure; a job that ran and failed or timed out still fails. Re-run it to
   get macOS coverage.
 - **A self-hosted macOS ARM64 runner** (labels `self-hosted, macOS, ARM64`)
-  measures PR, manual and release benchmarks. Release builds, backfills and
-  wheel tests use GitHub-hosted runners, including macOS ARM64. A hosted job
-  records release and opt-in manual results from JSON artifacts.
+  measures PR, manual and release benchmarks, and builds and tests the
+  macOS release wheels and CLI binary (release and backfill), because hosted
+  macOS ARM64 runners were too scarce to finish a release. Those jobs get a
+  read-only token and no secrets; publishing runs on hosted Linux. A hosted
+  job records release and opt-in manual results from JSON artifacts.
   Hosted runners vary too much for benchmarks. It's a single persistent
   machine owned by the repository owner, so those jobs queue when it's busy
   or offline. Fork PRs never run on it. `actions/setup-python` and sudo don't

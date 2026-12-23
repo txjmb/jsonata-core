@@ -128,19 +128,25 @@ jobs:
           - { os: 'Linux', runner: ubuntu-latest, target: aarch64-unknown-linux-gnu, manylinux: 2_28 }
           # Windows
           - { os: 'Windows', runner: windows-latest, target: x86_64-pc-windows-msvc, manylinux: auto }
-          # Hosted Apple Silicon runner
-          - { os: 'macOS', runner: macos-latest, target: aarch64-apple-darwin, manylinux: auto }
+          # Self-hosted Mac Mini (native ARM64). Hosted macOS ARM64 runners
+          # were too scarce to finish a release (two cancelled runs, Dec 2026).
+          - { os: 'macOS', runner: [self-hosted, macOS, ARM64], target: aarch64-apple-darwin, manylinux: auto }
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
+          # The macOS entry runs on a persistent machine: keep no token there.
+          persist-credentials: false
       - uses: ./.github/actions/release-candidate
         with:
           sha: ${{ needs.update-version.outputs.sha }}
 
-      # Keep uv-managed interpreters for native macOS wheel builds.
+      # actions/setup-python needs sudo to run its .pkg installer, and the
+      # self-hosted Mac has no terminal for the password prompt ("sudo: a
+      # terminal is required to read the password"). uv installs standalone
+      # Pythons into a user-writable directory instead.
       # Install every interpreter we build for. maturin-action builds natively on
       # the Windows host, so each --interpreter below must exist there; the Linux
       # builds run inside the manylinux container, which carries its own
@@ -194,6 +200,9 @@ jobs:
 
       - name: Build wheels (macOS)
         if: matrix.platform.os == 'macOS'
+        env:
+          # Pin the wheel tag (macosx_11_0_arm64) whatever the host's SDK is.
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
         run: |
           uvx maturin build --release --out dist \
             --interpreter \
@@ -226,14 +235,16 @@ jobs:
           - { os: 'Linux', runner: ubuntu-latest, target: aarch64-unknown-linux-gnu }
           # Windows
           - { os: 'Windows', runner: windows-latest, target: x86_64-pc-windows-msvc }
-          # Hosted Apple Silicon runner
-          - { os: 'macOS', runner: macos-latest, target: aarch64-apple-darwin }
+          # Self-hosted Mac Mini (native ARM64), as in build-wheels
+          - { os: 'macOS', runner: [self-hosted, macOS, ARM64], target: aarch64-apple-darwin }
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
+          # The macOS entry runs on a persistent machine: keep no token there.
+          persist-credentials: false
       - uses: ./.github/actions/release-candidate
         with:
           sha: ${{ needs.update-version.outputs.sha }}
@@ -256,6 +267,9 @@ jobs:
 
       - name: Build CLI binary
         shell: bash
+        env:
+          # Ignored off macOS. Keeps the binary loadable on macOS 11+.
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
         run: |
           if [ "${{ matrix.platform.target }}" = "aarch64-unknown-linux-gnu" ]; then
             export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
@@ -332,7 +346,8 @@ jobs:
         platform:
           - { os: 'ubuntu-latest', runner: ubuntu-latest }
           - { os: 'windows-latest', runner: windows-latest }
-          - { os: 'macOS', runner: macos-latest }
+          # Self-hosted Mac Mini, as in build-wheels
+          - { os: 'macOS', runner: [self-hosted, macOS, ARM64] }
         python: ['3.11', '3.12', '3.13', '3.14', '3.15']
 
     steps:
@@ -340,17 +355,32 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
+          # The macOS entry runs on a persistent machine: keep no token there.
+          persist-credentials: false
       - uses: ./.github/actions/release-candidate
         with:
           sha: ${{ needs.update-version.outputs.sha }}
 
+      # setup-python needs sudo on the self-hosted Mac (see build-wheels).
       - name: Set up Python
+        if: matrix.platform.os != 'macOS'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python }}
 
       - name: Install UV
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+
+      # A job-local venv keeps the Mac's own Python environments untouched.
+      - name: Install Python (macOS)
+        if: matrix.platform.os == 'macOS'
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: |
+          uv python install "$PYTHON_VERSION"
+          uv venv --clear --python "$PYTHON_VERSION" .venv
+          echo "VIRTUAL_ENV=$PWD/.venv" >> "$GITHUB_ENV"
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Download wheels
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -361,10 +391,15 @@ jobs:
 
       - name: Install the candidate wheel and test dependencies
         shell: bash
+        env:
+          # Linux and Windows install into setup-python's interpreter; the Mac
+          # installs into the .venv on PATH (uv picks up the active venv).
+          SYSTEM_FLAG: ${{ matrix.platform.os != 'macOS' && '--system' || '' }}
         run: |
           # Use this build even when a cached wheel shares its filename (#45).
-          uv pip install --system --reinstall --no-index --find-links dist jsonatapy
-          uv pip install --system pytest pytest-xdist
+          # This matters most on the Mac, whose uv cache persists across jobs.
+          uv pip install $SYSTEM_FLAG --reinstall --no-index --find-links dist jsonatapy
+          uv pip install $SYSTEM_FLAG pytest pytest-xdist
           python -c "import jsonatapy; print(f'jsonatapy {jsonatapy.__version__} installed successfully')"
 
       - name: Run tests

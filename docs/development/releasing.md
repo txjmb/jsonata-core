@@ -50,9 +50,14 @@ The optional `release_name` appears in the changelog and GitHub Release title.
    during the build, the push fails without creating the tag. Both registries wait
    for this step. The GitHub Release requires both publishers to succeed.
 
-All release builds, wheel tests and backfills use GitHub-hosted runners.
-If a hosted macOS runner is unavailable, retry the failed jobs when capacity
-returns. Keep the persistent Mac Mini dedicated to benchmarks.
+Linux and Windows builds and wheel tests use GitHub-hosted runners. The macOS
+ARM64 wheels, CLI binary and wheel tests (in releases and backfills) run on the
+self-hosted Mac Mini (`self-hosted, macOS, ARM64`), because hosted macOS ARM64
+runners were often not available long enough to finish a release. Those jobs
+get a read-only token, no secrets and no stored Git credentials, and every
+upload and publish step runs on hosted Linux. A release waits for the Mac Mini
+when it is busy or offline; if it stays offline, cancel the run and dispatch
+again once it is back.
 
 ## Recover a partial release
 
