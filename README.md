@@ -120,7 +120,7 @@ Compare [benchmarks by workload](https://github.com/txjmb/jsonata-core/blob/main
     <source media="(prefers-color-scheme: dark)"
             srcset="https://raw.githubusercontent.com/txjmb/jsonata-core/main/docs/assets/realistic-workload-dark.svg">
     <img width="880"
-         alt="Microseconds per evaluation on 100 products. The geometric mean of jsonata-js time divided by jsonatapy time is 7.9 across 5 queries."
+         alt="Microseconds per evaluation on 100 products. The geometric mean of jsonata-js time divided by jsonatapy time is 13.2 across 5 queries."
          src="https://raw.githubusercontent.com/txjmb/jsonata-core/main/docs/assets/realistic-workload-light.svg">
   </picture>
 </a>
