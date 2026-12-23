@@ -50,9 +50,24 @@ The optional `release_name` appears in the changelog and GitHub Release title.
    during the build, the push fails without creating the tag. Both registries wait
    for this step. The GitHub Release requires both publishers to succeed.
 
-All release builds, wheel tests and backfills use GitHub-hosted runners.
-If a hosted macOS runner is unavailable, retry the failed jobs when capacity
-returns. Keep the persistent Mac Mini dedicated to benchmarks.
+All release builds, wheel tests and backfills use GitHub-hosted runners by
+default. Hosted macOS ARM64 runners are sometimes too scarce to pick up a job
+before GitHub gives up on it, which cancels the macOS builds and stops the
+release before anything is pushed. When that happens, dispatch again (or
+dispatch `release-macos-backfill.yml`) with `macos_runner: self-hosted`. The
+macOS wheels, CLI binary and wheel tests then run on the self-hosted Mac Mini
+(`self-hosted, macOS, ARM64`), and the run waits for it when it is busy or
+offline.
+
+On the Mac Mini those jobs get the workflow's read-only token, no secrets and
+no stored Git credentials, and the publish steps stay on hosted Linux. The Mac
+does upload the macOS wheels and CLI binary that those steps publish, and it
+also runs PR benchmark builds. So each of those jobs installs pinned,
+checksummed rustup and uv, and keeps Rust, rustup, uv and its Pythons in fresh
+directories under `RUNNER_TEMP` instead of the home directory
+(`.github/actions/fresh-mac-toolchains`; bump its versions and checksums
+together). The jobs still run as the runner's user on a machine that PR code
+has run on, so the hosted default remains the cleaner build environment.
 
 ## Recover a partial release
 
