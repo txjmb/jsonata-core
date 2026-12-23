@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [2.3.5] "Perform-ata, Part 2" - 2026-12-23
 
 'Tis the season for sequels, what with Dune and the Avengers.  Not to be outdone, we put together a
-blockbuster of our own, "Perform-ata, Part 2", with benchmark reviews topping the charta!  Enjoy!
+blockbuster of our own, "Perform-ata, Part 2", with benchmark reviews topping the charts!  Enjoy!
 
 ### Performance compared with 2.3.4
 
