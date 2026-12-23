@@ -753,23 +753,25 @@ fn json_to_python(py: Python, value: &JValue) -> PyResult<Py<PyAny>> {
                         };
                         let dict = PyDict::new(py);
                         if use_interning {
+                            // Keys go in this object's own order. Objects
+                            // built from one template share the first
+                            // object's key positions, so try the same
+                            // position before a hash lookup.
                             let mut hits = 0usize;
-                            for (key_str, py_key) in &interned_keys {
-                                if let Some(value) = obj.get(*key_str) {
-                                    hits += 1;
-                                    dict.set_item(py_key.bind(py), json_to_python(py, value)?)?;
-                                }
-                            }
-                            // Only scan for extra keys when the object has keys
-                            // beyond those already matched in `interned_keys`.
-                            if hits < obj.len() {
-                                for (key, value) in obj.iter() {
-                                    if !first_obj.contains_key(key) {
-                                        dict.set_item(
-                                            str_to_python(py, key)?,
-                                            json_to_python(py, value)?,
-                                        )?;
+                            for (j, (key, value)) in obj.iter().enumerate() {
+                                let interned = match interned_keys.get(j) {
+                                    Some((k, py_key)) if *k == key.as_str() => Some(py_key),
+                                    _ => first_obj
+                                        .get_index_of(key.as_str())
+                                        .map(|idx| &interned_keys[idx].1),
+                                };
+                                let value = json_to_python(py, value)?;
+                                match interned {
+                                    Some(py_key) => {
+                                        hits += 1;
+                                        dict.set_item(py_key.bind(py), value)?;
                                     }
+                                    None => dict.set_item(str_to_python(py, key)?, value)?,
                                 }
                             }
                             // If fewer than half of the interned keys matched,

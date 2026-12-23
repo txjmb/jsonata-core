@@ -75,3 +75,23 @@ def test_untouched_dict_is_the_callers_own():
     # A dict the expression builds is in JavaScript's order.
     assert jsonatapy.compile("$").evaluate(DATA) is DATA
     assert list(jsonatapy.compile("$sift($, function($v) { true })").evaluate(DATA)) == ["2", "b"]
+
+
+@pytest.mark.parametrize(
+    "expr,expected",
+    [
+        # A list of objects is converted with the first object's keys reused;
+        # each dict still keeps its own key order (jsonata-js 2.3.3).
+        (
+            '[{"a": 1, "b": 2}, {"b": 3, "a": 4, "c": 5}, {"c": 6}]',
+            [{"a": 1, "b": 2}, {"b": 3, "a": 4, "c": 5}, {"c": 6}],
+        ),
+        (
+            'items.{"x": a, "y": b}',
+            [{"x": 1, "y": 2}, {"y": 3}, {"x": 4, "y": 5}],
+        ),
+    ],
+)
+def test_list_of_objects_keeps_each_objects_key_order(expr, expected):
+    data = {"items": [{"a": 1, "b": 2}, {"b": 3}, {"a": 4, "b": 5}]}
+    assert _keys_in_order(jsonatapy.compile(expr).evaluate(data)) == _keys_in_order(expected)

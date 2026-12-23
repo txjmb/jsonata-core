@@ -47,6 +47,8 @@ def test_lazy_matches_eager_vm(expr):
         ([{"v": []}, {"v": [2]}], 2),
         ([{"v": [1]}, {"v": None}], [1, None]),
         ([{}, [{"v": [1]}]], 1),
+        # Dicts mixed with scalars and nested arrays (jsonata-js 2.3.3).
+        ([{"v": 1}, 5, [{"v": 2}, {}], {"w": 3}, {"v": [4, 5]}, "s", {"v": 6}], [1, 2, 4, 5, 6]),
     ],
 )
 def test_projection_preserves_single_array_only_for_one_defined_field(items, expected):
