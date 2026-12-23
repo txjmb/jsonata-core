@@ -24,6 +24,10 @@ ACTION = yaml.safe_load((ROOT / ".github/actions/release-candidate/action.yml").
 LOAD = ACTION["runs"]["steps"][-1]["run"]
 GATES = ("All Tests Passed", "Lint Summary", "Security Summary")
 MAC_RUNNER = ["self-hosted", "macOS", "ARM64"]
+MAC_RUNNER_EXPR = ("${{ inputs.macos_runner == 'self-hosted' && "
+                   "fromJSON('[\"self-hosted\",\"macOS\",\"ARM64\"]') || 'macos-latest' }}")
+FRESH = "./.github/actions/fresh-mac-toolchains"
+FRESH_IF = "inputs.macos_runner == 'self-hosted' && matrix.platform.os == 'macOS'"
 
 
 class ReleaseChecks(unittest.TestCase):
@@ -44,23 +48,35 @@ class ReleaseChecks(unittest.TestCase):
             for line in text.splitlines():
                 self.assertNotRegex(line.strip(), r"^python ")
 
-    def test_mac_jobs_run_on_the_self_hosted_mac_without_write_access(self):
+    def test_mac_jobs_follow_the_runner_input_without_write_access(self):
+        inputs = workflow("release")[True]["workflow_dispatch"]["inputs"]
+        self.assertEqual(inputs["macos_runner"]["options"], ["hosted", "self-hosted"])
+        self.assertEqual(inputs["macos_runner"]["default"], "hosted")
         self.assertEqual(workflow("release")["permissions"], {"contents": "read"})
         for name in ("build-wheels", "build-cli-binaries", "test-wheels"):
             job = JOBS[name]
             platforms = job["strategy"]["matrix"]["platform"]
             mac = [p["runner"] for p in platforms if p["os"] == "macOS"]
-            self.assertEqual(mac, [MAC_RUNNER])
+            self.assertEqual(mac, [MAC_RUNNER_EXPR])
             self.assertNotIn("permissions", job)
             self.assertNotIn("environment", job)
-            checkout = job["steps"][0]
-            self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
-            self.assertIs(checkout["with"]["persist-credentials"], False)
-            for step in job["steps"]:
-                # setup-python needs sudo, which the Mac can't answer.
-                if step.get("uses", "").startswith("actions/setup-python@"):
-                    self.assertEqual(step["if"], "matrix.platform.os != 'macOS'")
-                self.assertNotIn("secrets.", json.dumps(step))
+            self.assertMacStepsAreSafe(job["steps"])
+
+    def assertMacStepsAreSafe(self, steps):
+        uses = [step.get("uses", "") for step in steps]
+        self.assertIs(steps[0]["with"]["persist-credentials"], False)
+        fresh = uses.index(FRESH)
+        self.assertEqual(steps[fresh]["if"], FRESH_IF)
+        for i, step in enumerate(steps):
+            action = step.get("uses", "")
+            # Toolchains must come from the fresh homes, so set them up after.
+            if action.startswith(("astral-sh/setup-uv@", "dtolnay/rust-toolchain@")):
+                self.assertGreater(i, fresh)
+            # setup-python needs sudo, which the self-hosted Mac can't answer.
+            if action.startswith("actions/setup-python@"):
+                self.assertEqual(step["if"], "matrix.platform.os != 'macOS'")
+            self.assertNotIn("secrets.", json.dumps(step))
+
         self.assertEqual(JOBS["measure"]["permissions"], {"contents": "read"})
         self.assertEqual(MANUAL["permissions"], {"contents": "read"})
         self.assertNotIn("permissions", MANUAL["jobs"]["benchmark"])
@@ -71,20 +87,19 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_backfill_uses_the_same_mac_runner(self):
         plan = BACKFILL["plan"]["steps"][0]["run"]
-        with tempfile.TemporaryDirectory() as tmp:
-            output = Path(tmp) / "output"
-            env = dict(os.environ, GITHUB_OUTPUT=str(output), VERSION="1.0.1",
-                       PLATFORMS="macOS", PYTHONS="3.12")
-            subprocess.run(["bash", "-c", plan], env=env, check=True, capture_output=True)
-            matrices = dict(line.split("=", 1) for line in output.read_text().splitlines())
-            for key in ("build_matrix", "test_matrix"):
-                self.assertEqual(json.loads(matrices[key])["platform"][0]["runner"], MAC_RUNNER)
+        self.assertEqual(BACKFILL["plan"]["steps"][0]["env"]["MACOS_RUNNER"], "${{ inputs.macos_runner }}")
+        for choice, runner in (("hosted", "macos-latest"), ("self-hosted", MAC_RUNNER)):
+            with tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                env = dict(os.environ, GITHUB_OUTPUT=str(output), VERSION="1.0.1",
+                           PLATFORMS="macOS", PYTHONS="3.12", MACOS_RUNNER=choice)
+                subprocess.run(["bash", "-c", plan], env=env, check=True, capture_output=True)
+                matrices = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                for key in ("build_matrix", "test_matrix"):
+                    with self.subTest(choice=choice, key=key):
+                        self.assertEqual(json.loads(matrices[key])["platform"][0]["runner"], runner)
         for name in ("build-wheels", "test-wheels"):
-            for step in BACKFILL[name]["steps"]:
-                if step.get("uses", "").startswith("actions/checkout@"):
-                    self.assertIs(step["with"]["persist-credentials"], False)
-                if step.get("uses", "").startswith("actions/setup-python@"):
-                    self.assertEqual(step["if"], "matrix.platform.os != 'macOS'")
+            self.assertMacStepsAreSafe(BACKFILL[name]["steps"])
 
     def test_publish_requires_all_artifacts(self):
         self.assertFalse(JOBS["check-quality"].get("continue-on-error"))

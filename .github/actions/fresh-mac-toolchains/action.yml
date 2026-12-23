@@ -1,0 +1,29 @@
+name: Fresh toolchain homes on the self-hosted Mac
+description: >-
+  Keep Rust, rustup and uv state for this job under RUNNER_TEMP, so a release
+  built on the persistent Mac doesn't use toolchains, cargo config or Pythons
+  that earlier jobs (including PR benchmark runs) left in the home directory.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        base="$RUNNER_TEMP/toolchains"
+        rm -rf "$base"
+        mkdir -p "$base"
+        export CARGO_HOME="$base/cargo" RUSTUP_HOME="$base/rustup"
+        {
+          echo "CARGO_HOME=$CARGO_HOME"
+          echo "RUSTUP_HOME=$RUSTUP_HOME"
+          echo "UV_CACHE_DIR=$base/uv-cache"
+          echo "UV_PYTHON_INSTALL_DIR=$base/uv-python"
+          echo "UV_TOOL_DIR=$base/uv-tools"
+          # Never pick up a Python from the host's PATH or Homebrew.
+          echo "UV_PYTHON_PREFERENCE=only-managed"
+        } >> "$GITHUB_ENV"
+        # A fresh rustup ahead of ~/.cargo/bin on PATH, so dtolnay/rust-toolchain
+        # uses it instead of the host's copy.
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+          | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+        echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"

@@ -17,6 +17,14 @@ on:
         required: false
         type: boolean
         default: false
+      macos_runner:
+        description: 'Where to build and test the macOS artifacts: GitHub-hosted, or the self-hosted Mac Mini when hosted macOS runners are scarce'
+        required: false
+        type: choice
+        options:
+          - hosted
+          - self-hosted
+        default: hosted
 
 concurrency:
   group: release-${{ github.ref }}
@@ -128,25 +136,33 @@ jobs:
           - { os: 'Linux', runner: ubuntu-latest, target: aarch64-unknown-linux-gnu, manylinux: 2_28 }
           # Windows
           - { os: 'Windows', runner: windows-latest, target: x86_64-pc-windows-msvc, manylinux: auto }
-          # Self-hosted Mac Mini (native ARM64). Hosted macOS ARM64 runners
-          # were too scarce to finish a release (two cancelled runs, Dec 2026).
-          - { os: 'macOS', runner: [self-hosted, macOS, ARM64], target: aarch64-apple-darwin, manylinux: auto }
+          # Apple Silicon: hosted, or the self-hosted Mac Mini when the
+          # macos_runner input says so (hosted macOS ARM64 runners are
+          # sometimes too scarce to finish a release).
+          - os: 'macOS'
+            runner: ${{ inputs.macos_runner == 'self-hosted' && fromJSON('["self-hosted","macOS","ARM64"]') || 'macos-latest' }}
+            target: aarch64-apple-darwin
+            manylinux: auto
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-          # The macOS entry runs on a persistent machine: keep no token there.
+          # The macOS entry may run on a persistent machine: keep no token there.
           persist-credentials: false
       - uses: ./.github/actions/release-candidate
         with:
           sha: ${{ needs.update-version.outputs.sha }}
 
-      # actions/setup-python needs sudo to run its .pkg installer, and the
-      # self-hosted Mac has no terminal for the password prompt ("sudo: a
-      # terminal is required to read the password"). uv installs standalone
-      # Pythons into a user-writable directory instead.
+      # On the self-hosted Mac, start from clean Rust and uv homes.
+      - uses: ./.github/actions/fresh-mac-toolchains
+        if: inputs.macos_runner == 'self-hosted' && matrix.platform.os == 'macOS'
+
+      # macOS uses uv on either runner: actions/setup-python needs sudo to run
+      # its .pkg installer, and the self-hosted Mac has no terminal for the
+      # password prompt ("sudo: a terminal is required to read the password").
+      # uv installs standalone Pythons into a user-writable directory instead.
       # Install every interpreter we build for. maturin-action builds natively on
       # the Windows host, so each --interpreter below must exist there; the Linux
       # builds run inside the manylinux container, which carries its own
@@ -235,19 +251,25 @@ jobs:
           - { os: 'Linux', runner: ubuntu-latest, target: aarch64-unknown-linux-gnu }
           # Windows
           - { os: 'Windows', runner: windows-latest, target: x86_64-pc-windows-msvc }
-          # Self-hosted Mac Mini (native ARM64), as in build-wheels
-          - { os: 'macOS', runner: [self-hosted, macOS, ARM64], target: aarch64-apple-darwin }
+          # Apple Silicon, on the runner chosen by macos_runner (see build-wheels)
+          - os: 'macOS'
+            runner: ${{ inputs.macos_runner == 'self-hosted' && fromJSON('["self-hosted","macOS","ARM64"]') || 'macos-latest' }}
+            target: aarch64-apple-darwin
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-          # The macOS entry runs on a persistent machine: keep no token there.
+          # The macOS entry may run on a persistent machine: keep no token there.
           persist-credentials: false
       - uses: ./.github/actions/release-candidate
         with:
           sha: ${{ needs.update-version.outputs.sha }}
+
+      # On the self-hosted Mac, start from clean Rust and uv homes.
+      - uses: ./.github/actions/fresh-mac-toolchains
+        if: inputs.macos_runner == 'self-hosted' && matrix.platform.os == 'macOS'
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -346,8 +368,9 @@ jobs:
         platform:
           - { os: 'ubuntu-latest', runner: ubuntu-latest }
           - { os: 'windows-latest', runner: windows-latest }
-          # Self-hosted Mac Mini, as in build-wheels
-          - { os: 'macOS', runner: [self-hosted, macOS, ARM64] }
+          # On the runner chosen by macos_runner (see build-wheels)
+          - os: 'macOS'
+            runner: ${{ inputs.macos_runner == 'self-hosted' && fromJSON('["self-hosted","macOS","ARM64"]') || 'macos-latest' }}
         python: ['3.11', '3.12', '3.13', '3.14', '3.15']
 
     steps:
@@ -355,13 +378,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-          # The macOS entry runs on a persistent machine: keep no token there.
+          # The macOS entry may run on a persistent machine: keep no token there.
           persist-credentials: false
       - uses: ./.github/actions/release-candidate
         with:
           sha: ${{ needs.update-version.outputs.sha }}
 
-      # setup-python needs sudo on the self-hosted Mac (see build-wheels).
+      # On the self-hosted Mac, start from clean Rust and uv homes.
+      - uses: ./.github/actions/fresh-mac-toolchains
+        if: inputs.macos_runner == 'self-hosted' && matrix.platform.os == 'macOS'
+
+      # macOS uses uv on either runner: setup-python needs sudo on the
+      # self-hosted Mac (see build-wheels).
       - name: Set up Python
         if: matrix.platform.os != 'macOS'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7

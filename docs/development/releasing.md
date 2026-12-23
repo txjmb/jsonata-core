@@ -50,14 +50,22 @@ The optional `release_name` appears in the changelog and GitHub Release title.
    during the build, the push fails without creating the tag. Both registries wait
    for this step. The GitHub Release requires both publishers to succeed.
 
-Linux and Windows builds and wheel tests use GitHub-hosted runners. The macOS
-ARM64 wheels, CLI binary and wheel tests (in releases and backfills) run on the
-self-hosted Mac Mini (`self-hosted, macOS, ARM64`), because hosted macOS ARM64
-runners were often not available long enough to finish a release. Those jobs
-get a read-only token, no secrets and no stored Git credentials, and every
-upload and publish step runs on hosted Linux. A release waits for the Mac Mini
-when it is busy or offline; if it stays offline, cancel the run and dispatch
-again once it is back.
+All release builds, wheel tests and backfills use GitHub-hosted runners by
+default. Hosted macOS ARM64 runners are sometimes too scarce to pick up a job
+before GitHub gives up on it, which cancels the macOS builds and stops the
+release before anything is pushed. When that happens, dispatch again (or
+dispatch `release-macos-backfill.yml`) with `macos_runner: self-hosted`. The
+macOS wheels, CLI binary and wheel tests then run on the self-hosted Mac Mini
+(`self-hosted, macOS, ARM64`), and the run waits for it when it is busy or
+offline.
+
+On the Mac Mini those jobs get the workflow's read-only token, no secrets and
+no stored Git credentials, and every upload and publish step stays on hosted
+Linux. Because the Mac also runs PR benchmark builds, each of those jobs
+installs rustup, Rust and its Pythons into fresh directories under
+`RUNNER_TEMP` instead of using the home directory's copies. The `uv` binary
+still comes from the runner's tool cache, so the hosted default is the
+cleaner build environment.
 
 ## Recover a partial release
 

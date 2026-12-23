@@ -47,6 +47,14 @@ on:
         required: false
         type: string
         default: ''
+      macos_runner:
+        description: 'Where to build and test macOS wheels: GitHub-hosted, or the self-hosted Mac Mini when hosted macOS runners are scarce'
+        required: false
+        type: choice
+        options:
+          - hosted
+          - self-hosted
+        default: hosted
       dry_run:
         description: 'Dry run (build and test, skip publishing)'
         required: false
@@ -71,6 +79,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           PYTHONS: ${{ inputs.python_versions }}
           PLATFORMS: ${{ inputs.platforms }}
+          MACOS_RUNNER: ${{ inputs.macos_runner }}
         run: |
           set -euo pipefail
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -87,12 +96,15 @@ jobs:
           import json, os
           pythons = os.environ["PYTHONS"].split()
           wanted = os.environ["PLATFORMS"].split()
+          # Same choice as release.yml's macos_runner input.
+          mac_runner = (["self-hosted", "macOS", "ARM64"]
+                        if os.environ.get("MACOS_RUNNER") == "self-hosted" else "macos-latest")
           # Same platform table as release.yml's build-wheels matrix.
           table = {
               "Linux-x86_64": {"os": "Linux", "runner": "ubuntu-latest", "target": "x86_64-unknown-linux-gnu", "manylinux": "auto"},
               "Linux-aarch64": {"os": "Linux", "runner": "ubuntu-latest", "target": "aarch64-unknown-linux-gnu", "manylinux": "2_28"},
               "Windows": {"os": "Windows", "runner": "windows-latest", "target": "x86_64-pc-windows-msvc", "manylinux": "auto"},
-              "macOS": {"os": "macOS", "runner": ["self-hosted", "macOS", "ARM64"], "target": "aarch64-apple-darwin", "manylinux": "auto"},
+              "macOS": {"os": "macOS", "runner": mac_runner, "target": "aarch64-apple-darwin", "manylinux": "auto"},
           }
           unknown = [p for p in wanted if p not in table]
           if unknown or not wanted or not pythons:
@@ -107,7 +119,7 @@ jobs:
               elif p == "Windows":
                   test_platforms.append({"os": "windows-latest", "runner": "windows-latest"})
               elif p == "macOS":
-                  test_platforms.append({"os": "macOS", "runner": ["self-hosted", "macOS", "ARM64"]})
+                  test_platforms.append({"os": "macOS", "runner": mac_runner})
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"build_matrix={json.dumps({'platform': build})}\n")
               out.write(f"test_matrix={json.dumps({'platform': test_platforms, 'python': pythons} if test_platforms else {})}\n")
@@ -132,8 +144,12 @@ jobs:
         with:
           ref: refs/tags/v${{ inputs.version }}
           submodules: true
-          # The macOS entry runs on a persistent machine: keep no token there.
+          # The macOS entry may run on a persistent machine: keep no token there.
           persist-credentials: false
+
+      # On the self-hosted Mac, start from clean Rust and uv homes.
+      - uses: ./.github/actions/fresh-mac-toolchains
+        if: inputs.macos_runner == 'self-hosted' && matrix.platform.os == 'macOS'
 
       # Windows: maturin-action builds on the host, so every requested
       # interpreter has to be installed there. setup-python takes one version
@@ -157,8 +173,8 @@ jobs:
         with:
           python-version: ${{ steps.pylist.outputs.versions }}
 
-      # setup-python needs sudo on the self-hosted Mac, which has no terminal
-      # for the password prompt. uv installs Pythons without it (see release.yml).
+      # macOS uses uv on either runner: setup-python needs sudo on the
+      # self-hosted Mac, which has no terminal for the password prompt.
       - name: Install uv (macOS)
         if: matrix.platform.os == 'macOS'
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
@@ -261,6 +277,10 @@ jobs:
           git checkout FETCH_HEAD -- $FIXES_FILES
           echo "Replaced from $FIXES_REF ($(git rev-parse --short FETCH_HEAD)):"
           git diff --cached --stat HEAD
+
+      # On the self-hosted Mac, start from clean Rust and uv homes.
+      - uses: ./.github/actions/fresh-mac-toolchains
+        if: inputs.macos_runner == 'self-hosted' && matrix.platform.os == 'macOS'
 
       - name: Set up Python
         if: matrix.platform.os != 'macOS'
