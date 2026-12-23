@@ -1,0 +1,2207 @@
+{
+  "jsonatapy_version": "2.3.5",
+  "node_version": "v20.20.2",
+  "jsonata_js_version": "2.3.3",
+  "timestamp": "2026-12-23T16:18:09.096525",
+  "platform": "GitHub Actions (self-hosted Michaels-Mini, physical/dedicated hardware, macOS ARM64)",
+  "python_version": "3.14.6",
+  "repeat_trials": 5,
+  "implementations": {
+    "jsonatapy": true,
+    "javascript": true,
+    "jsonata_python": true,
+    "jsonata_rs": true
+  },
+  "results": [
+    {
+      "name": "Simple Path",
+      "category": "Simple Paths",
+      "expression": "user.name",
+      "data_size": "tiny",
+      "iterations": 10000,
+      "jsonatapy_ms": 3.2218750566244125,
+      "jsonatapy_json_ms": 4.761917516589165,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.753042,
+      "js_ms": 16.93,
+      "jsonata_python_ms": 1836.2422920763493,
+      "jsonata_rs_ms": 61.373,
+      "jsonatapy_speedup": 5.254704078356692,
+      "jsonatapy_json_speedup": 3.5552904772123206,
+      "jsonata_core_speedup": 22.48214575017064,
+      "jsonata_python_speedup": 0.009219916169590144,
+      "jsonata_rs_speedup": 0.2758542029882848,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 3.2218750566244125,
+          "max": 3.2432908192276955,
+          "mean": 3.2324494794011116,
+          "median": 3.232457675039768
+        },
+        "jsonatapy_json": {
+          "min": 4.761917516589165,
+          "max": 4.81004174798727,
+          "mean": 4.779775068163872,
+          "median": 4.773957654833794
+        },
+        "js": {
+          "min": 16.93,
+          "max": 20.87,
+          "mean": 17.924,
+          "median": 17.27
+        },
+        "jsonata_python": {
+          "min": 1836.2422920763493,
+          "max": 1843.677124939859,
+          "mean": 1839.5930917933583,
+          "median": 1838.498624972999
+        },
+        "jsonata_core": {
+          "min": 0.753042,
+          "max": 0.771833,
+          "mean": 0.7612918,
+          "median": 0.760292
+        },
+        "jsonata_rs": {
+          "min": 61.373,
+          "max": 61.471959,
+          "mean": 61.419925,
+          "median": 61.424791
+        }
+      }
+    },
+    {
+      "name": "Deep Path (5 levels)",
+      "category": "Simple Paths",
+      "expression": "a.b.c.d.e",
+      "data_size": "tiny",
+      "iterations": 10000,
+      "jsonatapy_ms": 3.687208518385887,
+      "jsonatapy_json_ms": 7.036708295345306,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 1.305542,
+      "js_ms": 25.57,
+      "jsonata_python_ms": 3018.69604177773,
+      "jsonata_rs_ms": 71.39029199999999,
+      "jsonatapy_speedup": 6.934785454225824,
+      "jsonatapy_json_speedup": 3.6338013353366136,
+      "jsonata_core_speedup": 19.58573527316624,
+      "jsonata_python_speedup": 0.008470544780302444,
+      "jsonata_rs_speedup": 0.35817194864534246,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 3.687208518385887,
+          "max": 3.701459616422653,
+          "mean": 3.6912336945533752,
+          "median": 3.688833676278591
+        },
+        "jsonatapy_json": {
+          "min": 7.036708295345306,
+          "max": 7.111417129635811,
+          "mean": 7.064425200223923,
+          "median": 7.041917182505131
+        },
+        "js": {
+          "min": 25.57,
+          "max": 26.21,
+          "mean": 25.77,
+          "median": 25.72
+        },
+        "jsonata_python": {
+          "min": 3018.69604177773,
+          "max": 3026.9671669229865,
+          "mean": 3021.655291877687,
+          "median": 3019.8090421035886
+        },
+        "jsonata_core": {
+          "min": 1.305542,
+          "max": 1.392959,
+          "mean": 1.3427666,
+          "median": 1.331416
+        },
+        "jsonata_rs": {
+          "min": 71.39029199999999,
+          "max": 72.688459,
+          "mean": 72.051842,
+          "median": 72.113417
+        }
+      }
+    },
+    {
+      "name": "Array Index Access",
+      "category": "Simple Paths",
+      "expression": "values[50]",
+      "data_size": "100 elements",
+      "iterations": 5000,
+      "jsonatapy_ms": 3.9460407570004463,
+      "jsonatapy_json_ms": 9.308124892413616,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 1.454334,
+      "js_ms": 11.34,
+      "jsonata_python_ms": 938.4434996172786,
+      "jsonata_rs_ms": 87.71475,
+      "jsonatapy_speedup": 2.8737665671299393,
+      "jsonatapy_json_speedup": 1.2182904861152453,
+      "jsonata_core_speedup": 7.797383544632801,
+      "jsonata_python_speedup": 0.012083838829535017,
+      "jsonata_rs_speedup": 0.12928270330816655,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 3.9460407570004463,
+          "max": 3.9569996297359467,
+          "mean": 3.9510415866971016,
+          "median": 3.950750455260277
+        },
+        "jsonatapy_json": {
+          "min": 9.308124892413616,
+          "max": 9.351416490972042,
+          "mean": 9.32463314384222,
+          "median": 9.320208802819252
+        },
+        "js": {
+          "min": 11.34,
+          "max": 11.89,
+          "mean": 11.59,
+          "median": 11.6
+        },
+        "jsonata_python": {
+          "min": 938.4434996172786,
+          "max": 943.0750831961632,
+          "mean": 940.4655082151294,
+          "median": 939.9840412661433
+        },
+        "jsonata_core": {
+          "min": 1.454334,
+          "max": 1.547625,
+          "mean": 1.4966164,
+          "median": 1.491916
+        },
+        "jsonata_rs": {
+          "min": 87.71475,
+          "max": 88.037875,
+          "mean": 87.9135668,
+          "median": 87.93504200000001
+        }
+      }
+    },
+    {
+      "name": "Arithmetic Expression",
+      "category": "Simple Paths",
+      "expression": "price * quantity",
+      "data_size": "tiny",
+      "iterations": 10000,
+      "jsonatapy_ms": 2.7377093210816383,
+      "jsonatapy_json_ms": 4.098417237401009,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.788375,
+      "js_ms": 22.01,
+      "jsonata_python_ms": 2609.1974582523108,
+      "jsonata_rs_ms": 56.561583999999996,
+      "jsonatapy_speedup": 8.039567908292067,
+      "jsonatapy_json_speedup": 5.370365857127211,
+      "jsonata_core_speedup": 27.91818614238148,
+      "jsonata_python_speedup": 0.008435544013883377,
+      "jsonata_rs_speedup": 0.3891333736339492,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 2.7377093210816383,
+          "max": 2.761291339993477,
+          "mean": 2.7498170733451843,
+          "median": 2.7497923001646996
+        },
+        "jsonatapy_json": {
+          "min": 4.098417237401009,
+          "max": 4.121957346796989,
+          "mean": 4.111391305923462,
+          "median": 4.110290668904781
+        },
+        "js": {
+          "min": 22.01,
+          "max": 22.37,
+          "mean": 22.246000000000002,
+          "median": 22.29
+        },
+        "jsonata_python": {
+          "min": 2609.1974582523108,
+          "max": 2611.621749587357,
+          "mean": 2610.1419331505895,
+          "median": 2609.709874726832
+        },
+        "jsonata_core": {
+          "min": 0.788375,
+          "max": 0.7957500000000001,
+          "mean": 0.7925334,
+          "median": 0.792416
+        },
+        "jsonata_rs": {
+          "min": 56.561583999999996,
+          "max": 56.984584,
+          "mean": 56.704416599999995,
+          "median": 56.578291
+        }
+      }
+    },
+    {
+      "name": "Array Sum (100 elements)",
+      "category": "Array Operations",
+      "expression": "$sum(values)",
+      "data_size": "100 elements",
+      "iterations": 1000,
+      "jsonatapy_ms": 0.7709162309765816,
+      "jsonatapy_json_ms": 1.8269158899784088,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.180208,
+      "js_ms": 6.99,
+      "jsonata_python_ms": 304.6492915600538,
+      "jsonata_rs_ms": 18.235125,
+      "jsonatapy_speedup": 9.067133002434266,
+      "jsonatapy_json_speedup": 3.826120314757682,
+      "jsonata_core_speedup": 38.78851105389328,
+      "jsonata_python_speedup": 0.02294441573852175,
+      "jsonata_rs_speedup": 0.3833261356859358,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 0.7709162309765816,
+          "max": 0.7751677185297012,
+          "mean": 0.7725413888692856,
+          "median": 0.772290863096714
+        },
+        "jsonatapy_json": {
+          "min": 1.8269158899784088,
+          "max": 1.8433332443237305,
+          "mean": 1.831599697470665,
+          "median": 1.8273331224918365
+        },
+        "js": {
+          "min": 6.99,
+          "max": 7.35,
+          "mean": 7.098,
+          "median": 7.08
+        },
+        "jsonata_python": {
+          "min": 304.6492915600538,
+          "max": 308.8019583374262,
+          "mean": 306.3519248738885,
+          "median": 305.3895002231002
+        },
+        "jsonata_core": {
+          "min": 0.180208,
+          "max": 0.180958,
+          "mean": 0.1803916,
+          "median": 0.18025
+        },
+        "jsonata_rs": {
+          "min": 18.235125,
+          "max": 18.331542,
+          "mean": 18.2634752,
+          "median": 18.253209
+        }
+      }
+    },
+    {
+      "name": "Array Max (100 elements)",
+      "category": "Array Operations",
+      "expression": "$max(values)",
+      "data_size": "100 elements",
+      "iterations": 1000,
+      "jsonatapy_ms": 0.7982505485415459,
+      "jsonatapy_json_ms": 1.8605003133416176,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.21187499999999998,
+      "js_ms": 6.41,
+      "jsonata_python_ms": 297.88158275187016,
+      "jsonata_rs_ms": 18.189458,
+      "jsonatapy_speedup": 8.030060250771484,
+      "jsonatapy_json_speedup": 3.445309820177935,
+      "jsonata_core_speedup": 30.25368731563422,
+      "jsonata_python_speedup": 0.02151861803869698,
+      "jsonata_rs_speedup": 0.3524019242354555,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 0.7982505485415459,
+          "max": 0.8091246709227562,
+          "mean": 0.8037418127059937,
+          "median": 0.8021658286452293
+        },
+        "jsonatapy_json": {
+          "min": 1.8605003133416176,
+          "max": 1.8705828115344048,
+          "mean": 1.865333504974842,
+          "median": 1.865750178694725
+        },
+        "js": {
+          "min": 6.41,
+          "max": 6.81,
+          "mean": 6.652,
+          "median": 6.68
+        },
+        "jsonata_python": {
+          "min": 297.88158275187016,
+          "max": 301.2241246178746,
+          "mean": 299.6120499446988,
+          "median": 299.23349991440773
+        },
+        "jsonata_core": {
+          "min": 0.21187499999999998,
+          "max": 0.21295799999999998,
+          "mean": 0.21228339999999998,
+          "median": 0.21212499999999998
+        },
+        "jsonata_rs": {
+          "min": 18.189458,
+          "max": 18.280250000000002,
+          "mean": 18.2372084,
+          "median": 18.248417
+        }
+      }
+    },
+    {
+      "name": "Array Count (100 elements)",
+      "category": "Array Operations",
+      "expression": "$count(values)",
+      "data_size": "100 elements",
+      "iterations": 2000,
+      "jsonatapy_ms": 1.4971671625971794,
+      "jsonatapy_json_ms": 3.6714160814881325,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.42095899999999997,
+      "js_ms": 9.19,
+      "jsonata_python_ms": 529.511708766222,
+      "jsonata_rs_ms": 35.497542,
+      "jsonatapy_speedup": 6.13825912669487,
+      "jsonatapy_json_speedup": 2.503121355908814,
+      "jsonata_core_speedup": 21.831104691905864,
+      "jsonata_python_speedup": 0.017355612440399047,
+      "jsonata_rs_speedup": 0.25889116491502423,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 1.4971671625971794,
+          "max": 1.51154026389122,
+          "mean": 1.503724791109562,
+          "median": 1.5030838549137115
+        },
+        "jsonatapy_json": {
+          "min": 3.6714160814881325,
+          "max": 3.6883335560560226,
+          "mean": 3.67960836738348,
+          "median": 3.6783339455723763
+        },
+        "js": {
+          "min": 9.19,
+          "max": 9.99,
+          "mean": 9.486,
+          "median": 9.24
+        },
+        "jsonata_python": {
+          "min": 529.511708766222,
+          "max": 534.0285003185272,
+          "mean": 531.1601586639881,
+          "median": 530.1372921094298
+        },
+        "jsonata_core": {
+          "min": 0.42095899999999997,
+          "max": 0.432667,
+          "mean": 0.424325,
+          "median": 0.422333
+        },
+        "jsonata_rs": {
+          "min": 35.497542,
+          "max": 35.611875,
+          "mean": 35.5534752,
+          "median": 35.562875
+        }
+      }
+    },
+    {
+      "name": "Array Sum (1000 elements)",
+      "category": "Array Operations",
+      "expression": "$sum(values)",
+      "data_size": "1000 elements",
+      "iterations": 200,
+      "jsonatapy_ms": 1.0933754965662956,
+      "jsonatapy_json_ms": 3.108999691903591,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.205375,
+      "js_ms": 4.84,
+      "jsonata_python_ms": 179.3714575469494,
+      "jsonata_rs_ms": 24.55475,
+      "jsonatapy_speedup": 4.426658558930429,
+      "jsonatapy_json_speedup": 1.5567708200821804,
+      "jsonata_core_speedup": 23.566646378575776,
+      "jsonata_python_speedup": 0.026983111283093407,
+      "jsonata_rs_speedup": 0.1971105386941427,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 1.0933754965662956,
+          "max": 1.1022500693798065,
+          "mean": 1.0966332629323006,
+          "median": 1.0954998433589935
+        },
+        "jsonatapy_json": {
+          "min": 3.108999691903591,
+          "max": 3.1207501888275146,
+          "mean": 3.1139668077230453,
+          "median": 3.1135836616158485
+        },
+        "js": {
+          "min": 4.84,
+          "max": 4.91,
+          "mean": 4.872,
+          "median": 4.86
+        },
+        "jsonata_python": {
+          "min": 179.3714575469494,
+          "max": 181.4636243507266,
+          "mean": 180.75657468289137,
+          "median": 180.79454079270363
+        },
+        "jsonata_core": {
+          "min": 0.205375,
+          "max": 0.205959,
+          "mean": 0.205642,
+          "median": 0.205583
+        },
+        "jsonata_rs": {
+          "min": 24.55475,
+          "max": 24.628625,
+          "mean": 24.579774999999998,
+          "median": 24.566833
+        }
+      }
+    },
+    {
+      "name": "Array Max (1000 elements)",
+      "category": "Array Operations",
+      "expression": "$max(values)",
+      "data_size": "1000 elements",
+      "iterations": 200,
+      "jsonatapy_ms": 1.1557508260011673,
+      "jsonatapy_json_ms": 3.167792223393917,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.267875,
+      "js_ms": 3.97,
+      "jsonata_python_ms": 166.90491791814566,
+      "jsonata_rs_ms": 24.507959,
+      "jsonatapy_speedup": 3.4349964634989503,
+      "jsonatapy_json_speedup": 1.2532387606364572,
+      "jsonata_core_speedup": 14.820345310312648,
+      "jsonata_python_speedup": 0.023785997737628004,
+      "jsonata_rs_speedup": 0.16198819330487702,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 1.1557508260011673,
+          "max": 1.1624591425061226,
+          "mean": 1.1590749025344849,
+          "median": 1.1595822870731354
+        },
+        "jsonatapy_json": {
+          "min": 3.167792223393917,
+          "max": 3.18183284252882,
+          "mean": 3.175758011639118,
+          "median": 3.174874931573868
+        },
+        "js": {
+          "min": 3.97,
+          "max": 4.02,
+          "mean": 3.996,
+          "median": 4.0
+        },
+        "jsonata_python": {
+          "min": 166.90491791814566,
+          "max": 169.3521672859788,
+          "mean": 168.48195046186447,
+          "median": 168.8635414466262
+        },
+        "jsonata_core": {
+          "min": 0.267875,
+          "max": 0.269584,
+          "mean": 0.2684252,
+          "median": 0.26825
+        },
+        "jsonata_rs": {
+          "min": 24.507959,
+          "max": 24.593207999999997,
+          "mean": 24.541192,
+          "median": 24.543084
+        }
+      }
+    },
+    {
+      "name": "Array Sum (10000 elements)",
+      "category": "Array Operations",
+      "expression": "$sum(values)",
+      "data_size": "10000 elements",
+      "iterations": 50,
+      "jsonatapy_ms": 2.700583077967167,
+      "jsonatapy_json_ms": 8.003666065633297,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.475958,
+      "js_ms": 9.0,
+      "jsonata_python_ms": 354.6440005302429,
+      "jsonata_rs_ms": 60.247875,
+      "jsonatapy_speedup": 3.3326136394125108,
+      "jsonatapy_json_speedup": 1.1244846956627579,
+      "jsonata_core_speedup": 18.909231486811862,
+      "jsonata_python_speedup": 0.025377561685926527,
+      "jsonata_rs_speedup": 0.14938286205115117,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 2.700583077967167,
+          "max": 2.7175424620509148,
+          "mean": 2.7078501880168915,
+          "median": 2.704957500100136
+        },
+        "jsonatapy_json": {
+          "min": 8.003666065633297,
+          "max": 8.03416594862938,
+          "mean": 8.016141690313816,
+          "median": 8.014042861759663
+        },
+        "js": {
+          "min": 9.0,
+          "max": 9.1,
+          "mean": 9.034,
+          "median": 9.01
+        },
+        "jsonata_python": {
+          "min": 354.6440005302429,
+          "max": 355.5387919768691,
+          "mean": 355.0587421283126,
+          "median": 355.07458448410034
+        },
+        "jsonata_core": {
+          "min": 0.475958,
+          "max": 0.476791,
+          "mean": 0.4762414,
+          "median": 0.47625
+        },
+        "jsonata_rs": {
+          "min": 60.247875,
+          "max": 60.427583,
+          "mean": 60.3224418,
+          "median": 60.291875000000005
+        }
+      }
+    },
+    {
+      "name": "Array Mapping (extract field)",
+      "category": "Array Operations",
+      "expression": "products.price",
+      "data_size": "100 objects",
+      "iterations": 1000,
+      "jsonatapy_ms": 4.5254165306687355,
+      "jsonatapy_json_ms": 27.135584503412247,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 1.397917,
+      "js_ms": 21.8,
+      "jsonata_python_ms": 2673.788624815643,
+      "jsonata_rs_ms": 206.054958,
+      "jsonatapy_speedup": 4.817236126721476,
+      "jsonatapy_json_speedup": 0.8033731500148336,
+      "jsonata_core_speedup": 15.594631154782437,
+      "jsonata_python_speedup": 0.00815322490254932,
+      "jsonata_rs_speedup": 0.10579701751219207,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 4.5254165306687355,
+          "max": 4.538374952971935,
+          "mean": 4.531833343207836,
+          "median": 4.532124847173691
+        },
+        "jsonatapy_json": {
+          "min": 27.135584503412247,
+          "max": 27.16437540948391,
+          "mean": 27.146525494754314,
+          "median": 27.141958475112915
+        },
+        "js": {
+          "min": 21.8,
+          "max": 22.19,
+          "mean": 21.948,
+          "median": 21.9
+        },
+        "jsonata_python": {
+          "min": 2673.788624815643,
+          "max": 2678.4187499433756,
+          "mean": 2676.1401418596506,
+          "median": 2676.3727087527514
+        },
+        "jsonata_core": {
+          "min": 1.397917,
+          "max": 1.441,
+          "mean": 1.41595,
+          "median": 1.408458
+        },
+        "jsonata_rs": {
+          "min": 206.054958,
+          "max": 206.494541,
+          "mean": 206.2761498,
+          "median": 206.29875
+        }
+      }
+    },
+    {
+      "name": "Array Mapping + Sum",
+      "category": "Array Operations",
+      "expression": "$sum(products.price)",
+      "data_size": "100 objects",
+      "iterations": 1000,
+      "jsonatapy_ms": 3.9428751915693283,
+      "jsonatapy_json_ms": 25.743541307747364,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 1.528791,
+      "js_ms": 24.93,
+      "jsonata_python_ms": 2981.010458432138,
+      "jsonata_rs_ms": 206.336459,
+      "jsonatapy_speedup": 6.32279714389779,
+      "jsonatapy_json_speedup": 0.968398236356762,
+      "jsonata_core_speedup": 16.307003377178436,
+      "jsonata_python_speedup": 0.008362936107614976,
+      "jsonata_rs_speedup": 0.12082207924291267,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 3.9428751915693283,
+          "max": 3.9952071383595467,
+          "mean": 3.9559829980134964,
+          "median": 3.9461664855480194
+        },
+        "jsonatapy_json": {
+          "min": 25.743541307747364,
+          "max": 25.770874693989754,
+          "mean": 25.75930841267109,
+          "median": 25.764208287000656
+        },
+        "js": {
+          "min": 24.93,
+          "max": 25.62,
+          "mean": 25.172,
+          "median": 25.13
+        },
+        "jsonata_python": {
+          "min": 2981.010458432138,
+          "max": 3021.4157085865736,
+          "mean": 2993.4542417526245,
+          "median": 2983.0308333039284
+        },
+        "jsonata_core": {
+          "min": 1.528791,
+          "max": 1.555334,
+          "mean": 1.5362916,
+          "median": 1.533083
+        },
+        "jsonata_rs": {
+          "min": 206.336459,
+          "max": 207.18383400000002,
+          "mean": 206.7307336,
+          "median": 206.760542
+        }
+      }
+    },
+    {
+      "name": "Array Filtering (predicate)",
+      "category": "Array Operations",
+      "expression": "products[price > 100]",
+      "data_size": "100 objects",
+      "iterations": 500,
+      "jsonatapy_ms": 4.395834170281887,
+      "jsonatapy_json_ms": 18.076208420097828,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 2.226792,
+      "js_ms": 50.73,
+      "jsonata_python_ms": 6744.8104582726955,
+      "jsonata_rs_ms": 107.284875,
+      "jsonatapy_speedup": 11.540471736391021,
+      "jsonatapy_json_speedup": 2.806451376362557,
+      "jsonata_core_speedup": 22.781651811215415,
+      "jsonata_python_speedup": 0.007521338118223657,
+      "jsonata_rs_speedup": 0.47285323303960597,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 4.395834170281887,
+          "max": 4.42120898514986,
+          "mean": 4.401866905391216,
+          "median": 4.396875388920307
+        },
+        "jsonatapy_json": {
+          "min": 18.076208420097828,
+          "max": 18.240957520902157,
+          "mean": 18.136291205883026,
+          "median": 18.122082576155663
+        },
+        "js": {
+          "min": 50.73,
+          "max": 52.08,
+          "mean": 51.36,
+          "median": 50.99
+        },
+        "jsonata_python": {
+          "min": 6744.8104582726955,
+          "max": 6753.075041808188,
+          "mean": 6748.695850372314,
+          "median": 6748.438084498048
+        },
+        "jsonata_core": {
+          "min": 2.226792,
+          "max": 2.2387919999999997,
+          "mean": 2.2332754,
+          "median": 2.234917
+        },
+        "jsonata_rs": {
+          "min": 107.284875,
+          "max": 107.670916,
+          "mean": 107.4385582,
+          "median": 107.416833
+        }
+      }
+    },
+    {
+      "name": "Object Construction (simple)",
+      "category": "Complex Transformations",
+      "expression": "{\"fullName\": first & \" \" & last, \"age\": age}",
+      "data_size": "tiny",
+      "iterations": 5000,
+      "jsonatapy_ms": 3.932250663638115,
+      "jsonatapy_json_ms": 3.96620761603117,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 2.830333,
+      "js_ms": 27.28,
+      "jsonata_python_ms": 2536.962457932532,
+      "jsonata_rs_ms": 33.768125000000005,
+      "jsonatapy_speedup": 6.937502802723306,
+      "jsonatapy_json_speedup": 6.878106907398367,
+      "jsonata_core_speedup": 9.638441837055924,
+      "jsonata_python_speedup": 0.010753016827151443,
+      "jsonata_rs_speedup": 0.8078624442429065,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 3.932250663638115,
+          "max": 3.945416770875454,
+          "mean": 3.9384081959724426,
+          "median": 3.9367079734802246
+        },
+        "jsonatapy_json": {
+          "min": 3.96620761603117,
+          "max": 3.98312509059906,
+          "mean": 3.970908559858799,
+          "median": 3.9679594337940216
+        },
+        "js": {
+          "min": 27.28,
+          "max": 28.0,
+          "mean": 27.572,
+          "median": 27.49
+        },
+        "jsonata_python": {
+          "min": 2536.962457932532,
+          "max": 2545.588541775942,
+          "mean": 2539.51792512089,
+          "median": 2538.704833947122
+        },
+        "jsonata_core": {
+          "min": 2.830333,
+          "max": 2.8930409999999998,
+          "mean": 2.8492914,
+          "median": 2.836875
+        },
+        "jsonata_rs": {
+          "min": 33.768125000000005,
+          "max": 34.05475,
+          "mean": 33.967125,
+          "median": 34.012625
+        }
+      }
+    },
+    {
+      "name": "Object Construction (nested)",
+      "category": "Complex Transformations",
+      "expression": "{\"user\": {\"name\": name, \"contact\": {\"email\": email, \"phone\": phone}}}",
+      "data_size": "tiny",
+      "iterations": 5000,
+      "jsonatapy_ms": 5.995666608214378,
+      "jsonatapy_json_ms": 5.289042368531227,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 3.923458,
+      "js_ms": 33.53,
+      "jsonata_python_ms": 2902.7139162644744,
+      "jsonata_rs_ms": 36.346416,
+      "jsonatapy_speedup": 5.59237232338138,
+      "jsonatapy_json_speedup": 6.339521914117568,
+      "jsonata_core_speedup": 8.546032606950298,
+      "jsonata_python_speedup": 0.01155125891398558,
+      "jsonata_rs_speedup": 0.9225118647186562,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 5.995666608214378,
+          "max": 6.041833199560642,
+          "mean": 6.0112666338682175,
+          "median": 6.006333045661449
+        },
+        "jsonatapy_json": {
+          "min": 5.289042368531227,
+          "max": 5.318500101566315,
+          "mean": 5.299616791307926,
+          "median": 5.295958369970322
+        },
+        "js": {
+          "min": 33.53,
+          "max": 34.27,
+          "mean": 33.97,
+          "median": 34.05
+        },
+        "jsonata_python": {
+          "min": 2902.7139162644744,
+          "max": 2907.0779168978333,
+          "mean": 2905.3087167441845,
+          "median": 2905.0939166918397
+        },
+        "jsonata_core": {
+          "min": 3.923458,
+          "max": 4.0367500000000005,
+          "mean": 3.989375,
+          "median": 4.006082999999999
+        },
+        "jsonata_rs": {
+          "min": 36.346416,
+          "max": 36.660375,
+          "mean": 36.5403332,
+          "median": 36.576707999999996
+        }
+      }
+    },
+    {
+      "name": "Conditional Expression",
+      "category": "Complex Transformations",
+      "expression": "age >= 18 ? \"adult\" : \"minor\"",
+      "data_size": "tiny",
+      "iterations": 5000,
+      "jsonatapy_ms": 1.2312494218349457,
+      "jsonatapy_json_ms": 1.7637088894844055,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.435792,
+      "js_ms": 13.82,
+      "jsonata_python_ms": 1355.7207500562072,
+      "jsonata_rs_ms": 26.040833,
+      "jsonatapy_speedup": 11.224370752925017,
+      "jsonatapy_json_speedup": 7.835760245014173,
+      "jsonata_core_speedup": 31.71237654660939,
+      "jsonata_python_speedup": 0.01019383969702244,
+      "jsonata_rs_speedup": 0.5307049893526832,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 1.2312494218349457,
+          "max": 1.2490833178162575,
+          "mean": 1.238199695944786,
+          "median": 1.2372909113764763
+        },
+        "jsonatapy_json": {
+          "min": 1.7637088894844055,
+          "max": 1.776750199496746,
+          "mean": 1.7699165269732475,
+          "median": 1.7672907561063766
+        },
+        "js": {
+          "min": 13.82,
+          "max": 13.96,
+          "mean": 13.9,
+          "median": 13.91
+        },
+        "jsonata_python": {
+          "min": 1355.7207500562072,
+          "max": 1360.7266247272491,
+          "mean": 1357.4898084625602,
+          "median": 1356.751416809857
+        },
+        "jsonata_core": {
+          "min": 0.435792,
+          "max": 0.438917,
+          "mean": 0.4368668,
+          "median": 0.436625
+        },
+        "jsonata_rs": {
+          "min": 26.040833,
+          "max": 26.498625,
+          "mean": 26.261149800000002,
+          "median": 26.25525
+        }
+      }
+    },
+    {
+      "name": "Multiple Nested Functions",
+      "category": "Complex Transformations",
+      "expression": "$length($uppercase(name))",
+      "data_size": "tiny",
+      "iterations": 5000,
+      "jsonatapy_ms": 1.984667032957077,
+      "jsonatapy_json_ms": 2.452665939927101,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 2.0932500000000003,
+      "js_ms": 20.15,
+      "jsonata_python_ms": 1778.6509580910206,
+      "jsonata_rs_ms": 27.415374999999997,
+      "jsonatapy_speedup": 10.152836554138393,
+      "jsonatapy_json_speedup": 8.21555013749606,
+      "jsonata_core_speedup": 9.626179386122057,
+      "jsonata_python_speedup": 0.011328810696858965,
+      "jsonata_rs_speedup": 0.7349890344377927,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 1.984667032957077,
+          "max": 2.0045414566993713,
+          "mean": 1.991991512477398,
+          "median": 1.9916249439120293
+        },
+        "jsonatapy_json": {
+          "min": 2.452665939927101,
+          "max": 2.470540814101696,
+          "mean": 2.457757852971554,
+          "median": 2.453957684338093
+        },
+        "js": {
+          "min": 20.15,
+          "max": 20.81,
+          "mean": 20.464,
+          "median": 20.39
+        },
+        "jsonata_python": {
+          "min": 1778.6509580910206,
+          "max": 1782.441415823996,
+          "mean": 1780.7885413989425,
+          "median": 1781.7492503672838
+        },
+        "jsonata_core": {
+          "min": 2.0932500000000003,
+          "max": 2.176833,
+          "mean": 2.1348832,
+          "median": 2.134708
+        },
+        "jsonata_rs": {
+          "min": 27.415374999999997,
+          "max": 27.754375,
+          "mean": 27.6206668,
+          "median": 27.656416999999998
+        }
+      }
+    },
+    {
+      "name": "Deep Path (12 levels)",
+      "category": "Deep Nesting",
+      "expression": "a.b.c.d.e.f.g.h.i.j.k.l",
+      "data_size": "12 levels",
+      "iterations": 5000,
+      "jsonatapy_ms": 3.5004159435629845,
+      "jsonatapy_json_ms": 6.75116665661335,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 1.038375,
+      "js_ms": 25.91,
+      "jsonata_python_ms": 2917.6597921177745,
+      "jsonata_rs_ms": 55.073875,
+      "jsonatapy_speedup": 7.401977484317726,
+      "jsonatapy_json_speedup": 3.837855191238528,
+      "jsonata_core_speedup": 24.952449741182136,
+      "jsonata_python_speedup": 0.008880404792223327,
+      "jsonata_rs_speedup": 0.47045899711977773,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 3.5004159435629845,
+          "max": 3.544917330145836,
+          "mean": 3.512883372604847,
+          "median": 3.5074586048722267
+        },
+        "jsonatapy_json": {
+          "min": 6.75116665661335,
+          "max": 6.771749816834927,
+          "mean": 6.7626748234033585,
+          "median": 6.769041530787945
+        },
+        "js": {
+          "min": 25.91,
+          "max": 26.2,
+          "mean": 26.05,
+          "median": 26.01
+        },
+        "jsonata_python": {
+          "min": 2917.6597921177745,
+          "max": 2921.3852090761065,
+          "mean": 2919.070750102401,
+          "median": 2917.9649176076055
+        },
+        "jsonata_core": {
+          "min": 1.038375,
+          "max": 1.144958,
+          "mean": 1.0638998,
+          "median": 1.0465
+        },
+        "jsonata_rs": {
+          "min": 55.073875,
+          "max": 55.451458,
+          "mean": 55.27465,
+          "median": 55.298667
+        }
+      }
+    },
+    {
+      "name": "Nested Array Access",
+      "category": "Deep Nesting",
+      "expression": "data[1][1][1][1]",
+      "data_size": "4-level nested arrays",
+      "iterations": 2000,
+      "jsonatapy_ms": 7.670708000659943,
+      "jsonatapy_json_ms": 14.02570866048336,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.664458,
+      "js_ms": 7.95,
+      "jsonata_python_ms": 610.6565427035093,
+      "jsonata_rs_ms": 108.216167,
+      "jsonatapy_speedup": 1.0364101982914784,
+      "jsonatapy_json_speedup": 0.5668162794796012,
+      "jsonata_core_speedup": 11.964638848505098,
+      "jsonata_python_speedup": 0.013018774784273367,
+      "jsonata_rs_speedup": 0.07346406937514244,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 7.670708000659943,
+          "max": 7.692540995776653,
+          "mean": 7.680433057248592,
+          "median": 7.675332948565483
+        },
+        "jsonatapy_json": {
+          "min": 14.02570866048336,
+          "max": 14.078582637012005,
+          "mean": 14.047575183212757,
+          "median": 14.040167443454266
+        },
+        "js": {
+          "min": 7.95,
+          "max": 8.13,
+          "mean": 8.044,
+          "median": 8.05
+        },
+        "jsonata_python": {
+          "min": 610.6565427035093,
+          "max": 614.6457912400365,
+          "mean": 612.3955253511667,
+          "median": 612.3910415917635
+        },
+        "jsonata_core": {
+          "min": 0.664458,
+          "max": 0.68875,
+          "mean": 0.6767832,
+          "median": 0.676625
+        },
+        "jsonata_rs": {
+          "min": 108.216167,
+          "max": 108.8095,
+          "mean": 108.3683752,
+          "median": 108.263167
+        }
+      }
+    },
+    {
+      "name": "String Uppercase",
+      "category": "String Operations",
+      "expression": "$uppercase(name)",
+      "data_size": "tiny",
+      "iterations": 10000,
+      "jsonatapy_ms": 3.427417017519474,
+      "jsonatapy_json_ms": 4.281583242118359,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 2.750166,
+      "js_ms": 22.72,
+      "jsonata_python_ms": 2399.7719595208764,
+      "jsonata_rs_ms": 52.8915,
+      "jsonatapy_speedup": 6.6288986382063175,
+      "jsonatapy_json_speedup": 5.306448272802712,
+      "jsonata_core_speedup": 8.261319498532087,
+      "jsonata_python_speedup": 0.009467566245142781,
+      "jsonata_rs_speedup": 0.42955862473176215,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 3.427417017519474,
+          "max": 3.4490833058953285,
+          "mean": 3.4352581948041916,
+          "median": 3.4333327785134315
+        },
+        "jsonatapy_json": {
+          "min": 4.281583242118359,
+          "max": 4.301166161894798,
+          "mean": 4.289316572248936,
+          "median": 4.284875467419624
+        },
+        "js": {
+          "min": 22.72,
+          "max": 23.42,
+          "mean": 23.056,
+          "median": 23.09
+        },
+        "jsonata_python": {
+          "min": 2399.7719595208764,
+          "max": 2408.7802916765213,
+          "mean": 2402.5190168991685,
+          "median": 2400.771583430469
+        },
+        "jsonata_core": {
+          "min": 2.750166,
+          "max": 2.789875,
+          "mean": 2.7786664,
+          "median": 2.787833
+        },
+        "jsonata_rs": {
+          "min": 52.8915,
+          "max": 53.227041,
+          "mean": 53.0790748,
+          "median": 53.060666
+        }
+      }
+    },
+    {
+      "name": "String Lowercase",
+      "category": "String Operations",
+      "expression": "$lowercase(name)",
+      "data_size": "tiny",
+      "iterations": 10000,
+      "jsonatapy_ms": 3.424624912440777,
+      "jsonatapy_json_ms": 4.263916052877903,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 2.7445,
+      "js_ms": 22.55,
+      "jsonata_python_ms": 2396.611500531435,
+      "jsonata_rs_ms": 52.982292,
+      "jsonatapy_speedup": 6.584662722647868,
+      "jsonatapy_json_speedup": 5.2885656566291965,
+      "jsonata_core_speedup": 8.216432865731463,
+      "jsonata_python_speedup": 0.009409117829485366,
+      "jsonata_rs_speedup": 0.4256139013389606,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 3.424624912440777,
+          "max": 3.4399591386318207,
+          "mean": 3.430975042283535,
+          "median": 3.4286249428987503
+        },
+        "jsonatapy_json": {
+          "min": 4.263916052877903,
+          "max": 4.294166341423988,
+          "mean": 4.274441301822662,
+          "median": 4.26812469959259
+        },
+        "js": {
+          "min": 22.55,
+          "max": 23.2,
+          "mean": 22.94,
+          "median": 23.02
+        },
+        "jsonata_python": {
+          "min": 2396.611500531435,
+          "max": 2403.7137078121305,
+          "mean": 2401.138058118522,
+          "median": 2401.791707612574
+        },
+        "jsonata_core": {
+          "min": 2.7445,
+          "max": 2.798417,
+          "mean": 2.7583168,
+          "median": 2.748542
+        },
+        "jsonata_rs": {
+          "min": 52.982292,
+          "max": 53.233958,
+          "mean": 53.1052582,
+          "median": 53.073750000000004
+        }
+      }
+    },
+    {
+      "name": "String Length",
+      "category": "String Operations",
+      "expression": "$length(name)",
+      "data_size": "tiny",
+      "iterations": 10000,
+      "jsonatapy_ms": 2.999667078256607,
+      "jsonatapy_json_ms": 4.0285419672727585,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 2.18875,
+      "js_ms": 23.51,
+      "jsonata_python_ms": 2600.098416209221,
+      "jsonata_rs_ms": 54.4185,
+      "jsonatapy_speedup": 7.837536428763924,
+      "jsonatapy_json_speedup": 5.835858280983925,
+      "jsonata_core_speedup": 10.741290691033695,
+      "jsonata_python_speedup": 0.009041965432322403,
+      "jsonata_rs_speedup": 0.4320221983332874,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 2.999667078256607,
+          "max": 3.0177077278494835,
+          "mean": 3.0092503875494003,
+          "median": 3.012792207300663
+        },
+        "jsonatapy_json": {
+          "min": 4.0285419672727585,
+          "max": 4.041541367769241,
+          "mean": 4.034591466188431,
+          "median": 4.036165773868561
+        },
+        "js": {
+          "min": 23.51,
+          "max": 24.83,
+          "mean": 24.11,
+          "median": 24.21
+        },
+        "jsonata_python": {
+          "min": 2600.098416209221,
+          "max": 2604.3267492204905,
+          "mean": 2601.820141635835,
+          "median": 2600.391167216003
+        },
+        "jsonata_core": {
+          "min": 2.18875,
+          "max": 2.347875,
+          "mean": 2.2330832000000003,
+          "median": 2.217417
+        },
+        "jsonata_rs": {
+          "min": 54.4185,
+          "max": 54.892833,
+          "mean": 54.6133666,
+          "median": 54.615083
+        }
+      }
+    },
+    {
+      "name": "String Concatenation",
+      "category": "String Operations",
+      "expression": "$join([first, last], \" \")",
+      "data_size": "tiny",
+      "iterations": 5000,
+      "jsonatapy_ms": 2.40237545222044,
+      "jsonatapy_json_ms": 2.671624533832073,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 1.9801670000000002,
+      "js_ms": 25.84,
+      "jsonata_python_ms": 1921.7475829645991,
+      "jsonata_rs_ms": 30.031125,
+      "jsonatapy_speedup": 10.756020661182207,
+      "jsonatapy_json_speedup": 9.672017782729416,
+      "jsonata_core_speedup": 13.04940441892022,
+      "jsonata_python_speedup": 0.013446094705183768,
+      "jsonata_rs_speedup": 0.8604406261836678,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 2.40237545222044,
+          "max": 2.441084012389183,
+          "mean": 2.412116713821888,
+          "median": 2.405041828751564
+        },
+        "jsonatapy_json": {
+          "min": 2.671624533832073,
+          "max": 2.687167376279831,
+          "mean": 2.6784084737300873,
+          "median": 2.6772916316986084
+        },
+        "js": {
+          "min": 25.84,
+          "max": 26.17,
+          "mean": 26.036,
+          "median": 26.1
+        },
+        "jsonata_python": {
+          "min": 1921.7475829645991,
+          "max": 1926.2517085298896,
+          "mean": 1924.8152829706669,
+          "median": 1925.0807911157608
+        },
+        "jsonata_core": {
+          "min": 1.9801670000000002,
+          "max": 2.004583,
+          "mean": 1.9939582,
+          "median": 1.994291
+        },
+        "jsonata_rs": {
+          "min": 30.031125,
+          "max": 30.142625,
+          "mean": 30.0978918,
+          "median": 30.09875
+        }
+      }
+    },
+    {
+      "name": "String Substring",
+      "category": "String Operations",
+      "expression": "$substring(text, 0, 10)",
+      "data_size": "tiny",
+      "iterations": 5000,
+      "jsonatapy_ms": 1.8401667475700378,
+      "jsonatapy_json_ms": 2.3128334432840347,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 1.4837909999999999,
+      "js_ms": 18.28,
+      "jsonata_python_ms": 1682.6852494850755,
+      "jsonata_rs_ms": 28.166916999999998,
+      "jsonatapy_speedup": 9.93388236372544,
+      "jsonatapy_json_speedup": 7.903725213365945,
+      "jsonata_core_speedup": 12.319794364570214,
+      "jsonata_python_speedup": 0.010863588425460988,
+      "jsonata_rs_speedup": 0.6489883149085859,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 1.8401667475700378,
+          "max": 1.8451251089572906,
+          "mean": 1.8419919535517693,
+          "median": 1.8411669880151749
+        },
+        "jsonatapy_json": {
+          "min": 2.3128334432840347,
+          "max": 2.3232493549585342,
+          "mean": 2.3162998259067535,
+          "median": 2.3158742114901543
+        },
+        "js": {
+          "min": 18.28,
+          "max": 18.64,
+          "mean": 18.448,
+          "median": 18.5
+        },
+        "jsonata_python": {
+          "min": 1682.6852494850755,
+          "max": 1685.9630830585957,
+          "mean": 1684.1431580483913,
+          "median": 1683.7832909077406
+        },
+        "jsonata_core": {
+          "min": 1.4837909999999999,
+          "max": 1.488,
+          "mean": 1.4856584,
+          "median": 1.484417
+        },
+        "jsonata_rs": {
+          "min": 28.166916999999998,
+          "max": 28.345583,
+          "mean": 28.250241799999998,
+          "median": 28.253082999999997
+        }
+      }
+    },
+    {
+      "name": "String Contains",
+      "category": "String Operations",
+      "expression": "$contains(text, \"JSONata\")",
+      "data_size": "tiny",
+      "iterations": 5000,
+      "jsonatapy_ms": 1.574208028614521,
+      "jsonatapy_json_ms": 2.0988332107663155,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 1.203375,
+      "js_ms": 16.52,
+      "jsonata_python_ms": 1417.1183742582798,
+      "jsonata_rs_ms": 28.003375000000002,
+      "jsonatapy_speedup": 10.49416576444439,
+      "jsonatapy_json_speedup": 7.871039926020753,
+      "jsonata_core_speedup": 13.72805650773865,
+      "jsonata_python_speedup": 0.011657459461455768,
+      "jsonata_rs_speedup": 0.5899288924995647,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 1.574208028614521,
+          "max": 1.5903329476714134,
+          "mean": 1.5806332230567932,
+          "median": 1.577707938849926
+        },
+        "jsonatapy_json": {
+          "min": 2.0988332107663155,
+          "max": 2.121333032846451,
+          "mean": 2.1093662828207016,
+          "median": 2.104915678501129
+        },
+        "js": {
+          "min": 16.52,
+          "max": 17.86,
+          "mean": 16.908,
+          "median": 16.79
+        },
+        "jsonata_python": {
+          "min": 1417.1183742582798,
+          "max": 1424.16699975729,
+          "mean": 1420.4843331128359,
+          "median": 1420.572374947369
+        },
+        "jsonata_core": {
+          "min": 1.203375,
+          "max": 1.234584,
+          "mean": 1.2139752,
+          "median": 1.211292
+        },
+        "jsonata_rs": {
+          "min": 28.003375000000002,
+          "max": 28.200834,
+          "mean": 28.1180252,
+          "median": 28.131667
+        }
+      }
+    },
+    {
+      "name": "$map with lambda",
+      "category": "Higher-Order Functions",
+      "expression": "$map(numbers, function($v) { $v * 2 })",
+      "data_size": "100 elements",
+      "iterations": 200,
+      "jsonatapy_ms": 0.8756658062338829,
+      "jsonatapy_json_ms": 1.1766254901885986,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.6987500000000001,
+      "js_ms": 23.38,
+      "jsonata_python_ms": 2686.544290743768,
+      "jsonata_rs_ms": 7.179416,
+      "jsonatapy_speedup": 26.699683639074745,
+      "jsonatapy_json_speedup": 19.87038373293483,
+      "jsonata_core_speedup": 33.459749552772806,
+      "jsonata_python_speedup": 0.008702629649752493,
+      "jsonata_rs_speedup": 3.256532286191523,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 0.8756658062338829,
+          "max": 0.8795000612735748,
+          "mean": 0.8770333603024483,
+          "median": 0.8766669780015945
+        },
+        "jsonatapy_json": {
+          "min": 1.1766254901885986,
+          "max": 1.1809170246124268,
+          "mean": 1.1795500293374062,
+          "median": 1.1799996718764305
+        },
+        "js": {
+          "min": 23.38,
+          "max": 24.01,
+          "mean": 23.79,
+          "median": 23.94
+        },
+        "jsonata_python": {
+          "min": 2686.544290743768,
+          "max": 2698.17650038749,
+          "mean": 2689.9556420743465,
+          "median": 2688.3389595896006
+        },
+        "jsonata_core": {
+          "min": 0.6987500000000001,
+          "max": 0.709083,
+          "mean": 0.701825,
+          "median": 0.699792
+        },
+        "jsonata_rs": {
+          "min": 7.179416,
+          "max": 7.262375,
+          "mean": 7.218425,
+          "median": 7.222625
+        }
+      }
+    },
+    {
+      "name": "$filter with lambda",
+      "category": "Higher-Order Functions",
+      "expression": "$filter(numbers, function($v) { $v > 50 })",
+      "data_size": "100 elements",
+      "iterations": 200,
+      "jsonatapy_ms": 0.8814167231321335,
+      "jsonatapy_json_ms": 1.1257501319050789,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.71425,
+      "js_ms": 23.46,
+      "jsonata_python_ms": 2688.285999931395,
+      "jsonata_rs_ms": 7.074333,
+      "jsonatapy_speedup": 26.616241085867284,
+      "jsonatapy_json_speedup": 20.83943793131006,
+      "jsonata_core_speedup": 32.845642282114106,
+      "jsonata_python_speedup": 0.00872675005583435,
+      "jsonata_rs_speedup": 3.3162136981677284,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 0.8814167231321335,
+          "max": 0.8964166045188904,
+          "mean": 0.8860168978571892,
+          "median": 0.8832504972815514
+        },
+        "jsonatapy_json": {
+          "min": 1.1257501319050789,
+          "max": 1.139041967689991,
+          "mean": 1.1310337111353874,
+          "median": 1.1298749595880508
+        },
+        "js": {
+          "min": 23.46,
+          "max": 24.17,
+          "mean": 23.824,
+          "median": 23.83
+        },
+        "jsonata_python": {
+          "min": 2688.285999931395,
+          "max": 2697.688083164394,
+          "mean": 2691.167408414185,
+          "median": 2690.5067088082433
+        },
+        "jsonata_core": {
+          "min": 0.71425,
+          "max": 0.7368750000000001,
+          "mean": 0.7198502,
+          "median": 0.716167
+        },
+        "jsonata_rs": {
+          "min": 7.074333,
+          "max": 7.1205419999999995,
+          "mean": 7.1042584,
+          "median": 7.114083
+        }
+      }
+    },
+    {
+      "name": "$reduce with lambda",
+      "category": "Higher-Order Functions",
+      "expression": "$reduce(numbers, function($acc, $v) { $acc + $v }, 0)",
+      "data_size": "100 elements",
+      "iterations": 200,
+      "jsonatapy_ms": 0.8060000836849213,
+      "jsonatapy_json_ms": 1.023709774017334,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 0.679625,
+      "js_ms": 23.22,
+      "jsonata_python_ms": 2700.2074997872114,
+      "jsonata_rs_ms": 7.7347090000000005,
+      "jsonatapy_speedup": 28.80893001132377,
+      "jsonatapy_json_speedup": 22.682209928384278,
+      "jsonata_core_speedup": 34.16590031267243,
+      "jsonata_python_speedup": 0.008599339125541219,
+      "jsonata_rs_speedup": 3.002052178045741,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 0.8060000836849213,
+          "max": 0.8106650784611702,
+          "mean": 0.8079582825303078,
+          "median": 0.8079176768660545
+        },
+        "jsonatapy_json": {
+          "min": 1.023709774017334,
+          "max": 1.032874919474125,
+          "mean": 1.0286586359143257,
+          "median": 1.0296246036887169
+        },
+        "js": {
+          "min": 23.22,
+          "max": 23.93,
+          "mean": 23.422,
+          "median": 23.32
+        },
+        "jsonata_python": {
+          "min": 2700.2074997872114,
+          "max": 2710.3227907791734,
+          "mean": 2703.067174553871,
+          "median": 2701.439583674073
+        },
+        "jsonata_core": {
+          "min": 0.679625,
+          "max": 0.728459,
+          "mean": 0.6898,
+          "median": 0.680417
+        },
+        "jsonata_rs": {
+          "min": 7.7347090000000005,
+          "max": 7.856375000000001,
+          "mean": 7.7851504,
+          "median": 7.774834
+        }
+      }
+    },
+    {
+      "name": "Filter by category",
+      "category": "Realistic Workload",
+      "expression": "products[category = \"Electronics\"]",
+      "data_size": "100 products",
+      "iterations": 500,
+      "jsonatapy_ms": 5.676040425896645,
+      "jsonatapy_json_ms": 44.044666923582554,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 2.409708,
+      "js_ms": 50.97,
+      "jsonata_python_ms": 7448.910499922931,
+      "jsonata_rs_ms": 314.56404100000003,
+      "jsonatapy_speedup": 8.979851476647696,
+      "jsonatapy_json_speedup": 1.1572343159827474,
+      "jsonata_core_speedup": 21.15194040107764,
+      "jsonata_python_speedup": 0.0068426114128404885,
+      "jsonata_rs_speedup": 0.16203377804394367,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 5.676040425896645,
+          "max": 5.6885406374931335,
+          "mean": 5.6842077523469925,
+          "median": 5.685499869287014
+        },
+        "jsonatapy_json": {
+          "min": 44.044666923582554,
+          "max": 44.092084281146526,
+          "mean": 44.06718388199806,
+          "median": 44.0699178725481
+        },
+        "js": {
+          "min": 50.97,
+          "max": 53.88,
+          "mean": 52.166000000000004,
+          "median": 51.63
+        },
+        "jsonata_python": {
+          "min": 7448.910499922931,
+          "max": 7457.7132081612945,
+          "mean": 7452.892025001347,
+          "median": 7452.412040904164
+        },
+        "jsonata_core": {
+          "min": 2.409708,
+          "max": 2.421958,
+          "mean": 2.4147834,
+          "median": 2.413459
+        },
+        "jsonata_rs": {
+          "min": 314.56404100000003,
+          "max": 316.077542,
+          "mean": 315.1905166,
+          "median": 315.165542
+        }
+      }
+    },
+    {
+      "name": "Calculate total value",
+      "category": "Realistic Workload",
+      "expression": "$sum(products[inStock].price)",
+      "data_size": "100 products",
+      "iterations": 500,
+      "jsonatapy_ms": 3.9659999310970306,
+      "jsonatapy_json_ms": 38.61745912581682,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 1.570292,
+      "js_ms": 38.38,
+      "jsonata_python_ms": 5159.81287509203,
+      "jsonata_rs_ms": 313.945166,
+      "jsonatapy_speedup": 9.677256849922273,
+      "jsonatapy_json_speedup": 0.9938509904278484,
+      "jsonata_core_speedup": 24.44131409954327,
+      "jsonata_python_speedup": 0.007438254240821759,
+      "jsonata_rs_speedup": 0.12225064806380871,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 3.9659999310970306,
+          "max": 3.9822906255722046,
+          "mean": 3.9731916040182114,
+          "median": 3.972833976149559
+        },
+        "jsonatapy_json": {
+          "min": 38.61745912581682,
+          "max": 38.66170812398195,
+          "mean": 38.636208325624466,
+          "median": 38.62925060093403
+        },
+        "js": {
+          "min": 38.38,
+          "max": 39.17,
+          "mean": 38.944,
+          "median": 39.09
+        },
+        "jsonata_python": {
+          "min": 5159.81287509203,
+          "max": 5164.078666828573,
+          "mean": 5161.785892024636,
+          "median": 5161.4074585959315
+        },
+        "jsonata_core": {
+          "min": 1.570292,
+          "max": 1.5813750000000002,
+          "mean": 1.5750834,
+          "median": 1.5746250000000002
+        },
+        "jsonata_rs": {
+          "min": 313.945166,
+          "max": 315.70633399999997,
+          "mean": 314.7106414,
+          "median": 314.492666
+        }
+      }
+    },
+    {
+      "name": "Complex transformation",
+      "category": "Realistic Workload",
+      "expression": "products[price > 50 and inStock].{\"name\": name, \"price\": price, \"vendor\": vendor.name}",
+      "data_size": "100 products",
+      "iterations": 200,
+      "jsonatapy_ms": 8.70487466454506,
+      "jsonatapy_json_ms": 20.061874762177467,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 4.908458,
+      "js_ms": 85.26,
+      "jsonata_python_ms": 9316.817459650338,
+      "jsonata_rs_ms": 135.645958,
+      "jsonatapy_speedup": 9.794512073478076,
+      "jsonatapy_json_speedup": 4.249852070691826,
+      "jsonata_core_speedup": 17.370017223331644,
+      "jsonata_python_speedup": 0.009151193566821243,
+      "jsonata_rs_speedup": 0.6285480323711525,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 8.70487466454506,
+          "max": 8.728999644517899,
+          "mean": 8.719049952924252,
+          "median": 8.72583407908678
+        },
+        "jsonatapy_json": {
+          "min": 20.061874762177467,
+          "max": 20.082667469978333,
+          "mean": 20.071516558527946,
+          "median": 20.067124627530575
+        },
+        "js": {
+          "min": 85.26,
+          "max": 86.81,
+          "mean": 85.964,
+          "median": 86.16
+        },
+        "jsonata_python": {
+          "min": 9316.817459650338,
+          "max": 9358.888583257794,
+          "mean": 9331.902533397079,
+          "median": 9319.806541316211
+        },
+        "jsonata_core": {
+          "min": 4.908458,
+          "max": 4.929666,
+          "mean": 4.9190414,
+          "median": 4.922000000000001
+        },
+        "jsonata_rs": {
+          "min": 135.645958,
+          "max": 135.89925,
+          "mean": 135.741425,
+          "median": 135.715792
+        }
+      }
+    },
+    {
+      "name": "Group by category (aggregate)",
+      "category": "Realistic Workload",
+      "expression": "\n            {\n                \"Electronics\": $sum(products[category = \"Electronics\"].price),\n                \"Clothing\": $sum(products[category = \"Clothing\"].price),\n                \"Books\": $sum(products[category = \"Books\"].price),\n                \"Home\": $sum(products[category = \"Home\"].price)\n            }\n        ",
+      "data_size": "100 products",
+      "iterations": 200,
+      "jsonatapy_ms": 5.622582510113716,
+      "jsonatapy_json_ms": 18.69620755314827,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 3.836,
+      "js_ms": 87.68,
+      "jsonata_python_ms": null,
+      "jsonata_rs_ms": 133.507167,
+      "jsonatapy_speedup": 15.594257592891543,
+      "jsonatapy_json_speedup": 4.689721150706604,
+      "jsonata_core_speedup": 22.85714285714286,
+      "jsonata_python_speedup": null,
+      "jsonata_rs_speedup": 0.6567437686697374,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 5.622582510113716,
+          "max": 5.633666180074215,
+          "mean": 5.626841261982918,
+          "median": 5.625415593385696
+        },
+        "jsonatapy_json": {
+          "min": 18.69620755314827,
+          "max": 18.733416683971882,
+          "mean": 18.718108348548412,
+          "median": 18.72179191559553
+        },
+        "js": {
+          "min": 87.68,
+          "max": 90.79,
+          "mean": 89.408,
+          "median": 89.64
+        },
+        "jsonata_core": {
+          "min": 3.836,
+          "max": 3.879458,
+          "mean": 3.8607914,
+          "median": 3.861333
+        },
+        "jsonata_rs": {
+          "min": 133.507167,
+          "max": 133.885541,
+          "mean": 133.669758,
+          "median": 133.633541
+        }
+      }
+    },
+    {
+      "name": "Top rated products",
+      "category": "Realistic Workload",
+      "expression": "$sort(products[rating >= 4], function($l, $r) { $l.rating < $r.rating })",
+      "data_size": "100 products",
+      "iterations": 100,
+      "jsonatapy_ms": 1.2184176594018936,
+      "jsonatapy_json_ms": 9.515583515167236,
+      "jsonatapy_dict_ms": null,
+      "jsonata_core_ms": 1.094792,
+      "js_ms": 36.63,
+      "jsonata_python_ms": 4523.097165860236,
+      "jsonata_rs_ms": 66.727542,
+      "jsonatapy_speedup": 30.06358264536417,
+      "jsonatapy_json_speedup": 3.849474910457578,
+      "jsonata_core_speedup": 33.45841036470855,
+      "jsonata_python_speedup": 0.008098433143660632,
+      "jsonata_rs_speedup": 0.5489487384384697,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {
+        "jsonatapy": {
+          "min": 1.2184176594018936,
+          "max": 1.22870784252882,
+          "mean": 1.2205502018332481,
+          "median": 1.2184595689177513
+        },
+        "jsonatapy_json": {
+          "min": 9.515583515167236,
+          "max": 9.539749473333359,
+          "mean": 9.531841613352299,
+          "median": 9.535292163491249
+        },
+        "js": {
+          "min": 36.63,
+          "max": 37.18,
+          "mean": 36.914,
+          "median": 36.92
+        },
+        "jsonata_python": {
+          "min": 4523.097165860236,
+          "max": 4536.621666513383,
+          "mean": 4530.279816500843,
+          "median": 4530.354792252183
+        },
+        "jsonata_core": {
+          "min": 1.094792,
+          "max": 1.113209,
+          "mean": 1.1020336,
+          "median": 1.10125
+        },
+        "jsonata_rs": {
+          "min": 66.727542,
+          "max": 66.972084,
+          "mean": 66.8721418,
+          "median": 66.92525
+        }
+      }
+    },
+    {
+      "name": "Filter by category (data handle)",
+      "category": "Path Comparison",
+      "expression": "products[category = \"Electronics\"]",
+      "data_size": "100 products",
+      "iterations": 500,
+      "jsonatapy_ms": 8.246584795415401,
+      "jsonatapy_json_ms": null,
+      "jsonatapy_dict_ms": 5.67166693508625,
+      "jsonata_core_ms": null,
+      "js_ms": 50.97,
+      "jsonata_python_ms": null,
+      "jsonata_rs_ms": null,
+      "jsonatapy_speedup": 6.180740423397601,
+      "jsonatapy_json_speedup": null,
+      "jsonata_core_speedup": null,
+      "jsonata_python_speedup": null,
+      "jsonata_rs_speedup": null,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {}
+    },
+    {
+      "name": "Filter by category (data\u2192json)",
+      "category": "Path Comparison",
+      "expression": "products[category = \"Electronics\"]",
+      "data_size": "100 products",
+      "iterations": 500,
+      "jsonatapy_ms": 6.690415553748608,
+      "jsonatapy_json_ms": null,
+      "jsonatapy_dict_ms": 5.67166693508625,
+      "jsonata_core_ms": null,
+      "js_ms": 50.97,
+      "jsonata_python_ms": null,
+      "jsonata_rs_ms": null,
+      "jsonatapy_speedup": 7.618360861223598,
+      "jsonatapy_json_speedup": null,
+      "jsonata_core_speedup": null,
+      "jsonata_python_speedup": null,
+      "jsonata_rs_speedup": null,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {}
+    },
+    {
+      "name": "Complex transformation (data handle)",
+      "category": "Path Comparison",
+      "expression": "products[price > 50 and inStock].{\"name\": name, \"price\": price, \"vendor\": vendor.name}",
+      "data_size": "100 products",
+      "iterations": 500,
+      "jsonatapy_ms": 13.37675005197525,
+      "jsonatapy_json_ms": null,
+      "jsonatapy_dict_ms": 21.90245781093836,
+      "jsonata_core_ms": null,
+      "js_ms": 213.15,
+      "jsonata_python_ms": null,
+      "jsonata_rs_ms": null,
+      "jsonatapy_speedup": 15.934363666197504,
+      "jsonatapy_json_speedup": null,
+      "jsonata_core_speedup": null,
+      "jsonata_python_speedup": null,
+      "jsonata_rs_speedup": null,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {}
+    },
+    {
+      "name": "Complex transformation (data\u2192json)",
+      "category": "Path Comparison",
+      "expression": "products[price > 50 and inStock].{\"name\": name, \"price\": price, \"vendor\": vendor.name}",
+      "data_size": "100 products",
+      "iterations": 500,
+      "jsonatapy_ms": 12.770208530128002,
+      "jsonatapy_json_ms": null,
+      "jsonatapy_dict_ms": 21.90245781093836,
+      "jsonata_core_ms": null,
+      "js_ms": 213.15,
+      "jsonata_python_ms": null,
+      "jsonata_rs_ms": null,
+      "jsonatapy_speedup": 16.69119180764572,
+      "jsonatapy_json_speedup": null,
+      "jsonata_core_speedup": null,
+      "jsonata_python_speedup": null,
+      "jsonata_rs_speedup": null,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {}
+    },
+    {
+      "name": "Aggregate (data handle)",
+      "category": "Path Comparison",
+      "expression": "$sum(products[inStock].price)",
+      "data_size": "100 products",
+      "iterations": 500,
+      "jsonatapy_ms": 1.6799168661236763,
+      "jsonatapy_json_ms": null,
+      "jsonatapy_dict_ms": 3.996167331933975,
+      "jsonata_core_ms": null,
+      "js_ms": 38.38,
+      "jsonata_python_ms": null,
+      "jsonata_rs_ms": null,
+      "jsonatapy_speedup": 22.846368635228913,
+      "jsonatapy_json_speedup": null,
+      "jsonata_core_speedup": null,
+      "jsonata_python_speedup": null,
+      "jsonata_rs_speedup": null,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {}
+    },
+    {
+      "name": "Aggregate (data\u2192json)",
+      "category": "Path Comparison",
+      "expression": "$sum(products[inStock].price)",
+      "data_size": "100 products",
+      "iterations": 500,
+      "jsonatapy_ms": 1.722792163491249,
+      "jsonatapy_json_ms": null,
+      "jsonatapy_dict_ms": 3.996167331933975,
+      "jsonata_core_ms": null,
+      "js_ms": 38.38,
+      "jsonata_python_ms": null,
+      "jsonata_rs_ms": null,
+      "jsonatapy_speedup": 22.277788820575253,
+      "jsonatapy_json_speedup": null,
+      "jsonata_core_speedup": null,
+      "jsonata_python_speedup": null,
+      "jsonata_rs_speedup": null,
+      "jsonatapy_memory_mb": null,
+      "js_memory_mb": null,
+      "jsonata_python_memory_mb": null,
+      "jsonata_rs_memory_mb": null,
+      "error": null,
+      "stats_by_impl": {}
+    }
+  ]
+}
