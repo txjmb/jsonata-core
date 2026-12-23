@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="476" viewBox="0 0 880 476" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" role="img" aria-label="JSONata realistic-workload benchmark: JS / Python ratio 7.9 across measured queries">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="476" viewBox="0 0 880 476" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" role="img" aria-label="JSONata realistic-workload benchmark: JS / Python ratio 13.2 across measured queries">
 <rect width="880" height="476" fill="#fcfcfb"/>
 <text x="24" y="30" font-size="15" font-weight="600" fill="#0b0b0b">100 products — microseconds per evaluation, lower is better</text>
-<text x="24" y="72" font-size="34" font-weight="700" fill="#0b0b0b">7.9× JS / Python</text>
+<text x="24" y="72" font-size="34" font-weight="700" fill="#0b0b0b">13.2× JS / Python</text>
 <text x="24" y="92" font-size="11.5" fill="#52514e">Geometric mean of jsonata-js time divided by jsonatapy time across 5 workloads below</text>
 <rect x="24" y="106" width="9" height="9" rx="2" fill="#2a78d6"/>
 <text x="38" y="114" font-size="11.5" fill="#52514e">jsonatapy (Python)</text>
@@ -10,39 +10,39 @@
 <rect x="348.0" y="106" width="9" height="9" rx="2" fill="#8a8880"/>
 <text x="362.0" y="114" font-size="11.5" fill="#52514e">jsonata-js (reference)</text>
 <text x="223.39999999999998" y="159.0" font-size="12" text-anchor="end" fill="#0b0b0b">Filter by category</text>
-<path d="M235.39999999999998 132 H251.3 a4.0 4.0 0 0 1 4.0 4.0 V142.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#2a78d6"/>
-<text x="262.3" y="142.5" font-size="10.5" fill="#52514e">15.59</text>
-<path d="M235.39999999999998 148 H237.0 a4.0 4.0 0 0 1 4.0 4.0 V158.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#eb6834"/>
-<text x="248.0" y="158.5" font-size="10.5" fill="#52514e">4.39</text>
-<path d="M235.39999999999998 164 H361.4 a4.0 4.0 0 0 1 4.0 4.0 V174.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#8a8880"/>
-<text x="372.4" y="174.5" font-size="10.5" fill="#52514e">101.94</text>
+<path d="M235.39999999999998 132 H246.0 a4.0 4.0 0 0 1 4.0 4.0 V142.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#2a78d6"/>
+<text x="257.0" y="142.5" font-size="10.5" fill="#52514e">11.35</text>
+<path d="M235.39999999999998 148 H237.6 a4.0 4.0 0 0 1 4.0 4.0 V158.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#eb6834"/>
+<text x="248.6" y="158.5" font-size="10.5" fill="#52514e">4.82</text>
+<path d="M235.39999999999998 164 H362.2 a4.0 4.0 0 0 1 4.0 4.0 V174.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#8a8880"/>
+<text x="373.2" y="174.5" font-size="10.5" fill="#52514e">101.94</text>
 <text x="223.39999999999998" y="225.0" font-size="12" text-anchor="end" fill="#0b0b0b">Calculate total value</text>
-<path d="M235.39999999999998 198 H251.3 a4.0 4.0 0 0 1 4.0 4.0 V208.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#2a78d6"/>
-<text x="262.3" y="208.5" font-size="10.5" fill="#52514e">15.62</text>
-<path d="M235.39999999999998 214 H241.9 a4.0 4.0 0 0 1 4.0 4.0 V224.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#eb6834"/>
-<text x="252.9" y="224.5" font-size="10.5" fill="#52514e">8.22</text>
-<path d="M235.39999999999998 230 H328.5 a4.0 4.0 0 0 1 4.0 4.0 V240.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#8a8880"/>
-<text x="339.5" y="240.5" font-size="10.5" fill="#52514e">76.18</text>
+<path d="M235.39999999999998 198 H241.6 a4.0 4.0 0 0 1 4.0 4.0 V208.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#2a78d6"/>
+<text x="252.6" y="208.5" font-size="10.5" fill="#52514e">7.93</text>
+<path d="M235.39999999999998 214 H235.4 a4.0 4.0 0 0 1 4.0 4.0 V224.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#eb6834"/>
+<text x="246.4" y="224.5" font-size="10.5" fill="#52514e">3.14</text>
+<path d="M235.39999999999998 230 H329.9 a4.0 4.0 0 0 1 4.0 4.0 V240.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#8a8880"/>
+<text x="340.9" y="240.5" font-size="10.5" fill="#52514e">76.76</text>
 <text x="223.39999999999998" y="291.0" font-size="12" text-anchor="end" fill="#0b0b0b">Complex transformation</text>
-<path d="M235.39999999999998 264 H328.1 a4.0 4.0 0 0 1 4.0 4.0 V274.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#2a78d6"/>
-<text x="339.1" y="274.5" font-size="10.5" fill="#52514e">75.86</text>
-<path d="M235.39999999999998 280 H286.5 a4.0 4.0 0 0 1 4.0 4.0 V290.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#eb6834"/>
-<text x="297.5" y="290.5" font-size="10.5" fill="#52514e">43.18</text>
-<path d="M235.39999999999998 296 H777.9 a4.0 4.0 0 0 1 4.0 4.0 V306.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#8a8880"/>
-<text x="788.9" y="306.5" font-size="10.5" fill="#52514e">428.55</text>
+<path d="M235.39999999999998 264 H287.3 a4.0 4.0 0 0 1 4.0 4.0 V274.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#2a78d6"/>
+<text x="298.3" y="274.5" font-size="10.5" fill="#52514e">43.52</text>
+<path d="M235.39999999999998 280 H262.9 a4.0 4.0 0 0 1 4.0 4.0 V290.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#eb6834"/>
+<text x="273.9" y="290.5" font-size="10.5" fill="#52514e">24.54</text>
+<path d="M235.39999999999998 296 H778.5 a4.0 4.0 0 0 1 4.0 4.0 V306.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#8a8880"/>
+<text x="789.5" y="306.5" font-size="10.5" fill="#52514e">426.30</text>
 <text x="223.39999999999998" y="357.0" font-size="12" text-anchor="end" fill="#0b0b0b">Group by category (aggregate)</text>
-<path d="M235.39999999999998 330 H304.9 a4.0 4.0 0 0 1 4.0 4.0 V340.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#2a78d6"/>
-<text x="315.9" y="340.5" font-size="10.5" fill="#52514e">57.68</text>
-<path d="M235.39999999999998 346 H281.1 a4.0 4.0 0 0 1 4.0 4.0 V356.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#eb6834"/>
-<text x="292.1" y="356.5" font-size="10.5" fill="#52514e">38.95</text>
+<path d="M235.39999999999998 330 H267.5 a4.0 4.0 0 0 1 4.0 4.0 V340.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#2a78d6"/>
+<text x="278.5" y="340.5" font-size="10.5" fill="#52514e">28.11</text>
+<path d="M235.39999999999998 346 H256.0 a4.0 4.0 0 0 1 4.0 4.0 V356.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#eb6834"/>
+<text x="267.0" y="356.5" font-size="10.5" fill="#52514e">19.18</text>
 <path d="M235.39999999999998 362 H794.0 a4.0 4.0 0 0 1 4.0 4.0 V372.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#8a8880"/>
-<text x="805.0" y="372.5" font-size="10.5" fill="#52514e">441.20</text>
+<text x="805.0" y="372.5" font-size="10.5" fill="#52514e">438.40</text>
 <text x="223.39999999999998" y="423.0" font-size="12" text-anchor="end" fill="#0b0b0b">Top rated products</text>
-<path d="M235.39999999999998 396 H252.2 a4.0 4.0 0 0 1 4.0 4.0 V406.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#2a78d6"/>
-<text x="263.2" y="406.5" font-size="10.5" fill="#52514e">16.34</text>
-<path d="M235.39999999999998 412 H244.8 a4.0 4.0 0 0 1 4.0 4.0 V422.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#eb6834"/>
-<text x="255.8" y="422.5" font-size="10.5" fill="#52514e">10.47</text>
-<path d="M235.39999999999998 428 H697.3 a4.0 4.0 0 0 1 4.0 4.0 V438.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#8a8880"/>
-<text x="708.3" y="438.5" font-size="10.5" fill="#52514e">365.40</text>
-<text x="24" y="464" font-size="10" fill="#52514e">jsonatapy 2.3.4 · 2026-12-16 · GitHub Actions (self-hosted Michaels-Mini, physical/dedicated hardware, macOS ARM64) · full results in the docs</text>
+<path d="M235.39999999999998 396 H247.0 a4.0 4.0 0 0 1 4.0 4.0 V406.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#2a78d6"/>
+<text x="258.0" y="406.5" font-size="10.5" fill="#52514e">12.18</text>
+<path d="M235.39999999999998 412 H245.4 a4.0 4.0 0 0 1 4.0 4.0 V422.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#eb6834"/>
+<text x="256.4" y="422.5" font-size="10.5" fill="#52514e">10.95</text>
+<path d="M235.39999999999998 428 H701.5 a4.0 4.0 0 0 1 4.0 4.0 V438.0 a4.0 4.0 0 0 1 -4.0 4.0 H235.39999999999998 Z" fill="#8a8880"/>
+<text x="712.5" y="438.5" font-size="10.5" fill="#52514e">366.30</text>
+<text x="24" y="464" font-size="10" fill="#52514e">jsonatapy 2.3.5 · 2026-12-23 · GitHub Actions (self-hosted Michaels-Mini, physical/dedicated hardware, macOS ARM64) · full results in the docs</text>
 </svg>

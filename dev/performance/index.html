@@ -2050,7 +2050,7 @@
 
 
 <h1 id="performance-benchmarks">Performance benchmarks<a class="headerlink" href="#performance-benchmarks" title="Permanent link">&para;</a></h1>
-<p>Measured on 2026-12-16 with GitHub Actions (self-hosted Michaels-Mini, physical/dedicated hardware, macOS ARM64).</p>
+<p>Measured on 2026-12-23 with GitHub Actions (self-hosted Michaels-Mini, physical/dedicated hardware, macOS ARM64).</p>
 <table>
 <thead>
 <tr>
@@ -2062,10 +2062,10 @@
 </thead>
 <tbody>
 <tr>
-<td>2.3.4</td>
+<td>2.3.5</td>
 <td>3.14.6</td>
 <td>v20.20.2</td>
-<td>-</td>
+<td>2.3.3</td>
 </tr>
 </tbody>
 </table>
@@ -2088,31 +2088,31 @@ each paired query equal weight regardless of its iteration count.</p>
 <tbody>
 <tr>
 <td>Simple Paths</td>
-<td style="text-align: right;">4.8x</td>
+<td style="text-align: right;">5.4x</td>
 </tr>
 <tr>
 <td>Array Operations</td>
-<td style="text-align: right;">3.4x</td>
+<td style="text-align: right;">5.8x</td>
 </tr>
 <tr>
 <td>Complex Transformations</td>
-<td style="text-align: right;">7.7x</td>
+<td style="text-align: right;">8.2x</td>
 </tr>
 <tr>
 <td>Deep Nesting</td>
-<td style="text-align: right;">2.3x</td>
+<td style="text-align: right;">2.8x</td>
 </tr>
 <tr>
 <td>String Operations</td>
-<td style="text-align: right;">7.5x</td>
+<td style="text-align: right;">8.5x</td>
 </tr>
 <tr>
 <td>Higher-Order Functions</td>
-<td style="text-align: right;">11.4x</td>
+<td style="text-align: right;">27.4x</td>
 </tr>
 <tr>
 <td>Realistic Workload</td>
-<td style="text-align: right;">7.9x</td>
+<td style="text-align: right;">13.2x</td>
 </tr>
 </tbody>
 </table>
@@ -2138,49 +2138,49 @@ each paired query equal weight regardless of its iteration count.</p>
 <td>Simple Path</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">10000</td>
-<td style="text-align: right;">0.357</td>
-<td style="text-align: right;">0.471</td>
-<td style="text-align: right;">0.071</td>
-<td style="text-align: right;">1.699</td>
-<td style="text-align: right;">183.292</td>
-<td style="text-align: right;">6.108</td>
-<td style="text-align: right;">4.8x</td>
+<td style="text-align: right;">0.322</td>
+<td style="text-align: right;">0.476</td>
+<td style="text-align: right;">0.075</td>
+<td style="text-align: right;">1.693</td>
+<td style="text-align: right;">183.624</td>
+<td style="text-align: right;">6.137</td>
+<td style="text-align: right;">5.3x</td>
 </tr>
 <tr>
 <td>Deep Path (5 levels)</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">10000</td>
-<td style="text-align: right;">0.435</td>
-<td style="text-align: right;">0.709</td>
-<td style="text-align: right;">0.128</td>
-<td style="text-align: right;">2.552</td>
-<td style="text-align: right;">302.520</td>
-<td style="text-align: right;">7.112</td>
-<td style="text-align: right;">5.9x</td>
+<td style="text-align: right;">0.369</td>
+<td style="text-align: right;">0.704</td>
+<td style="text-align: right;">0.131</td>
+<td style="text-align: right;">2.557</td>
+<td style="text-align: right;">301.870</td>
+<td style="text-align: right;">7.139</td>
+<td style="text-align: right;">6.9x</td>
 </tr>
 <tr>
 <td>Array Index Access</td>
 <td style="text-align: right;">100 elements</td>
 <td style="text-align: right;">5000</td>
-<td style="text-align: right;">1.050</td>
-<td style="text-align: right;">1.900</td>
-<td style="text-align: right;">0.307</td>
-<td style="text-align: right;">2.254</td>
-<td style="text-align: right;">188.132</td>
-<td style="text-align: right;">19.359</td>
-<td style="text-align: right;">2.1x</td>
+<td style="text-align: right;">0.789</td>
+<td style="text-align: right;">1.862</td>
+<td style="text-align: right;">0.291</td>
+<td style="text-align: right;">2.268</td>
+<td style="text-align: right;">187.689</td>
+<td style="text-align: right;">17.543</td>
+<td style="text-align: right;">2.9x</td>
 </tr>
 <tr>
 <td>Arithmetic Expression</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">10000</td>
-<td style="text-align: right;">0.254</td>
-<td style="text-align: right;">0.408</td>
-<td style="text-align: right;">0.074</td>
-<td style="text-align: right;">2.226</td>
-<td style="text-align: right;">261.364</td>
-<td style="text-align: right;">5.614</td>
-<td style="text-align: right;">8.8x</td>
+<td style="text-align: right;">0.274</td>
+<td style="text-align: right;">0.410</td>
+<td style="text-align: right;">0.079</td>
+<td style="text-align: right;">2.201</td>
+<td style="text-align: right;">260.920</td>
+<td style="text-align: right;">5.656</td>
+<td style="text-align: right;">8.0x</td>
 </tr>
 </tbody>
 </table>
@@ -2205,109 +2205,109 @@ each paired query equal weight regardless of its iteration count.</p>
 <td>Array Sum (100 elements)</td>
 <td style="text-align: right;">100 elements</td>
 <td style="text-align: right;">1000</td>
-<td style="text-align: right;">1.498</td>
-<td style="text-align: right;">2.323</td>
-<td style="text-align: right;">0.736</td>
-<td style="text-align: right;">6.970</td>
-<td style="text-align: right;">305.191</td>
-<td style="text-align: right;">20.004</td>
-<td style="text-align: right;">4.7x</td>
+<td style="text-align: right;">0.771</td>
+<td style="text-align: right;">1.827</td>
+<td style="text-align: right;">0.180</td>
+<td style="text-align: right;">6.990</td>
+<td style="text-align: right;">304.649</td>
+<td style="text-align: right;">18.235</td>
+<td style="text-align: right;">9.1x</td>
 </tr>
 <tr>
 <td>Array Max (100 elements)</td>
 <td style="text-align: right;">100 elements</td>
 <td style="text-align: right;">1000</td>
-<td style="text-align: right;">1.263</td>
-<td style="text-align: right;">2.081</td>
-<td style="text-align: right;">0.495</td>
-<td style="text-align: right;">6.480</td>
-<td style="text-align: right;">298.308</td>
-<td style="text-align: right;">19.945</td>
-<td style="text-align: right;">5.1x</td>
+<td style="text-align: right;">0.798</td>
+<td style="text-align: right;">1.861</td>
+<td style="text-align: right;">0.212</td>
+<td style="text-align: right;">6.410</td>
+<td style="text-align: right;">297.882</td>
+<td style="text-align: right;">18.189</td>
+<td style="text-align: right;">8.0x</td>
 </tr>
 <tr>
 <td>Array Count (100 elements)</td>
 <td style="text-align: right;">100 elements</td>
 <td style="text-align: right;">2000</td>
-<td style="text-align: right;">1.015</td>
+<td style="text-align: right;">0.749</td>
 <td style="text-align: right;">1.836</td>
-<td style="text-align: right;">0.234</td>
-<td style="text-align: right;">4.630</td>
-<td style="text-align: right;">264.776</td>
-<td style="text-align: right;">19.504</td>
-<td style="text-align: right;">4.6x</td>
+<td style="text-align: right;">0.210</td>
+<td style="text-align: right;">4.595</td>
+<td style="text-align: right;">264.756</td>
+<td style="text-align: right;">17.749</td>
+<td style="text-align: right;">6.1x</td>
 </tr>
 <tr>
 <td>Array Sum (1000 elements)</td>
 <td style="text-align: right;">1000 elements</td>
 <td style="text-align: right;">200</td>
-<td style="text-align: right;">12.011</td>
-<td style="text-align: right;">19.850</td>
-<td style="text-align: right;">5.274</td>
-<td style="text-align: right;">23.800</td>
-<td style="text-align: right;">897.731</td>
-<td style="text-align: right;">141.924</td>
-<td style="text-align: right;">2.0x</td>
+<td style="text-align: right;">5.467</td>
+<td style="text-align: right;">15.545</td>
+<td style="text-align: right;">1.027</td>
+<td style="text-align: right;">24.200</td>
+<td style="text-align: right;">896.857</td>
+<td style="text-align: right;">122.774</td>
+<td style="text-align: right;">4.4x</td>
 </tr>
 <tr>
 <td>Array Max (1000 elements)</td>
 <td style="text-align: right;">1000 elements</td>
 <td style="text-align: right;">200</td>
-<td style="text-align: right;">9.531</td>
-<td style="text-align: right;">17.328</td>
-<td style="text-align: right;">2.779</td>
-<td style="text-align: right;">19.750</td>
-<td style="text-align: right;">839.584</td>
-<td style="text-align: right;">142.008</td>
-<td style="text-align: right;">2.1x</td>
+<td style="text-align: right;">5.779</td>
+<td style="text-align: right;">15.839</td>
+<td style="text-align: right;">1.339</td>
+<td style="text-align: right;">19.850</td>
+<td style="text-align: right;">834.525</td>
+<td style="text-align: right;">122.540</td>
+<td style="text-align: right;">3.4x</td>
 </tr>
 <tr>
 <td>Array Sum (10000 elements)</td>
 <td style="text-align: right;">10000 elements</td>
 <td style="text-align: right;">50</td>
-<td style="text-align: right;">117.510</td>
-<td style="text-align: right;">201.377</td>
-<td style="text-align: right;">50.463</td>
-<td style="text-align: right;">178.600</td>
-<td style="text-align: right;">7110.988</td>
-<td style="text-align: right;">1406.226</td>
-<td style="text-align: right;">1.5x</td>
+<td style="text-align: right;">54.012</td>
+<td style="text-align: right;">160.073</td>
+<td style="text-align: right;">9.519</td>
+<td style="text-align: right;">180.000</td>
+<td style="text-align: right;">7092.880</td>
+<td style="text-align: right;">1204.957</td>
+<td style="text-align: right;">3.3x</td>
 </tr>
 <tr>
 <td>Array Mapping (extract field)</td>
 <td style="text-align: right;">100 objects</td>
 <td style="text-align: right;">1000</td>
-<td style="text-align: right;">7.935</td>
-<td style="text-align: right;">27.428</td>
-<td style="text-align: right;">1.282</td>
+<td style="text-align: right;">4.525</td>
+<td style="text-align: right;">27.136</td>
+<td style="text-align: right;">1.398</td>
 <td style="text-align: right;">21.800</td>
-<td style="text-align: right;">2677.864</td>
-<td style="text-align: right;">208.138</td>
-<td style="text-align: right;">2.7x</td>
+<td style="text-align: right;">2673.789</td>
+<td style="text-align: right;">206.055</td>
+<td style="text-align: right;">4.8x</td>
 </tr>
 <tr>
 <td>Array Mapping + Sum</td>
 <td style="text-align: right;">100 objects</td>
 <td style="text-align: right;">1000</td>
-<td style="text-align: right;">7.563</td>
-<td style="text-align: right;">26.248</td>
-<td style="text-align: right;">1.981</td>
-<td style="text-align: right;">25.180</td>
-<td style="text-align: right;">2983.002</td>
-<td style="text-align: right;">210.126</td>
-<td style="text-align: right;">3.3x</td>
+<td style="text-align: right;">3.943</td>
+<td style="text-align: right;">25.744</td>
+<td style="text-align: right;">1.529</td>
+<td style="text-align: right;">24.930</td>
+<td style="text-align: right;">2981.010</td>
+<td style="text-align: right;">206.336</td>
+<td style="text-align: right;">6.3x</td>
 </tr>
 <tr>
 <td>Array Filtering (predicate)</td>
 <td style="text-align: right;">100 objects</td>
 <td style="text-align: right;">500</td>
-<td style="text-align: right;">10.718</td>
-<td style="text-align: right;">35.767</td>
-<td style="text-align: right;">4.112</td>
-<td style="text-align: right;">100.940</td>
-<td style="text-align: right;">13540.950</td>
-<td style="text-align: right;">216.552</td>
-<td style="text-align: right;">9.4x</td>
+<td style="text-align: right;">8.792</td>
+<td style="text-align: right;">36.152</td>
+<td style="text-align: right;">4.454</td>
+<td style="text-align: right;">101.460</td>
+<td style="text-align: right;">13489.621</td>
+<td style="text-align: right;">214.570</td>
+<td style="text-align: right;">11.5x</td>
 </tr>
 </tbody>
 </table>
@@ -2332,49 +2332,49 @@ each paired query equal weight regardless of its iteration count.</p>
 <td>Object Construction (simple)</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">5000</td>
-<td style="text-align: right;">0.823</td>
-<td style="text-align: right;">0.781</td>
-<td style="text-align: right;">0.601</td>
-<td style="text-align: right;">5.460</td>
-<td style="text-align: right;">508.129</td>
-<td style="text-align: right;">6.721</td>
-<td style="text-align: right;">6.6x</td>
+<td style="text-align: right;">0.786</td>
+<td style="text-align: right;">0.793</td>
+<td style="text-align: right;">0.566</td>
+<td style="text-align: right;">5.456</td>
+<td style="text-align: right;">507.392</td>
+<td style="text-align: right;">6.754</td>
+<td style="text-align: right;">6.9x</td>
 </tr>
 <tr>
 <td>Object Construction (nested)</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">5000</td>
-<td style="text-align: right;">1.276</td>
-<td style="text-align: right;">1.051</td>
-<td style="text-align: right;">0.873</td>
-<td style="text-align: right;">6.656</td>
-<td style="text-align: right;">581.115</td>
-<td style="text-align: right;">7.295</td>
-<td style="text-align: right;">5.2x</td>
+<td style="text-align: right;">1.199</td>
+<td style="text-align: right;">1.058</td>
+<td style="text-align: right;">0.785</td>
+<td style="text-align: right;">6.706</td>
+<td style="text-align: right;">580.543</td>
+<td style="text-align: right;">7.269</td>
+<td style="text-align: right;">5.6x</td>
 </tr>
 <tr>
 <td>Conditional Expression</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">5000</td>
-<td style="text-align: right;">0.245</td>
-<td style="text-align: right;">0.356</td>
-<td style="text-align: right;">0.083</td>
-<td style="text-align: right;">2.754</td>
-<td style="text-align: right;">271.695</td>
-<td style="text-align: right;">5.185</td>
+<td style="text-align: right;">0.246</td>
+<td style="text-align: right;">0.353</td>
+<td style="text-align: right;">0.087</td>
+<td style="text-align: right;">2.764</td>
+<td style="text-align: right;">271.144</td>
+<td style="text-align: right;">5.208</td>
 <td style="text-align: right;">11.2x</td>
 </tr>
 <tr>
 <td>Multiple Nested Functions</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">5000</td>
-<td style="text-align: right;">0.446</td>
-<td style="text-align: right;">0.512</td>
-<td style="text-align: right;">0.503</td>
-<td style="text-align: right;">3.974</td>
-<td style="text-align: right;">356.256</td>
-<td style="text-align: right;">5.487</td>
-<td style="text-align: right;">8.9x</td>
+<td style="text-align: right;">0.397</td>
+<td style="text-align: right;">0.491</td>
+<td style="text-align: right;">0.419</td>
+<td style="text-align: right;">4.030</td>
+<td style="text-align: right;">355.730</td>
+<td style="text-align: right;">5.483</td>
+<td style="text-align: right;">10.2x</td>
 </tr>
 </tbody>
 </table>
@@ -2399,25 +2399,25 @@ each paired query equal weight regardless of its iteration count.</p>
 <td>Deep Path (12 levels)</td>
 <td style="text-align: right;">12 levels</td>
 <td style="text-align: right;">5000</td>
-<td style="text-align: right;">0.918</td>
-<td style="text-align: right;">1.333</td>
-<td style="text-align: right;">0.205</td>
-<td style="text-align: right;">5.188</td>
-<td style="text-align: right;">585.292</td>
-<td style="text-align: right;">10.957</td>
-<td style="text-align: right;">5.7x</td>
+<td style="text-align: right;">0.700</td>
+<td style="text-align: right;">1.350</td>
+<td style="text-align: right;">0.208</td>
+<td style="text-align: right;">5.182</td>
+<td style="text-align: right;">583.532</td>
+<td style="text-align: right;">11.015</td>
+<td style="text-align: right;">7.4x</td>
 </tr>
 <tr>
 <td>Nested Array Access</td>
 <td style="text-align: right;">4-level nested arrays</td>
 <td style="text-align: right;">2000</td>
-<td style="text-align: right;">4.407</td>
-<td style="text-align: right;">7.086</td>
-<td style="text-align: right;">0.338</td>
-<td style="text-align: right;">4.030</td>
-<td style="text-align: right;">306.246</td>
-<td style="text-align: right;">53.615</td>
-<td style="text-align: right;">0.9x</td>
+<td style="text-align: right;">3.835</td>
+<td style="text-align: right;">7.013</td>
+<td style="text-align: right;">0.332</td>
+<td style="text-align: right;">3.975</td>
+<td style="text-align: right;">305.328</td>
+<td style="text-align: right;">54.108</td>
+<td style="text-align: right;">1.0x</td>
 </tr>
 </tbody>
 </table>
@@ -2442,73 +2442,73 @@ each paired query equal weight regardless of its iteration count.</p>
 <td>String Uppercase</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">10000</td>
-<td style="text-align: right;">0.381</td>
-<td style="text-align: right;">0.441</td>
-<td style="text-align: right;">0.300</td>
-<td style="text-align: right;">2.271</td>
-<td style="text-align: right;">240.232</td>
-<td style="text-align: right;">5.262</td>
-<td style="text-align: right;">6.0x</td>
+<td style="text-align: right;">0.343</td>
+<td style="text-align: right;">0.428</td>
+<td style="text-align: right;">0.275</td>
+<td style="text-align: right;">2.272</td>
+<td style="text-align: right;">239.977</td>
+<td style="text-align: right;">5.289</td>
+<td style="text-align: right;">6.6x</td>
 </tr>
 <tr>
 <td>String Lowercase</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">10000</td>
-<td style="text-align: right;">0.381</td>
-<td style="text-align: right;">0.441</td>
-<td style="text-align: right;">0.293</td>
-<td style="text-align: right;">2.288</td>
-<td style="text-align: right;">240.438</td>
-<td style="text-align: right;">5.255</td>
-<td style="text-align: right;">6.0x</td>
+<td style="text-align: right;">0.342</td>
+<td style="text-align: right;">0.426</td>
+<td style="text-align: right;">0.274</td>
+<td style="text-align: right;">2.255</td>
+<td style="text-align: right;">239.661</td>
+<td style="text-align: right;">5.298</td>
+<td style="text-align: right;">6.6x</td>
 </tr>
 <tr>
 <td>String Length</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">10000</td>
-<td style="text-align: right;">0.338</td>
-<td style="text-align: right;">0.416</td>
-<td style="text-align: right;">0.235</td>
-<td style="text-align: right;">2.339</td>
-<td style="text-align: right;">260.224</td>
-<td style="text-align: right;">5.419</td>
-<td style="text-align: right;">6.9x</td>
+<td style="text-align: right;">0.300</td>
+<td style="text-align: right;">0.403</td>
+<td style="text-align: right;">0.219</td>
+<td style="text-align: right;">2.351</td>
+<td style="text-align: right;">260.010</td>
+<td style="text-align: right;">5.442</td>
+<td style="text-align: right;">7.8x</td>
 </tr>
 <tr>
 <td>String Concatenation</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">5000</td>
-<td style="text-align: right;">0.587</td>
-<td style="text-align: right;">0.604</td>
-<td style="text-align: right;">0.556</td>
-<td style="text-align: right;">5.166</td>
-<td style="text-align: right;">386.017</td>
-<td style="text-align: right;">5.969</td>
-<td style="text-align: right;">8.8x</td>
+<td style="text-align: right;">0.480</td>
+<td style="text-align: right;">0.534</td>
+<td style="text-align: right;">0.396</td>
+<td style="text-align: right;">5.168</td>
+<td style="text-align: right;">384.350</td>
+<td style="text-align: right;">6.006</td>
+<td style="text-align: right;">10.8x</td>
 </tr>
 <tr>
 <td>String Substring</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">5000</td>
-<td style="text-align: right;">0.411</td>
-<td style="text-align: right;">0.481</td>
-<td style="text-align: right;">0.334</td>
-<td style="text-align: right;">3.648</td>
-<td style="text-align: right;">338.364</td>
-<td style="text-align: right;">5.606</td>
-<td style="text-align: right;">8.9x</td>
+<td style="text-align: right;">0.368</td>
+<td style="text-align: right;">0.463</td>
+<td style="text-align: right;">0.297</td>
+<td style="text-align: right;">3.656</td>
+<td style="text-align: right;">336.537</td>
+<td style="text-align: right;">5.633</td>
+<td style="text-align: right;">9.9x</td>
 </tr>
 <tr>
 <td>String Contains</td>
 <td style="text-align: right;">tiny</td>
 <td style="text-align: right;">5000</td>
-<td style="text-align: right;">0.357</td>
-<td style="text-align: right;">0.443</td>
-<td style="text-align: right;">0.263</td>
-<td style="text-align: right;">3.322</td>
-<td style="text-align: right;">284.408</td>
-<td style="text-align: right;">5.549</td>
-<td style="text-align: right;">9.3x</td>
+<td style="text-align: right;">0.315</td>
+<td style="text-align: right;">0.420</td>
+<td style="text-align: right;">0.241</td>
+<td style="text-align: right;">3.304</td>
+<td style="text-align: right;">283.424</td>
+<td style="text-align: right;">5.601</td>
+<td style="text-align: right;">10.5x</td>
 </tr>
 </tbody>
 </table>
@@ -2533,37 +2533,37 @@ each paired query equal weight regardless of its iteration count.</p>
 <td>$map with lambda</td>
 <td style="text-align: right;">100 elements</td>
 <td style="text-align: right;">200</td>
-<td style="text-align: right;">8.221</td>
-<td style="text-align: right;">9.031</td>
-<td style="text-align: right;">7.545</td>
-<td style="text-align: right;">117.500</td>
-<td style="text-align: right;">13457.056</td>
-<td style="text-align: right;">37.252</td>
-<td style="text-align: right;">14.3x</td>
+<td style="text-align: right;">4.378</td>
+<td style="text-align: right;">5.883</td>
+<td style="text-align: right;">3.494</td>
+<td style="text-align: right;">116.900</td>
+<td style="text-align: right;">13432.721</td>
+<td style="text-align: right;">35.897</td>
+<td style="text-align: right;">26.7x</td>
 </tr>
 <tr>
 <td>$filter with lambda</td>
 <td style="text-align: right;">100 elements</td>
 <td style="text-align: right;">200</td>
-<td style="text-align: right;">8.644</td>
-<td style="text-align: right;">9.159</td>
-<td style="text-align: right;">7.446</td>
-<td style="text-align: right;">118.550</td>
-<td style="text-align: right;">13471.248</td>
-<td style="text-align: right;">37.353</td>
-<td style="text-align: right;">13.7x</td>
+<td style="text-align: right;">4.407</td>
+<td style="text-align: right;">5.629</td>
+<td style="text-align: right;">3.571</td>
+<td style="text-align: right;">117.300</td>
+<td style="text-align: right;">13441.430</td>
+<td style="text-align: right;">35.372</td>
+<td style="text-align: right;">26.6x</td>
 </tr>
 <tr>
 <td>$reduce with lambda</td>
 <td style="text-align: right;">100 elements</td>
 <td style="text-align: right;">200</td>
-<td style="text-align: right;">15.179</td>
-<td style="text-align: right;">16.007</td>
-<td style="text-align: right;">15.445</td>
-<td style="text-align: right;">115.500</td>
-<td style="text-align: right;">13531.727</td>
-<td style="text-align: right;">40.679</td>
-<td style="text-align: right;">7.6x</td>
+<td style="text-align: right;">4.030</td>
+<td style="text-align: right;">5.119</td>
+<td style="text-align: right;">3.398</td>
+<td style="text-align: right;">116.100</td>
+<td style="text-align: right;">13501.037</td>
+<td style="text-align: right;">38.674</td>
+<td style="text-align: right;">28.8x</td>
 </tr>
 </tbody>
 </table>
@@ -2588,61 +2588,61 @@ each paired query equal weight regardless of its iteration count.</p>
 <td>Filter by category</td>
 <td style="text-align: right;">100 products</td>
 <td style="text-align: right;">500</td>
-<td style="text-align: right;">15.595</td>
-<td style="text-align: right;">87.339</td>
-<td style="text-align: right;">4.394</td>
+<td style="text-align: right;">11.352</td>
+<td style="text-align: right;">88.089</td>
+<td style="text-align: right;">4.819</td>
 <td style="text-align: right;">101.940</td>
-<td style="text-align: right;">14936.792</td>
-<td style="text-align: right;">634.053</td>
-<td style="text-align: right;">6.5x</td>
+<td style="text-align: right;">14897.821</td>
+<td style="text-align: right;">629.128</td>
+<td style="text-align: right;">9.0x</td>
 </tr>
 <tr>
 <td>Calculate total value</td>
 <td style="text-align: right;">100 products</td>
 <td style="text-align: right;">500</td>
-<td style="text-align: right;">15.616</td>
-<td style="text-align: right;">83.733</td>
-<td style="text-align: right;">8.221</td>
-<td style="text-align: right;">76.180</td>
-<td style="text-align: right;">10362.010</td>
-<td style="text-align: right;">634.206</td>
-<td style="text-align: right;">4.9x</td>
+<td style="text-align: right;">7.932</td>
+<td style="text-align: right;">77.235</td>
+<td style="text-align: right;">3.141</td>
+<td style="text-align: right;">76.760</td>
+<td style="text-align: right;">10319.626</td>
+<td style="text-align: right;">627.890</td>
+<td style="text-align: right;">9.7x</td>
 </tr>
 <tr>
 <td>Complex transformation</td>
 <td style="text-align: right;">100 products</td>
 <td style="text-align: right;">200</td>
-<td style="text-align: right;">75.863</td>
-<td style="text-align: right;">123.220</td>
-<td style="text-align: right;">43.183</td>
-<td style="text-align: right;">428.550</td>
-<td style="text-align: right;">46749.261</td>
-<td style="text-align: right;">682.403</td>
-<td style="text-align: right;">5.6x</td>
+<td style="text-align: right;">43.524</td>
+<td style="text-align: right;">100.309</td>
+<td style="text-align: right;">24.542</td>
+<td style="text-align: right;">426.300</td>
+<td style="text-align: right;">46584.087</td>
+<td style="text-align: right;">678.230</td>
+<td style="text-align: right;">9.8x</td>
 </tr>
 <tr>
 <td>Group by category (aggregate)</td>
 <td style="text-align: right;">100 products</td>
 <td style="text-align: right;">200</td>
-<td style="text-align: right;">57.677</td>
-<td style="text-align: right;">121.142</td>
-<td style="text-align: right;">38.952</td>
-<td style="text-align: right;">441.200</td>
+<td style="text-align: right;">28.113</td>
+<td style="text-align: right;">93.481</td>
+<td style="text-align: right;">19.180</td>
+<td style="text-align: right;">438.400</td>
 <td style="text-align: right;">-</td>
-<td style="text-align: right;">671.830</td>
-<td style="text-align: right;">7.6x</td>
+<td style="text-align: right;">667.536</td>
+<td style="text-align: right;">15.6x</td>
 </tr>
 <tr>
 <td>Top rated products</td>
 <td style="text-align: right;">100 products</td>
 <td style="text-align: right;">100</td>
-<td style="text-align: right;">16.339</td>
-<td style="text-align: right;">95.145</td>
-<td style="text-align: right;">10.470</td>
-<td style="text-align: right;">365.400</td>
-<td style="text-align: right;">45444.198</td>
-<td style="text-align: right;">676.735</td>
-<td style="text-align: right;">22.4x</td>
+<td style="text-align: right;">12.184</td>
+<td style="text-align: right;">95.156</td>
+<td style="text-align: right;">10.948</td>
+<td style="text-align: right;">366.300</td>
+<td style="text-align: right;">45230.972</td>
+<td style="text-align: right;">667.275</td>
+<td style="text-align: right;">30.1x</td>
 </tr>
 </tbody>
 </table>
@@ -2659,32 +2659,32 @@ each paired query equal weight regardless of its iteration count.</p>
 <tr>
 <td>Filter by category (data handle)</td>
 <td style="text-align: right;">500</td>
-<td style="text-align: right;">24.822</td>
+<td style="text-align: right;">16.493</td>
 </tr>
 <tr>
 <td>Filter by category (data→json)</td>
 <td style="text-align: right;">500</td>
-<td style="text-align: right;">13.000</td>
+<td style="text-align: right;">13.381</td>
 </tr>
 <tr>
 <td>Complex transformation (data handle)</td>
 <td style="text-align: right;">500</td>
-<td style="text-align: right;">57.120</td>
+<td style="text-align: right;">26.754</td>
 </tr>
 <tr>
 <td>Complex transformation (data→json)</td>
 <td style="text-align: right;">500</td>
-<td style="text-align: right;">48.316</td>
+<td style="text-align: right;">25.540</td>
 </tr>
 <tr>
 <td>Aggregate (data handle)</td>
 <td style="text-align: right;">500</td>
-<td style="text-align: right;">9.402</td>
+<td style="text-align: right;">3.360</td>
 </tr>
 <tr>
 <td>Aggregate (data→json)</td>
 <td style="text-align: right;">500</td>
-<td style="text-align: right;">9.336</td>
+<td style="text-align: right;">3.446</td>
 </tr>
 </tbody>
 </table>
