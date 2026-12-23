@@ -124,6 +124,22 @@ fn get_or_intern_key<'py>(py: Python<'py>, field: &str) -> Bound<'py, PyString> 
     })
 }
 
+/// Run `f` attached to the interpreter with a Python `str` for `field`, so
+/// a caller reading one field from many dicts pays for both once. The key
+/// is a plain `str`, not interned: on CPython 3.12 strings interned at run
+/// time are immortal, so interning field names from user expressions would
+/// grow the intern table for the life of the process. The string caches its
+/// hash after the first lookup, so later lookups cost a compare. It does not
+/// go through [`get_or_intern_key`]: a third inlined copy of that
+/// thread-local access made LLVM outline it for every `get_field` call.
+#[inline]
+pub(crate) fn with_field_key<R>(
+    field: &str,
+    f: impl FnOnce(Python<'_>, &Bound<'_, PyString>) -> R,
+) -> R {
+    Python::attach(|py| f(py, &PyString::new(py, field)))
+}
+
 /// Conversion failure while lazily reading Python data mid-evaluation.
 /// Carries the message of the underlying Python TypeError.
 #[derive(Debug, Clone)]
@@ -154,6 +170,7 @@ impl FieldCache {
         }
     }
 
+    #[inline(always)]
     fn insert(&mut self, field: String, value: JValue) {
         match self {
             Self::Empty => {
@@ -277,65 +294,94 @@ impl LazyPyDict {
     /// `PyConversionError` and ultimately a Python `TypeError` at the boundary. The
     /// original Python exception *type* is not preserved; only its message text is.
     pub fn get_field(&self, field: &str) -> Result<JValue, LazyConvertError> {
+        if let Some(v) = self.cached_field(field) {
+            return Ok(v);
+        }
+        Python::attach(|py| self.read_field(py, field, &get_or_intern_key(py, field)))
+    }
+
+    /// [`get_field`](Self::get_field) with the GIL token and the Python `str`
+    /// for `field` supplied by the caller, so a projection over many dicts
+    /// attaches and builds the key once (see [`with_field_key`]).
+    #[inline]
+    pub(crate) fn get_field_with_key(
+        &self,
+        py: Python<'_>,
+        field: &str,
+        py_key: &Bound<'_, PyString>,
+    ) -> Result<JValue, LazyConvertError> {
+        if let Some(v) = self.cached_field(field) {
+            return Ok(v);
+        }
+        self.read_field(py, field, py_key)
+    }
+
+    /// The value of `field` if it is already converted.
+    #[inline(always)]
+    fn cached_field(&self, field: &str) -> Option<JValue> {
         if let Some(m) = self.materialized.get() {
-            return Ok(m.get(field).cloned().unwrap_or(JValue::Undefined));
+            return Some(m.get(field).cloned().unwrap_or(JValue::Undefined));
         }
-        if let Some(v) = self.field_cache.borrow().get(field) {
-            return Ok(v.clone());
-        }
-        Python::attach(|py| {
-            let dict_ptr = self.obj.as_ptr();
-            let py_key = get_or_intern_key(py, field);
-            let val = if unsafe { pyo3::ffi::PyDict_CheckExact(dict_ptr) != 0 } {
-                // SAFETY: `dict_ptr` is a live exact `PyDict` and `py_key` is a
-                // live exact `PyUnicode` with the GIL held. `PyDict_GetItemWithError`
-                // returns a borrowed reference (or NULL); `convert_ptr` binds the
-                // object before running any Python user code.
-                let item_ptr =
-                    unsafe { pyo3::ffi::PyDict_GetItemWithError(dict_ptr, py_key.as_ptr()) };
-                if item_ptr.is_null() {
-                    if unsafe { !pyo3::ffi::PyErr_Occurred().is_null() } {
-                        return Err(lazy_convert_error(py, PyErr::fetch(py)));
-                    }
-                    JValue::Undefined
-                } else {
-                    unsafe { convert_ptr(py, item_ptr, true) }
-                        .map_err(|e| lazy_convert_error(py, e))?
+        self.field_cache.borrow().get(field).cloned()
+    }
+
+    /// Read `field` (as `py_key`) from the wrapped dict and convert it,
+    /// caching heap-typed values.
+    #[inline(always)]
+    fn read_field(
+        &self,
+        py: Python<'_>,
+        field: &str,
+        py_key: &Bound<'_, PyString>,
+    ) -> Result<JValue, LazyConvertError> {
+        let dict_ptr = self.obj.as_ptr();
+        let val = if unsafe { pyo3::ffi::PyDict_CheckExact(dict_ptr) != 0 } {
+            // SAFETY: `dict_ptr` is a live exact `PyDict` and `py_key` is a
+            // live exact `PyUnicode` with the GIL held. `PyDict_GetItemWithError`
+            // returns a borrowed reference (or NULL); `convert_ptr` binds the
+            // object before running any Python user code.
+            let item_ptr = unsafe { pyo3::ffi::PyDict_GetItemWithError(dict_ptr, py_key.as_ptr()) };
+            if item_ptr.is_null() {
+                if unsafe { !pyo3::ffi::PyErr_Occurred().is_null() } {
+                    return Err(lazy_convert_error(py, PyErr::fetch(py)));
                 }
+                JValue::Undefined
             } else {
-                let dict = self.obj.bind(py);
-                match dict
-                    .get_item(&py_key)
-                    .map_err(|e| lazy_convert_error(py, e))?
-                {
-                    Some(v) => convert(&v, true).map_err(|e| lazy_convert_error(py, e))?,
-                    None => JValue::Undefined,
-                }
-            };
-            // Cache only heap-typed conversions. Scalars (Number/Bool/Null) are
-            // cheaper to reconvert (~one C-API call) than to cache (String key
-            // alloc + insert), and Undefined (missing key) repeats are rare.
-            // Heap values keep conversion reuse, and nested dicts MUST stay
-            // cached so repeated access yields the same Rc-wrapped wrapper
-            // (identity for PartialEq's Rc::ptr_eq fast path and transform target
-            // detection).
-            if matches!(
-                val,
-                JValue::String(_) | JValue::Array(_) | JValue::Object(_) | JValue::LazyPyDict(_)
-            ) {
-                if !matches!(val, JValue::String(_)) {
-                    self.holds_containers.set(true);
-                }
-                if let JValue::LazyPyDict(child) = &val {
-                    // A nested dict's new wrapper, one level further down.
-                    child.depth.set(self.depth.get().wrapping_add(1));
-                }
-                self.field_cache
-                    .borrow_mut()
-                    .insert(field.to_string(), val.clone());
+                unsafe { convert_ptr(py, item_ptr, true) }.map_err(|e| lazy_convert_error(py, e))?
             }
-            Ok(val)
-        })
+        } else {
+            let dict = self.obj.bind(py);
+            match dict
+                .get_item(py_key)
+                .map_err(|e| lazy_convert_error(py, e))?
+            {
+                Some(v) => convert(&v, true).map_err(|e| lazy_convert_error(py, e))?,
+                None => JValue::Undefined,
+            }
+        };
+        // Cache only heap-typed conversions. Scalars (Number/Bool/Null) are
+        // cheaper to reconvert (~one C-API call) than to cache (String key
+        // alloc + insert), and Undefined (missing key) repeats are rare.
+        // Heap values keep conversion reuse, and nested dicts MUST stay
+        // cached so repeated access yields the same Rc-wrapped wrapper
+        // (identity for PartialEq's Rc::ptr_eq fast path and transform target
+        // detection).
+        if matches!(
+            val,
+            JValue::String(_) | JValue::Array(_) | JValue::Object(_) | JValue::LazyPyDict(_)
+        ) {
+            if !matches!(val, JValue::String(_)) {
+                self.holds_containers.set(true);
+            }
+            if let JValue::LazyPyDict(child) = &val {
+                // A nested dict's new wrapper, one level further down.
+                child.depth.set(self.depth.get().wrapping_add(1));
+            }
+            self.field_cache
+                .borrow_mut()
+                .insert(field.to_string(), val.clone());
+        }
+        Ok(val)
     }
 
     /// Key-presence check without converting the value.

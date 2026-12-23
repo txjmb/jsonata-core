@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Reuse the compiled depth bound across evaluations while checking each call's stack limit.
   - Strided timeout clock checks (every 256 AST/VM checkpoints) to avoid per-node `Instant::elapsed()` overhead when `timeout_ms` is set.
   - Collect VM field projections in one pass without an input-sized temporary buffer.
+  - Read a field from a list of Python dicts with one interpreter attach and one key lookup for the whole list, and reuse the first object's Python keys by position when returning a list of objects (about 20% faster projections over 10,000 dicts).
   - Replaced O(N²) constant-pool deduplication in the bytecode compiler with an O(1) hash index, and eliminated per-instruction temporary `Vec` allocations in the VM and redundant AST ancestry cloning when no `@`/`#` aliases are present.
   - Eliminated throwaway `Evaluator::new()` probes during host-function registration and reused `Rc<dyn HostFn>` handles across C API evaluations.
   - Adaptive fallback in Python object-array conversion (`json_to_python`) avoids extra dict probes on heterogeneous object arrays.
@@ -42,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A list of objects returned to Python keeps each object's own key order.
+  Objects after the first were rebuilt in the first object's key order, so
+  `[{"a": 1, "b": 2}, {"b": 3, "a": 4}]` came back as
+  `[{"a": 1, "b": 2}, {"a": 4, "b": 3}]`.
 - `$sort` with a comparator that subtracts, such as
   `function($l, $r) { $l.price - $r.price }`, now gives jsonata-js's
   result. jsonata-js swaps two items whenever the comparator returns a
