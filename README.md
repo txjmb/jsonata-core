@@ -47,14 +47,14 @@ when working directly with an AST on the tree-walker.
 
 ```toml
 [dependencies]
-jsonata-core = "2.3.4"
+jsonata-core = "2.3.5"
 ```
 
 To disable SIMD, use this dependency block instead.
 
 ```toml
 [dependencies]
-jsonata-core = { version = "2.3.4", default-features = false }
+jsonata-core = { version = "2.3.5", default-features = false }
 ```
 
 ```rust
