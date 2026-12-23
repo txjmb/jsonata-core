@@ -181,8 +181,9 @@ jobs:
             3.14
             3.15
 
+      # On the self-hosted Mac, fresh-mac-toolchains already installed uv.
       - name: Install uv (macOS)
-        if: matrix.platform.os == 'macOS'
+        if: matrix.platform.os == 'macOS' && inputs.macos_runner != 'self-hosted'
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
 
       - name: Install Python versions (macOS)
@@ -397,6 +398,7 @@ jobs:
           python-version: ${{ matrix.python }}
 
       - name: Install UV
+        if: inputs.macos_runner != 'self-hosted' || matrix.platform.os != 'macOS'
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
 
       # A job-local venv keeps the Mac's own Python environments untouched.

@@ -168,8 +168,8 @@ Known quirks:
   wheel tests use GitHub-hosted runners, including macOS ARM64, unless the
   dispatch sets `macos_runner: self-hosted`, which moves the macOS build and
   test jobs to this Mac (for when hosted macOS ARM64 runners are scarce).
-  Those jobs get a read-only token, no secrets and fresh Rust/uv homes
-  (`.github/actions/fresh-mac-toolchains`). A hosted job records release and
+  Those jobs get a read-only token, no secrets, and pinned rustup and uv
+  with fresh homes (`.github/actions/fresh-mac-toolchains`). A hosted job records release and
   opt-in manual results from JSON artifacts.
   Hosted runners vary too much for benchmarks. It's a single persistent
   machine owned by the repository owner, so those jobs queue when it's busy

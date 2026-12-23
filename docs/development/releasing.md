@@ -60,12 +60,14 @@ macOS wheels, CLI binary and wheel tests then run on the self-hosted Mac Mini
 offline.
 
 On the Mac Mini those jobs get the workflow's read-only token, no secrets and
-no stored Git credentials, and every upload and publish step stays on hosted
-Linux. Because the Mac also runs PR benchmark builds, each of those jobs
-installs rustup, Rust and its Pythons into fresh directories under
-`RUNNER_TEMP` instead of using the home directory's copies. The `uv` binary
-still comes from the runner's tool cache, so the hosted default is the
-cleaner build environment.
+no stored Git credentials, and the publish steps stay on hosted Linux. The Mac
+does upload the macOS wheels and CLI binary that those steps publish, and it
+also runs PR benchmark builds. So each of those jobs installs pinned,
+checksummed rustup and uv, and keeps Rust, rustup, uv and its Pythons in fresh
+directories under `RUNNER_TEMP` instead of the home directory
+(`.github/actions/fresh-mac-toolchains`; bump its versions and checksums
+together). The jobs still run as the runner's user on a machine that PR code
+has run on, so the hosted default remains the cleaner build environment.
 
 ## Recover a partial release
 

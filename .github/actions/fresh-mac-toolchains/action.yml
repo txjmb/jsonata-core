@@ -1,29 +1,57 @@
-name: Fresh toolchain homes on the self-hosted Mac
+name: Fresh toolchains on the self-hosted Mac
 description: >-
-  Keep Rust, rustup and uv state for this job under RUNNER_TEMP, so a release
-  built on the persistent Mac doesn't use toolchains, cargo config or Pythons
-  that earlier jobs (including PR benchmark runs) left in the home directory.
+  Install pinned, checksummed rustup and uv, and keep Rust, rustup and uv
+  state for this job under RUNNER_TEMP, so a release built on the persistent
+  Mac doesn't use toolchains, cargo config, Pythons or a uv binary that
+  earlier jobs (including PR benchmark runs) left on the machine.
+  Workflows using this skip astral-sh/setup-uv on the Mac, whose uv comes
+  from the runner's persistent tool cache.
 runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        # Bump together with the checksums: the sha256 of
+        # https://static.rust-lang.org/rustup/archive/<version>/aarch64-apple-darwin/rustup-init
+        # and of the uv macosx_11_0_arm64 wheel on PyPI.
+        RUSTUP_VERSION: '1.29.4'
+        RUSTUP_SHA256: 217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8
+        UV_WHEEL_URL: https://files.pythonhosted.org/packages/4f/b6/53273f03693939d28b735d44d37dadd578187efefab8f91e1b3fdfb5dbfe/uv-0.14.0-py3-none-macosx_11_0_arm64.whl
+        UV_WHEEL_SHA256: facb765f1064d5831935155ff350e181a691aeb57671edac3df03e4fc19c43ee
       run: |
         set -euo pipefail
         base="$RUNNER_TEMP/toolchains"
         rm -rf "$base"
-        mkdir -p "$base"
+        mkdir -p "$base/bin" "$base/download"
         export CARGO_HOME="$base/cargo" RUSTUP_HOME="$base/rustup"
         {
           echo "CARGO_HOME=$CARGO_HOME"
           echo "RUSTUP_HOME=$RUSTUP_HOME"
           echo "UV_CACHE_DIR=$base/uv-cache"
           echo "UV_PYTHON_INSTALL_DIR=$base/uv-python"
+          # uv python install also links python3.X into ~/.local/bin unless told otherwise.
+          echo "UV_PYTHON_BIN_DIR=$base/uv-python-bin"
           echo "UV_TOOL_DIR=$base/uv-tools"
+          echo "UV_TOOL_BIN_DIR=$base/uv-tools-bin"
           # Never pick up a Python from the host's PATH or Homebrew.
           echo "UV_PYTHON_PREFERENCE=only-managed"
         } >> "$GITHUB_ENV"
-        # A fresh rustup ahead of ~/.cargo/bin on PATH, so dtolnay/rust-toolchain
-        # uses it instead of the host's copy.
-        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-          | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+
+        cd "$base/download"
+        curl --proto '=https' --tlsv1.2 -sSfLo rustup-init \
+          "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/aarch64-apple-darwin/rustup-init"
+        echo "$RUSTUP_SHA256  rustup-init" | shasum -a 256 -c -
+        chmod +x rustup-init
+        ./rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+
+        curl --proto '=https' --tlsv1.2 -sSfLo uv.whl "$UV_WHEEL_URL"
+        echo "$UV_WHEEL_SHA256  uv.whl" | shasum -a 256 -c -
+        unzip -q uv.whl 'uv-*.data/scripts/*'
+        install -m 0755 uv-*.data/scripts/uv uv-*.data/scripts/uvx "$base/bin/"
+
+        # Ahead of ~/.cargo/bin and the tool cache on PATH, so
+        # dtolnay/rust-toolchain and every later step use these copies.
+        echo "$base/bin" >> "$GITHUB_PATH"
         echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+        "$base/bin/uv" --version
+        "$CARGO_HOME/bin/rustup" --version
