@@ -873,9 +873,10 @@ fn get_field_cached(
         JValue::LazyPyDict(lazy) => Ok(lazy.get_field(field)?),
         JValue::Array(arr) => crate::value::with_stack(|| {
             // An array of Python dicts: attach and build the key once for
-            // the whole array instead of once per dict.
+            // the whole array instead of once per dict. A short array reads
+            // per dict, through the per-evaluation key cache.
             #[cfg(feature = "python")]
-            if matches!(arr.first(), Some(JValue::LazyPyDict(_))) {
+            if arr.len() >= 8 && matches!(arr.first(), Some(JValue::LazyPyDict(_))) {
                 return crate::lazy::with_field_key(field, |py, py_key| {
                     project_items(arr, per_item, options, start_time, |item| match item {
                         JValue::LazyPyDict(lazy) => Ok(lazy.get_field_with_key(py, field, py_key)?),

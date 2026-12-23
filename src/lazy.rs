@@ -90,7 +90,7 @@ impl Drop for ScopedKeyCache<'_> {
 /// once the key has been looked up more than once in the active
 /// [`ScopedKeyCache`]. Releases the `RefCell` borrow before returning so
 /// re-entrant Python callbacks cannot conflict.
-#[inline(always)]
+#[inline]
 fn get_or_intern_key<'py>(py: Python<'py>, field: &str) -> Bound<'py, PyString> {
     KEY_CACHE.with(|c| {
         let mut cache = c.borrow_mut();
@@ -124,14 +124,17 @@ fn get_or_intern_key<'py>(py: Python<'py>, field: &str) -> Bound<'py, PyString> 
     })
 }
 
-/// Run `f` attached to the interpreter with the Python `str` for `field`,
-/// so a caller reading one field from many dicts pays for both once.
+/// Run `f` attached to the interpreter with an interned Python `str` for
+/// `field`, so a caller reading one field from many dicts pays for both
+/// once. Interning makes each dict lookup a pointer compare on a hit. It
+/// does not go through [`get_or_intern_key`]: a third inlined copy of that
+/// thread-local access made LLVM outline it for every `get_field` call.
 #[inline]
 pub(crate) fn with_field_key<R>(
     field: &str,
     f: impl FnOnce(Python<'_>, &Bound<'_, PyString>) -> R,
 ) -> R {
-    Python::attach(|py| f(py, &get_or_intern_key(py, field)))
+    Python::attach(|py| f(py, &PyString::intern(py, field)))
 }
 
 /// Conversion failure while lazily reading Python data mid-evaluation.
@@ -291,7 +294,7 @@ impl LazyPyDict {
         if let Some(v) = self.cached_field(field) {
             return Ok(v);
         }
-        with_field_key(field, |py, py_key| self.read_field(py, field, py_key))
+        Python::attach(|py| self.read_field(py, field, &get_or_intern_key(py, field)))
     }
 
     /// [`get_field`](Self::get_field) with the GIL token and the Python `str`
