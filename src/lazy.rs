@@ -124,17 +124,20 @@ fn get_or_intern_key<'py>(py: Python<'py>, field: &str) -> Bound<'py, PyString> 
     })
 }
 
-/// Run `f` attached to the interpreter with an interned Python `str` for
-/// `field`, so a caller reading one field from many dicts pays for both
-/// once. Interning makes each dict lookup a pointer compare on a hit. It
-/// does not go through [`get_or_intern_key`]: a third inlined copy of that
+/// Run `f` attached to the interpreter with a Python `str` for `field`, so
+/// a caller reading one field from many dicts pays for both once. The key
+/// is a plain `str`, not interned: on CPython 3.12 strings interned at run
+/// time are immortal, so interning field names from user expressions would
+/// grow the intern table for the life of the process. The string caches its
+/// hash after the first lookup, so later lookups cost a compare. It does not
+/// go through [`get_or_intern_key`]: a third inlined copy of that
 /// thread-local access made LLVM outline it for every `get_field` call.
 #[inline]
 pub(crate) fn with_field_key<R>(
     field: &str,
     f: impl FnOnce(Python<'_>, &Bound<'_, PyString>) -> R,
 ) -> R {
-    Python::attach(|py| f(py, &PyString::intern(py, field)))
+    Python::attach(|py| f(py, &PyString::new(py, field)))
 }
 
 /// Conversion failure while lazily reading Python data mid-evaluation.
