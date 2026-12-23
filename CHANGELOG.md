@@ -7,6 +7,111 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance compared with 2.3.4
+
+Measured on the project's Mac Mini (Apple Silicon, macOS, Python 3.14) with
+`benchmarks/python/ab_compare.py`: the 2.3.4 release and this release built
+from source and timed in 12 alternating rounds on the same machine. Times are
+the best round, in microseconds per evaluation from Python. The change is the
+median of the paired per-round changes. 65 of 69 benchmarks are faster. The
+other 4 are expressions that take about 0.2 µs, now up to 5.4% slower.
+
+- **Tuple streams and index binding** (`#`, `@`, `%`, sort with `#`): 57% to
+  99.5% less time. Binding an index over 10,000 items in one group fell from
+  440 ms to 2.3 ms (193 times faster).
+- **`$distinct`**: 11% to 99% less time. 10,000 unique values fell from
+  81.7 ms to 0.85 ms (96 times faster).
+- **Callbacks in `$map`, `$filter`, `$reduce` and `$sort`**: 34% to 87% less
+  time, and 71% to 82% when the callback reads fields of the item
+  (`$p.price`).
+- **Numeric aggregates** (`$sum`, `$average`, `$min`, `$max`): 39% to 86%
+  less time.
+- **Everyday paths**: filtering, object construction, `.(expr)` map steps,
+  grouping and sorting take 34% to 51% less time.
+- **Python input**: reading one field from 10,000 Python dicts takes 40% to
+  55% less time.
+- **Compile and first evaluation**: 19% less time.
+- **Tiny expressions**: a simple conditional, simple arithmetic and the
+  conditional depth checks are 4% to 5% slower, about 0.01 µs each. Simple
+  and deep paths, array indexing and string functions are 7% to 25% faster.
+
+<details>
+<summary>All 69 benchmarks</summary>
+
+| Benchmark | 2.3.4 (µs) | This release (µs) | Change | Speedup |
+|---|---:|---:|---:|---:|
+| Conditional compile and first evaluation | 11.70 | 9.50 | -18.9% | 1.2× |
+| Conditional depth (None) | 0.19 | 0.21 | +5.4% | 0.9× |
+| Conditional depth (1000) | 0.20 | 0.21 | +5.0% | 1.0× |
+| Simple Path | 0.35 | 0.32 | -9.1% | 1.1× |
+| Deep Path (5 levels) | 0.44 | 0.37 | -15.3% | 1.2× |
+| Array Index Access | 1.04 | 0.78 | -25.2% | 1.3× |
+| Arithmetic Expression | 0.25 | 0.26 | +5.4% | 1.0× |
+| Array Sum (100) | 1.49 | 0.76 | -49.3% | 2.0× |
+| Array Sum (1000) | 11.93 | 5.32 | -55.1% | 2.2× |
+| Array Mapping | 12.92 | 8.45 | -34.5% | 1.5× |
+| Array Filtering | 22.49 | 12.15 | -46.0% | 1.9× |
+| Object Construction | 52.97 | 28.25 | -46.7% | 1.9× |
+| Filtered Object Construction | 30.97 | 18.85 | -39.3% | 1.6× |
+| Map step (.(expr)) | 15.48 | 7.65 | -50.5% | 2.0× |
+| Conditional | 0.23 | 0.24 | +3.7% | 1.0× |
+| String Uppercase | 0.47 | 0.42 | -11.8% | 1.1× |
+| String Concatenation | 0.45 | 0.41 | -7.4% | 1.1× |
+| $map with lambda | 8.17 | 4.38 | -47.2% | 1.9× |
+| $filter with lambda | 12.22 | 7.96 | -34.5% | 1.5× |
+| Group by | 26.80 | 14.06 | -47.4% | 1.9× |
+| Sort | 25.35 | 12.52 | -50.6% | 2.0× |
+| Parent (%) | 85.00 | 30.25 | -64.5% | 2.8× |
+| Index bind (#) | 37.09 | 16.07 | -56.8% | 2.3× |
+| Focus bind (@) | 63.11 | 22.71 | -64.1% | 2.8× |
+| Top rated | 18.89 | 14.18 | -25.3% | 1.3× |
+| Distinct tiny | 0.47 | 0.42 | -11.2% | 1.1× |
+| Distinct unique (100) | 11.20 | 7.13 | -36.1% | 1.6× |
+| Distinct repeated (100) | 1.97 | 1.32 | -33.2% | 1.5× |
+| Sort with index binding (100) | 78.72 | 20.01 | -74.6% | 3.9× |
+| Index binding, one group (100) | 105.61 | 22.24 | -79.0% | 4.7× |
+| Index binding, many groups (100) | 77.22 | 26.55 | -65.7% | 2.9× |
+| Distinct unique (1000) | 845.60 | 90.12 | -88.9% | 9.4× |
+| Distinct repeated (1000) | 15.25 | 8.99 | -40.9% | 1.7× |
+| Sort with index binding (1000) | 782.11 | 206.98 | -73.6% | 3.8× |
+| Index binding, one group (1000) | 4,697.08 | 223.57 | -95.2% | 21× |
+| Index binding, many groups (1000) | 777.91 | 270.27 | -65.3% | 2.9× |
+| Distinct unique (10000) | 81,743.25 | 853.13 | -98.9% | 96× |
+| Distinct repeated (10000) | 149.13 | 87.33 | -41.5% | 1.7× |
+| Sort with index binding (10000) | 7,901.67 | 2,055.33 | -73.8% | 3.8× |
+| Index binding, one group (10000) | 439,777.92 | 2,277.17 | -99.5% | 193× |
+| Index binding, many groups (10000) | 7,885.00 | 2,728.25 | -65.4% | 2.9× |
+| Projection (0% present) | 512.10 | 230.92 | -54.8% | 2.2× |
+| Projection (1% present) | 517.50 | 237.08 | -54.1% | 2.2× |
+| Projection (10% present) | 553.37 | 267.11 | -51.8% | 2.1× |
+| Projection (50% present) | 694.48 | 382.57 | -45.0% | 1.8× |
+| Projection (100% present) | 864.37 | 522.55 | -39.8% | 1.7× |
+| Indexed map | 170.62 | 53.83 | -68.5% | 3.2× |
+| Indexed filter | 173.65 | 84.59 | -51.3% | 2.1× |
+| Reduce with initial value | 150.90 | 37.21 | -75.5% | 4.1× |
+| Stored reducer without initial value | 156.55 | 40.27 | -74.4% | 3.9× |
+| Nested map with capture | 1,433.83 | 214.83 | -85.0% | 6.7× |
+| Nested reduce with capture | 1,831.75 | 237.40 | -87.0% | 7.7× |
+| Object map ($p.field) | 157.21 | 40.28 | -74.4% | 3.9× |
+| Object filter ($p.field) | 219.80 | 63.81 | -71.1% | 3.4× |
+| Object reduce ($p.field) | 185.82 | 38.44 | -79.2% | 4.8× |
+| Nested object map ($o.field) | 899.86 | 160.90 | -82.1% | 5.6× |
+| Custom sort comparator | 1,139.92 | 287.09 | -74.7% | 4.0× |
+| Numeric sum (100) handle | 0.71 | 0.24 | -66.8% | 3.0× |
+| Numeric average (100) handle | 0.88 | 0.24 | -72.7% | 3.7× |
+| Numeric min (100) handle | 0.50 | 0.26 | -48.3% | 1.9× |
+| Numeric max (100) handle | 0.47 | 0.26 | -44.7% | 1.8× |
+| Numeric sum (10000) handle | 50.27 | 9.58 | -80.9% | 5.2× |
+| Numeric sum (10000) dict | 117.33 | 53.57 | -54.4% | 2.2× |
+| Numeric average (10000) handle | 70.79 | 9.58 | -86.4% | 7.4× |
+| Numeric average (10000) dict | 137.90 | 53.42 | -61.2% | 2.6× |
+| Numeric min (10000) handle | 28.44 | 12.70 | -55.3% | 2.2× |
+| Numeric min (10000) dict | 95.56 | 56.73 | -40.8% | 1.7× |
+| Numeric max (10000) handle | 25.32 | 12.75 | -49.8% | 2.0× |
+| Numeric max (10000) dict | 92.38 | 56.64 | -38.8% | 1.6× |
+
+</details>
+
 ### Added
 
 - Runnable Rust, Python and C quick starts and examples for slicing, bindings and missing results.
