@@ -10,6 +10,11 @@ the terminal or a C application. The Rust engine runs without a JavaScript runti
 [![PyPI version](https://badge.fury.io/py/jsonatapy.svg)](https://pypi.org/project/jsonatapy/)
 [![JSONata conformance](https://img.shields.io/badge/JSONata%20conformance-2020%2F2020-brightgreen.svg)](https://github.com/jsonata-js/jsonata/tree/master/test/test-suite)
 
+[![jsonatapy Downloads Last Month](https://assets.piptrends.com/get-last-month-downloads-badge/jsonatapy.svg 'jsonatapy Downloads Last Month by pip Trends')](https://piptrends.com/package/jsonatapy)
+[![jsonatapy Downloads Last Week](https://assets.piptrends.com/get-last-week-downloads-badge/jsonatapy.svg 'jsonatapy Downloads Last Week by pip Trends')](https://piptrends.com/package/jsonatapy)
+[![jsonatapy Average Daily Downloads](https://assets.piptrends.com/get-average-downloads-badge/jsonatapy.svg 'jsonatapy Average Daily Downloads by pip Trends')](https://piptrends.com/package/jsonatapy)
+[![Crates.io downloads](https://shieldcn.dev/crates/d/jsonata-core.svg)](https://crates.io/crates/jsonata-core)
+
 | Interface | Installation | Guide |
 | --- | --- | --- |
 | Browser | [Open the playground](https://txjmb.github.io/jsonata-core/playground/) | Try `$sum([2, 3])` and select **Explain** |
@@ -133,8 +138,17 @@ jsonata-python and jsonata-rs comparisons.*
 
 This project began as a Rust port of [jsonata-js](https://github.com/jsonata-js/jsonata)
 to bring synchronous JSONata evaluation to Python through PyO3. Much of the
-implementation was developed with Claude Code and human oversight. We thank
-the upstream maintainers for the language, reference engine and conformance suite.
+implementation was developed with Claude Code and human oversight.
+
+Many, many thanks to the incredible work of all the maintainers of the [JSONata](https://github.com/jsonata-js/jsonata)
+reference library. JSONata is a very powerful, well-designed, expressive and useful language
+that has made an impact on many projects. This project leverages their outstanding work to
+extend that capability to Python and Rust and would not be possible without that project.
+The implementation in Rust was strongly influenced by their implementation.
+The 1600+ (2020/2020 passing for last build of this project) tests they created
+provided the scaffolding and validation for all of this project. This project
+will continue to follow and be a derivative of the reference project as the
+JSONata reference library evolves.
 
 Major and minor versions track the upstream JSONata release line. Patch numbers
 are independent. See [compatibility](https://github.com/txjmb/jsonata-core/blob/main/docs/compatibility.md) and the
