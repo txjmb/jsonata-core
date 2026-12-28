@@ -1,9 +1,8 @@
 # Security Policy
 
 This policy covers the **jsonata-core** Rust crate, the **jsonatapy** Python
-package, the `jsonata` command-line tool, the C API in `bindings/c`, the
-WebAssembly bindings in `bindings/wasm`, and the vendored `vendor/libmimalloc-sys`
-patch, all maintained in this repository.
+package, the `jsonata` command-line tool, the C API in `bindings/c`, and the
+WebAssembly bindings in `bindings/wasm`, all maintained in this repository.
 
 ## Supported Versions
 

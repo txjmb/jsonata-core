@@ -47,8 +47,6 @@ Docs site: https://txjmb.github.io/jsonata-core/ (MkDocs Material, versioned wit
   bindings, Python host functions, lazy views over Python dicts.
 - `src/expression.rs`, `src/allocator.rs`: shared expression wrapper, optional
   mimalloc global allocator.
-- `vendor/libmimalloc-sys/`: patched mimalloc crate (see the comment in
-  `Cargo.toml` and `VENDORED.md` for why and when it can go).
 - `tests/*.rs`: Rust integration tests. `tests/python/`: pytest suite.
   `tests/fixtures/`: differential corpora generated from jsonata-js by
   `scripts/gen_*_corpus.js`. `tests/jsonata-js/`: the upstream repo as a git

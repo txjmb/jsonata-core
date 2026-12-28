@@ -134,16 +134,7 @@ let expr = Expression::compile_with_options(source, opts)?;
 | `python` | no | PyO3 Python bindings (used by `jsonatapy`) |
 | `cli` | no | Standalone `jsonata` CLI binary |
 | `capi` | no | C ABI entry points (`bindings/c/jsonata.h`) |
-| `mimalloc` | no | Use `mimalloc` as the global allocator (see note below) |
-
-> **Note on the `mimalloc` feature for crates.io consumers:** Cargo's
-> `[patch.crates-io]` does not propagate to downstream crates, so enabling
-> `features = ["mimalloc"]` from crates.io currently pulls upstream
-> `libmimalloc-sys 0.1.49` (mimalloc v3.3.2), which can crash on macOS next to
-> other mimalloc v3 copies or after the first allocating thread exits (#298).
-> Prebuilt `jsonatapy` wheels and sdists include the vendored mimalloc v3.4.5
-> patch; downstream Rust crates should wait for an upstream `libmimalloc-sys`
-> release bundling mimalloc >= 3.4.5 before enabling this feature.
+| `mimalloc` | no | Use `mimalloc` as the global allocator |
 
 ## Compatibility
 
