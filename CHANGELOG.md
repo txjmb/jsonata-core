@@ -16,7 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repository no longer vendors a patched `libmimalloc-sys`, and Rust crates
   that enable the feature from crates.io now get the same fixed allocator as
   the `jsonatapy` wheels, without the macOS and thread-exit crashes of
-  mimalloc v3.3.2 (#298).
+  mimalloc v3.3.2 (#298). A Rust project that enables the feature can no
+  longer also depend on `mimalloc` 0.1.x, directly or through another crate,
+  because both versions link the same native library; move it to
+  `mimalloc` 3.7.3 too.
 
 ### Deprecated
 
