@@ -2161,20 +2161,10 @@ the next check. The following excerpt assumes a source string named <code>source
 <tr>
 <td><code>mimalloc</code></td>
 <td>no</td>
-<td>Use <code>mimalloc</code> as the global allocator (see note below)</td>
+<td>Use <code>mimalloc</code> as the global allocator</td>
 </tr>
 </tbody>
 </table>
-<blockquote>
-<p><strong>Note on the <code>mimalloc</code> feature for crates.io consumers:</strong> Cargo's
-<code>[patch.crates-io]</code> does not propagate to downstream crates, so enabling
-<code>features = ["mimalloc"]</code> from crates.io currently pulls upstream
-<code>libmimalloc-sys 0.1.49</code> (mimalloc v3.3.2), which can crash on macOS next to
-other mimalloc v3 copies or after the first allocating thread exits (#298).
-Prebuilt <code>jsonatapy</code> wheels and sdists include the vendored mimalloc v3.4.5
-patch; downstream Rust crates should wait for an upstream <code>libmimalloc-sys</code>
-release bundling mimalloc &gt;= 3.4.5 before enabling this feature.</p>
-</blockquote>
 <h2 id="compatibility">Compatibility<a class="headerlink" href="#compatibility" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Rust stable 1.88+ with or without default features</li>
